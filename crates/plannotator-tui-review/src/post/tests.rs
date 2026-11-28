@@ -203,9 +203,10 @@ fn comments_stay_on_the_reviewed_commit_even_when_the_pr_moved_on() {
     let plan = plan(&[line("a", "new", 2, 2, "name it"), outside]);
     assert_eq!(plan.request(Event::Comment).commit_id, HEAD);
     assert!(plan.body.contains(&format!("/blob/{HEAD}/app.py#L40)")), "{}", plan.body);
+    // GitHub's words for a commit_id the PR does not have.
     assert!(matches!(
         classify(
-            "{\"message\":\"Unprocessable Entity\",\"errors\":[\"commit_id is not part of the pull request\"]}",
+            "{\"message\":\"Unprocessable Entity\",\"errors\":[\"The commitOID is not part of the pull request\"]}",
             "gh: Unprocessable Entity (HTTP 422)"
         ),
         PostError::HeadGone { .. }
@@ -233,6 +234,7 @@ fn a_browser_note_keeps_its_conventional_comment_prefix() {
 
 #[test]
 fn gh_failures_are_named_for_the_person() {
+    // The 422s are GitHub's own words, from real posts to a scratch repository.
     let cases = [
         ("", "To get started with GitHub CLI, please run:  gh auth login", "NotLoggedIn"),
         ("{\"message\":\"Bad credentials\"}", "gh: Bad credentials (HTTP 401)", "NotLoggedIn"),
@@ -258,7 +260,12 @@ fn gh_failures_are_named_for_the_person() {
             "Positions",
         ),
         (
-            "{\"message\":\"Unprocessable Entity\",\"errors\":[\"Can not approve your own pull request\"]}",
+            "{\"message\":\"Unprocessable Entity\",\"errors\":[\"Review Can not approve your own pull request\"]}",
+            "gh: Unprocessable Entity (HTTP 422)",
+            "OwnPullRequest",
+        ),
+        (
+            "{\"message\":\"Unprocessable Entity\",\"errors\":[\"Review Can not request changes on your own pull request\"]}",
             "gh: Unprocessable Entity (HTTP 422)",
             "OwnPullRequest",
         ),
