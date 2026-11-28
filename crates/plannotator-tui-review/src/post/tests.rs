@@ -93,6 +93,24 @@ fn a_suggestion_is_a_suggestion_block_after_its_text() {
     assert_eq!(bodies, ["fold these\n\n```suggestion\nTWO_AND_THREE\n```", "```suggestion\nTwo\n```"]);
 }
 
+/// GitHub took a ```` ```suggestion ```` block around code with a fence of its own as a
+/// suggestion that drops the code's closing fence; a longer fence keeps it whole.
+#[test]
+fn a_suggestion_with_a_fence_in_its_code_is_fenced_past_it() {
+    let markdown = note(json!({"id": "m", "type": "suggestion", "lineStart": 2, "lineEnd": 4,
+        "suggestedCode": "```sh\nmake check\n```"}));
+    let mut outdated = note(json!({"id": "o", "type": "suggestion", "lineStart": 2, "lineEnd": 4,
+        "text": "was", "suggestedCode": "```sh\nmake check\n```"}));
+    outdated.outdated = true;
+    outdated.anchor_text = Some("```sh\nmake test\n```".into());
+    let plan = plan(&[markdown, outdated]);
+    let [comment] = plan.comments.as_slice() else { panic!("one inline comment: {plan:?}") };
+    assert_eq!(comment.body, "````suggestion\n```sh\nmake check\n```\n````");
+    assert!(plan.body.ends_with(
+        "Commented on:\n````\n```sh\nmake test\n```\n````\n\nSuggested code:\n````\n```sh\nmake check\n```\n````"
+    ), "{}", plan.body);
+}
+
 #[test]
 fn file_notes_and_whole_change_notes_go_in_the_body_in_note_order() {
     let notes = [

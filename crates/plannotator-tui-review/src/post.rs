@@ -6,7 +6,8 @@
 //!   `LEFT` for old-side lines and `RIGHT` for new ones; `line` is the last line, and
 //!   `start_line`/`start_side` (the same side) are added only for a range. The body is the
 //!   note's text (after a browser note's conventional-comment prefix) and, for a suggestion,
-//!   a `` ```suggestion `` block.
+//!   a `` ```suggestion `` block, fenced past any backticks in the code (a suggestion on
+//!   Markdown can hold a fence of its own).
 //! - **The review body**, in note order: whole-change notes as plain paragraphs, file notes
 //!   as `**path:** text`, and line notes GitHub cannot take inline (outdated, or their lines
 //!   are no longer in the diff) as `**path (L5-L9, new):**` with the code they were made on.
@@ -278,7 +279,8 @@ fn github_side(side: Side) -> &'static str {
 fn inline_comment(note: &CodeAnnotation) -> Option<InlineComment> {
     let mut body = format!("{}{}", conventional_prefix(&note.other), text(note));
     if let Some(code) = suggested(note) {
-        let _ = write!(body, "\n\n```suggestion\n{code}\n```");
+        let fence = fence(code);
+        let _ = write!(body, "\n\n{fence}suggestion\n{code}\n{fence}");
     }
     let body = body.trim().to_owned();
     if body.is_empty() {
@@ -308,10 +310,10 @@ fn body_entry(note: &CodeAnnotation, kind: InBody) -> Option<String> {
             let commented_on = note
                 .anchor_text
                 .as_deref()
-                .map(|code| format!("\n\nCommented on:\n```\n{code}\n```"))
+                .map(|code| format!("\n\nCommented on:\n{}", code_fence(code)))
                 .unwrap_or_default();
             let suggestion = suggested(note)
-                .map(|code| format!("\n\nSuggested code:\n```\n{code}\n```"))
+                .map(|code| format!("\n\nSuggested code:\n{}", code_fence(code)))
                 .unwrap_or_default();
             format!(
                 "**{} ({}, {}):** {label}{text}{commented_on}{suggestion}",
@@ -414,11 +416,17 @@ fn cap_quoted(code: &str) -> String {
     format!("{}\n\u{2026}", kept.join("\n"))
 }
 
-/// The browser's `codeFence`: one backtick longer than the longest run inside, at least 3.
+/// The browser's `codeFence`: `code` fenced by [`fence`].
 fn code_fence(code: &str) -> String {
-    let longest = code.split(|c| c != '`').map(str::len).max().unwrap_or(0).max(2);
-    let fence = "`".repeat(longest + 1);
+    let fence = fence(code);
     format!("{fence}\n{code}\n{fence}")
+}
+
+/// One backtick longer than the longest run in `code`, at least 3, so nothing in it ends the
+/// block early.
+fn fence(code: &str) -> String {
+    let longest = code.split(|c| c != '`').map(str::len).max().unwrap_or(0).max(2);
+    "`".repeat(longest + 1)
 }
 
 #[cfg(test)]
