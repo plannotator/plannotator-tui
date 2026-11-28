@@ -453,7 +453,8 @@ posts a review:
 
 - Line notes become inline comments: `RIGHT` for new lines, `LEFT` for old (removed)
   lines, a range as `start_line` to `line`. A suggestion becomes a `suggestion` block that
-  GitHub can apply.
+  GitHub can apply, fenced with more backticks than the code has (a suggestion on Markdown
+  can hold a fence of its own).
 - A note on the whole change, a note on a file (`**path:** text`), and a line note that is
   outdated or whose lines the diff no longer shows (quoted with the code it was made on) go
   in the review body. The browser posts file notes as file-level threads, which takes
@@ -466,13 +467,14 @@ The review is created with one `gh api` request (`POST
 repos/OWNER/REPO/pulls/N/reviews`) under your `gh` login; no token passes through
 plannotator-tui. GitHub takes all of it or none of it. Comments are anchored to the commit
 you reviewed (the one the diff was fetched at). If the pull request has new commits since,
-the summary says so, and `r` reloads it first if you want to review those. A post that
+the summary says so, and `r` reloads it first if you want to review those. It also says
+when the pull request is closed or merged; GitHub still takes a review then. A post that
 fails posts nothing and says why in the summary: `gh` not logged in, no permission, the
 reviewed commit force-pushed away, GitHub's rate limit, no connection, or a comment GitHub
 would not place (the summary lists where each inline comment was).
 
-After a post, the footer shows the review's link and the rail marks the notes **posted**,
-a state of its own beside **sent**: a note can be both. Posted marks are saved with the
+After a post, the footer shows the review's link, and the rail and the notes drawn in the
+diff mark the notes **posted**, a state of its own beside **sent**: a note can be both. Posted marks are saved with the
 notes, and a later post carries only notes that are new or edited since. An edited note is
 posted again as a new comment (the summary says how many); the earlier one stays on GitHub.
 
