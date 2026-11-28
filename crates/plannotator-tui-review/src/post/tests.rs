@@ -269,11 +269,30 @@ fn gh_failures_are_named_for_the_person() {
             "gh: Unprocessable Entity (HTTP 422)",
             "OwnPullRequest",
         ),
-        ("", "boom", "Other"),
+        (
+            "{\"message\":\"Validation Failed\",\"errors\":[\"something else\"]}",
+            "gh: Validation Failed (HTTP 422)",
+            "Other",
+        ),
+        // No refusal: the review may exist.
+        ("", "gh: Bad Gateway (HTTP 502)", "Uncertain"),
+        ("", "gh: Gateway Timeout (HTTP 504)", "Uncertain"),
+        (
+            "",
+            "Post \"https://api.github.com/repos/o/r/pulls/7/reviews\": net/http: request canceled \
+             (Client.Timeout exceeded while awaiting headers)",
+            "Uncertain",
+        ),
+        ("", "read tcp 10.0.0.2:5000->140.82.112.6:443: read: connection reset by peer", "Uncertain"),
+        ("", "Post \"https://api.github.com/graphql\": unexpected EOF", "Uncertain"),
+        ("", "boom", "Uncertain"),
+        // Never connected: nothing was sent.
+        ("", "dial tcp 140.82.112.6:443: i/o timeout", "Offline"),
     ];
     for (stdout, stderr, want) in cases {
         let got = classify(stdout, stderr);
         assert!(format!("{got:?}").starts_with(want), "{stderr}: {got:?}");
+        assert_eq!(got.may_have_posted(), want == "Uncertain", "{stderr}");
     }
     let positions = classify(
         "{\"message\":\"Unprocessable Entity\",\"errors\":[\"Line could not be resolved\"],\"status\":\"422\"}",

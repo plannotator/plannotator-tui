@@ -1,16 +1,22 @@
 //! Posting a [`ReviewRequest`] with the person's own `gh` login: one
 //! `gh api --method POST repos/{owner}/{repo}/pulls/{number}/reviews --input -`, the JSON on
 //! stdin. No token passes through this app. GitHub creates the review with every comment, or
-//! refuses it whole, so a failure posts nothing.
+//! refuses it whole, so a refusal posts nothing. An answer that never came back (gh stopped
+//! after [`POST_TIMEOUT`], a connection lost mid-request, a gateway error) leaves the outcome
+//! unknown: the review may exist ([`PostError::Uncertain`]).
 
 use std::fmt;
-use std::io::Write as _;
-use std::process::{Command, Stdio};
+use std::process::Command;
+use std::time::Duration;
 
 use serde::Deserialize;
 
 use super::ReviewRequest;
+use crate::github::timed::{self, Ran};
 use crate::github::{Gh, PrRepo};
+
+/// How long a post may take before gh is stopped and the outcome is called unknown.
+pub const POST_TIMEOUT: Duration = Duration::from_mins(1);
 
 /// The review GitHub created.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,7 +28,7 @@ pub struct PostedReview {
     pub confirmed: bool,
 }
 
-/// Why a post failed. Every case posted nothing.
+/// Why a post failed. Every case but [`Self::Uncertain`] posted nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PostError {
     /// `gh` is not installed.
@@ -41,8 +47,17 @@ pub enum PostError {
     Positions { detail: String },
     /// An approval or a change request on one's own pull request.
     OwnPullRequest { detail: String },
-    /// Anything else, with gh's and GitHub's words.
+    /// GitHub refused it for another reason, with gh's and GitHub's words.
     Other { detail: String },
+    /// No answer came back, or not a refusal: the review may have been posted.
+    Uncertain { detail: String },
+}
+
+impl PostError {
+    /// Whether GitHub may have created the review all the same.
+    pub fn may_have_posted(&self) -> bool {
+        matches!(self, Self::Uncertain { .. })
+    }
 }
 
 impl fmt::Display for PostError {
@@ -81,6 +96,7 @@ impl fmt::Display for PostError {
                  it as a Comment ({detail})"
             ),
             Self::Other { detail } => write!(f, "gh api failed: {detail}"),
+            Self::Uncertain { detail } => write!(f, "GitHub's answer did not come back ({detail})"),
         }
     }
 }
@@ -110,25 +126,25 @@ impl Gh {
         let endpoint = format!("repos/{}/{}/pulls/{number}/reviews", repo.owner, repo.name);
         cmd.args(["--method", "POST", &endpoint, "--input", "-"])
             .env("GH_PROMPT_DISABLED", "1")
-            .env("GH_NO_UPDATE_NOTIFIER", "1")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = cmd.spawn().map_err(|source| {
+            .env("GH_NO_UPDATE_NOTIFIER", "1");
+        let ran = timed::run(cmd, Some(json), POST_TIMEOUT).map_err(|source| {
             if source.kind() == std::io::ErrorKind::NotFound {
                 PostError::GhMissing
             } else {
                 PostError::Other { detail: format!("could not run gh: {source}") }
             }
         })?;
-        let written = child.stdin.take().map(|mut stdin| stdin.write_all(&json));
-        let output = child
-            .wait_with_output()
-            .map_err(|e| PostError::Other { detail: format!("waiting for gh: {e}") })?;
-        if let Some(Err(e)) = written
+        let (output, written) = match ran {
+            Ran::Done { output, written } => (output, written),
+            Ran::TimedOut => {
+                let detail = format!("gh gave no answer in {} s and was stopped", POST_TIMEOUT.as_secs());
+                return Err(PostError::Uncertain { detail });
+            }
+        };
+        if let Err(e) = written
             && output.status.success()
         {
-            return Err(PostError::Other { detail: format!("could not hand the review to gh: {e}") });
+            return Err(PostError::Uncertain { detail: format!("could not hand the review to gh: {e}") });
         }
         if !output.status.success() {
             return Err(classify(
@@ -144,7 +160,8 @@ impl Gh {
 }
 
 /// gh's failure, from its stderr and the response body it prints on stdout, named for the
-/// person.
+/// person. Only a refusal (an HTTP 4xx, a login gh does not have) or a connection that was
+/// never made means nothing was posted; anything else may have reached GitHub.
 pub(crate) fn classify(stdout: &str, stderr: &str) -> PostError {
     let detail = detail(stdout, stderr);
     let all = format!("{stdout}\n{stderr}").to_lowercase();
@@ -154,12 +171,26 @@ pub(crate) fn classify(stdout: &str, stderr: &str) -> PostError {
     } else if has(&["rate limit", "http 429"]) {
         PostError::RateLimited { detail }
     } else if has(&[
+        // Sent, then the answer was lost, or a gateway gave up waiting for GitHub.
+        "connection reset",
+        "unexpected eof",
+        "broken pipe",
+        "client.timeout",
+        "deadline exceeded",
+        "timeout awaiting",
+        "http 500",
+        "http 502",
+        "http 503",
+        "http 504",
+    ]) {
+        PostError::Uncertain { detail }
+    } else if has(&[
+        // The connection was never made: nothing was sent.
         "error connecting to",
         "could not resolve host",
         "no such host",
         "network is unreachable",
         "connection refused",
-        "i/o timeout",
         "tls handshake timeout",
         "dial tcp",
     ]) {
@@ -172,8 +203,10 @@ pub(crate) fn classify(stdout: &str, stderr: &str) -> PostError {
         PostError::NoPermission { detail }
     } else if has(&["http 422"]) && has(&["line", "position", "path", "diff hunk", "start_line", "side"]) {
         PostError::Positions { detail }
-    } else {
+    } else if has(&["(http 4"]) {
         PostError::Other { detail }
+    } else {
+        PostError::Uncertain { detail }
     }
 }
 
