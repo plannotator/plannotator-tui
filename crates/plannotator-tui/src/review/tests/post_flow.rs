@@ -330,3 +330,19 @@ fn a_note_both_sent_and_posted_says_so_even_when_its_title_has_no_room() {
     let below = rows.iter().position(|r| r.contains("app.py 14-15 new")).map(|i| &rows[i + 1]).expect("row");
     assert!(below.contains("sent \u{b7} posted"), "{rows:#?}");
 }
+
+/// Notes drawn in the diff (the inline setting) say they were posted, as the rail does.
+#[test]
+fn an_inline_box_says_its_note_was_posted() {
+    let pull = Pull::new("post-inline");
+    pull.answer_created();
+    let mut screen = pull.open();
+    super::inline_flow::set_notes(&mut screen, crate::config::review::Notes::Inline);
+    comment_on(&mut screen, Side::New, 5, "say hello properly");
+    let rows = frame(&mut screen, 120, 40);
+    assert!(!row_with(&rows, "comment \u{b7} L5").contains("posted"), "{rows:#?}");
+    ctrl_g(&mut screen);
+    press(&mut screen, KeyCode::Enter);
+    let rows = frame(&mut screen, 120, 40);
+    assert!(row_with(&rows, "comment \u{b7} L5").contains("\u{b7} posted"), "{rows:#?}");
+}
