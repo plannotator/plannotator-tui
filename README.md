@@ -445,16 +445,19 @@ request as one GitHub review, as well as (not instead of) sending them to the ag
 offered only in a pull request review; anywhere else it says why not.
 
 A summary always comes first, and nothing leaves your computer until you press `Enter`
-there (`Esc` cancels; no setting skips it). It shows the repository and PR number, how many
-notes become inline comments, how many go into the review's body and why, what is skipped,
-and the verdict: **Comment** by default, or **Approve** or **Request changes** if you pick
-one with `h`/`l`, as the browser app offers them. Notes are laid out the way the browser app
-posts a review:
+there (`Esc` cancels; no setting skips it). `Enter` counts only once the summary is on
+screen: a key typed before it appeared is dropped. It shows the repository and PR number,
+how many notes become inline comments, how many go into the review's body and why, what is
+skipped, and the verdict: **Comment** by default, or **Approve** or **Request changes** if
+you pick one with `h`/`l`, as the browser app offers them. Notes are laid out the way the
+browser app posts a review:
 
 - Line notes become inline comments: `RIGHT` for new lines, `LEFT` for old (removed)
   lines, a range as `start_line` to `line`. A suggestion becomes a `suggestion` block that
   GitHub can apply, fenced with more backticks than the code has (a suggestion on Markdown
-  can hold a fence of its own).
+  can hold a fence of its own). GitHub applies suggestions to new lines only, so one on
+  removed lines (made in the browser or by Pi) goes as a plain comment with the code
+  quoted; the summary counts those.
 - A note on the whole change, a note on a file (`**path:** text`), and a line note that is
   outdated or whose lines the diff no longer shows (quoted with the code it was made on) go
   in the review body. The browser posts file notes as file-level threads, which takes
@@ -468,14 +471,23 @@ repos/OWNER/REPO/pulls/N/reviews`) under your `gh` login; no token passes throug
 plannotator-tui. GitHub takes all of it or none of it. Comments are anchored to the commit
 you reviewed (the one the diff was fetched at). If the pull request has new commits since,
 the summary says so, and `r` reloads it first if you want to review those. It also says
-when the pull request is closed or merged; GitHub still takes a review then. A post that
-fails posts nothing and says why in the summary: `gh` not logged in, no permission, the
+when the pull request is closed or merged; GitHub still takes a review then, and it names
+any note longer than GitHub takes (65,536 characters), or the kind of notes that make the
+review body too long, so you can shorten them before you post.
+
+Checking the pull request and posting run in the background, so the screen never freezes:
+the summary says what it waits for, and `gh` is stopped after a minute. A post GitHub
+refused posts nothing and says why in the summary: `gh` not logged in, no permission, the
 reviewed commit force-pushed away, GitHub's rate limit, no connection, or a comment GitHub
-would not place (the summary lists where each inline comment was).
+would not place (the summary lists where each inline comment was). A post whose answer
+never came back (no answer within the minute, a connection lost on the way, a gateway
+error) may have been posted: the summary says so and asks you to check the pull request
+before you post again.
 
 After a post, the footer shows the review's link, and the rail and the notes drawn in the
-diff mark the notes **posted**, a state of its own beside **sent**: a note can be both. Posted marks are saved with the
-notes, and a later post carries only notes that are new or edited since. An edited note is
+diff mark the notes **posted**, a state of its own beside **sent**: a note can be both.
+Posted marks are saved with the notes, and a later post carries only notes that are new or
+edited since. An edited note is
 posted again as a new comment (the summary says how many); the earlier one stays on GitHub.
 
 A Pi session can leave notes on the diff too (see [Pi](#pi)). Notes are saved with the
