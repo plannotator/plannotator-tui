@@ -7,8 +7,10 @@ use std::os::unix::fs::PermissionsExt as _;
 use plannotator_tui_review::CodeAnnotation;
 use ratatui::crossterm::event::KeyModifiers;
 
+use super::inline_flow::set_notes;
 use super::pull_flow::{Pull, URL, git_in};
 use super::*;
+use crate::config::review::Notes;
 use crate::review::Mode;
 
 const REVIEW_URL: &str = "https://github.com/o/app/pull/7#pullrequestreview-42";
@@ -337,7 +339,7 @@ fn an_inline_box_says_its_note_was_posted() {
     let pull = Pull::new("post-inline");
     pull.answer_created();
     let mut screen = pull.open();
-    super::inline_flow::set_notes(&mut screen, crate::config::review::Notes::Inline);
+    set_notes(&mut screen, Notes::Inline);
     comment_on(&mut screen, Side::New, 5, "say hello properly");
     let rows = frame(&mut screen, 120, 40);
     assert!(!row_with(&rows, "comment \u{b7} L5").contains("posted"), "{rows:#?}");

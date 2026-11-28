@@ -104,8 +104,8 @@ fn a_suggestion_with_a_fence_in_its_code_is_fenced_past_it() {
     outdated.outdated = true;
     outdated.anchor_text = Some("```sh\nmake test\n```".into());
     let plan = plan(&[markdown, outdated]);
-    let [comment] = plan.comments.as_slice() else { panic!("one inline comment: {plan:?}") };
-    assert_eq!(comment.body, "````suggestion\n```sh\nmake check\n```\n````");
+    assert_eq!(plan.comments.len(), 1, "{plan:?}");
+    assert_eq!(plan.comments[0].body, "````suggestion\n```sh\nmake check\n```\n````");
     assert!(plan.body.ends_with(
         "Commented on:\n````\n```sh\nmake test\n```\n````\n\nSuggested code:\n````\n```sh\nmake check\n```\n````"
     ), "{}", plan.body);
