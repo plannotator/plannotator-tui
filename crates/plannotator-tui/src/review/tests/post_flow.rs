@@ -2,8 +2,6 @@
 //! `pull_flow`: the `gh` stand-in answers `gh pr view` from `view.json` and records every
 //! `gh api` call (its arguments, and the JSON on its stdin) instead of reaching GitHub.
 
-use std::os::unix::fs::PermissionsExt as _;
-
 use plannotator_tui_review::CodeAnnotation;
 use ratatui::crossterm::event::KeyModifiers;
 
@@ -25,9 +23,7 @@ impl Pull {
         let script = format!(
             "#!/bin/sh\nif [ \"$1\" = api ]; then\n  printf '%s\\n' \"$@\" >> '{dir}/api-args'\n  cat >> '{dir}/api-requests.jsonl'\n  echo >> '{dir}/api-requests.jsonl'\n  cat '{dir}/api-stdout'\n  cat '{dir}/api-stderr' >&2\n  exit {exit}\nfi\ncat '{dir}/view.json'\n"
         );
-        let gh = self.dir.join("gh");
-        std::fs::write(&gh, script).expect("gh");
-        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        crate::test_support::write_script(&self.dir.join("gh"), &script);
     }
 
     fn answer_created(&self) {
@@ -48,6 +44,33 @@ impl Pull {
 
 fn ctrl_g(screen: &mut Screen) {
     screen.handle_event(Event::Key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL))).expect("key");
+}
+
+/// Tick until `done` holds of the summary, as the event loop would.
+fn tick_until(screen: &mut Screen, done: impl Fn(&crate::review::post::Confirm) -> bool) {
+    let started = Instant::now();
+    loop {
+        screen.tick().expect("tick");
+        match &screen.mode {
+            Mode::Post(confirm) if !done(confirm) => {}
+            _ => return,
+        }
+        assert!(started.elapsed() < Duration::from_secs(10), "gh never answered");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// `ctrl+g`, the PR checked, and the summary drawn: what the person sees before `Enter`.
+fn summary(screen: &mut Screen) -> Vec<String> {
+    ctrl_g(screen);
+    tick_until(screen, |c| c.head != crate::review::post::Head::Checking);
+    frame(screen, 120, 40)
+}
+
+/// `Enter` on the summary, then GitHub's answer.
+fn post_it(screen: &mut Screen) {
+    press(screen, KeyCode::Enter);
+    tick_until(screen, |c| !c.posting);
 }
 
 fn comment_on(screen: &mut Screen, side: Side, line: u32, text: &str) {
@@ -92,9 +115,8 @@ fn ctrl_g_shows_a_summary_and_posts_one_review_only_on_enter() {
     every_kind_of_note(&mut screen);
     let head = git_in(&pull.work(), &["rev-parse", "feature"]);
 
-    ctrl_g(&mut screen);
+    let rows = summary(&mut screen);
     assert!(matches!(screen.mode, Mode::Post(_)), "{:?}", screen.status);
-    let rows = frame(&mut screen, 120, 40);
     if let Some(dir) = std::env::var_os("POST_GH_PROOF_DIR") {
         std::fs::create_dir_all(&dir).expect("proof dir");
         std::fs::write(PathBuf::from(dir).join("summary.txt"), rows.join("\n")).expect("proof");
@@ -112,6 +134,8 @@ fn ctrl_g_shows_a_summary_and_posts_one_review_only_on_enter() {
     assert_eq!(pull.requests().len(), 0, "nothing leaves before Enter");
 
     press(&mut screen, KeyCode::Enter);
+    row_with(&frame(&mut screen, 120, 40), "Posting to GitHub\u{2026}");
+    tick_until(&mut screen, |c| !c.posting);
     assert_eq!(screen.mode, Mode::Browse);
     let [request] = pull.requests().try_into().expect("one request");
     let args = read(&pull.dir.join("api-args"));
@@ -173,8 +197,8 @@ fn a_later_post_carries_only_new_and_edited_notes() {
     let mut screen = pull.open();
     comment_on(&mut screen, Side::New, 5, "say hello properly");
     comment_on(&mut screen, Side::New, 9, "name the total");
-    ctrl_g(&mut screen);
-    press(&mut screen, KeyCode::Enter);
+    summary(&mut screen);
+    post_it(&mut screen);
     ctrl_g(&mut screen);
     assert_eq!(screen.mode, Mode::Browse);
     assert_eq!(screen.status.as_deref(), Some("nothing new to post to GitHub (2 already posted)"));
@@ -189,12 +213,11 @@ fn a_later_post_carries_only_new_and_edited_notes() {
         })
         .expect("edits");
     comment_on(&mut screen, Side::New, 14, "check argv");
-    ctrl_g(&mut screen);
-    let rows = frame(&mut screen, 120, 40);
+    let rows = summary(&mut screen);
     row_with(&rows, "2 inline comments");
     row_with(&rows, "1 edited since posted: posted again as new comments");
     row_with(&rows, "skipped: 1 already posted");
-    press(&mut screen, KeyCode::Enter);
+    post_it(&mut screen);
     let requests = pull.requests();
     let [_, second] = requests.as_slice() else { panic!("two posts: {requests:?}") };
     let bodies: Vec<&str> =
@@ -213,8 +236,8 @@ fn a_refused_post_posts_nothing_and_names_the_comments() {
     let mut screen = pull.open();
     comment_on(&mut screen, Side::New, 9, "name the total");
     comment_on(&mut screen, Side::Old, 10, "why drop the default?");
-    ctrl_g(&mut screen);
-    press(&mut screen, KeyCode::Enter);
+    summary(&mut screen);
+    post_it(&mut screen);
     let Mode::Post(confirm) = &screen.mode else { panic!("the summary stays open") };
     let failed = confirm.failed.clone().expect("a reason");
     assert_eq!(
@@ -251,8 +274,8 @@ fn gh_errors_are_named_and_post_nothing() {
         pull.answer_api(stdout, stderr, 1);
         let mut screen = pull.open();
         comment_on(&mut screen, Side::New, 9, "name the total");
-        ctrl_g(&mut screen);
-        press(&mut screen, KeyCode::Enter);
+        summary(&mut screen);
+        post_it(&mut screen);
         let Mode::Post(confirm) = &screen.mode else { panic!("the summary stays open") };
         let failed = confirm.failed.clone().unwrap_or_default();
         assert!(failed.starts_with(&format!("Nothing was posted: {says}")), "{failed}");
@@ -269,11 +292,10 @@ fn when_the_pr_moved_on_the_summary_says_so_and_comments_stay_on_the_reviewed_co
     comment_on(&mut screen, Side::New, 9, "name the total");
     pull.push_head(&format!("# greeter\n{AFTER}"));
     let now = git_in(&pull.work(), &["rev-parse", "feature"]);
-    ctrl_g(&mut screen);
-    let rows = frame(&mut screen, 120, 40);
+    let rows = summary(&mut screen);
     let moved = rows.iter().find(|r| r.contains("The PR moved on")).expect("the warning");
     assert!(moved.contains(&now[..7]), "{moved}");
-    press(&mut screen, KeyCode::Enter);
+    post_it(&mut screen);
     let [request] = pull.requests().try_into().expect("one request");
     assert_eq!(request["commit_id"], reviewed.as_str());
     assert_eq!(request["comments"][0]["line"], 9);
@@ -323,8 +345,8 @@ fn a_note_both_sent_and_posted_says_so_even_when_its_title_has_no_room() {
     );
     screen.store.add(outside).expect("adds");
     keys(&mut screen, "E");
-    ctrl_g(&mut screen);
-    press(&mut screen, KeyCode::Enter);
+    summary(&mut screen);
+    post_it(&mut screen);
     open_notes(&mut screen);
     let rows = frame(&mut screen, 120, 40);
     let title = row_with(&rows, "app.py 14-15 new");
@@ -343,8 +365,8 @@ fn an_inline_box_says_its_note_was_posted() {
     comment_on(&mut screen, Side::New, 5, "say hello properly");
     let rows = frame(&mut screen, 120, 40);
     assert!(!row_with(&rows, "comment \u{b7} L5").contains("posted"), "{rows:#?}");
-    ctrl_g(&mut screen);
-    press(&mut screen, KeyCode::Enter);
+    summary(&mut screen);
+    post_it(&mut screen);
     let rows = frame(&mut screen, 120, 40);
     assert!(row_with(&rows, "comment \u{b7} L5").contains("\u{b7} posted"), "{rows:#?}");
 }
@@ -361,9 +383,78 @@ fn the_summary_says_when_the_pr_is_merged() {
     let mut view: serde_json::Value = serde_json::from_str(&read(&path)).expect("JSON");
     view["state"] = "MERGED".into();
     std::fs::write(&path, view.to_string()).expect("view.json");
-    ctrl_g(&mut screen);
-    let rows = frame(&mut screen, 120, 40);
+    let rows = summary(&mut screen);
     row_with(&rows, "The PR is merged. GitHub still takes a review on it.");
-    press(&mut screen, KeyCode::Enter);
+    post_it(&mut screen);
     assert_eq!(pull.requests().len(), 1, "it still posts");
+}
+
+/// The summary is what the person says yes to: an `Enter` that came before it was on screen
+/// (typed ahead while GitHub was asked about the PR, or a double press) posts nothing.
+#[test]
+fn enter_before_the_summary_is_on_screen_posts_nothing() {
+    let pull = Pull::new("post-early");
+    pull.answer_created();
+    let mut screen = pull.open();
+    comment_on(&mut screen, Side::New, 9, "name the total");
+    ctrl_g(&mut screen);
+    press(&mut screen, KeyCode::Enter);
+    tick_until(&mut screen, |c| c.head != crate::review::post::Head::Checking);
+    press(&mut screen, KeyCode::Enter);
+    // The menu, with Enter pressed twice in a row.
+    press(&mut screen, KeyCode::Esc);
+    keys(&mut screen, "mj");
+    press(&mut screen, KeyCode::Enter);
+    press(&mut screen, KeyCode::Enter);
+    tick_until(&mut screen, |c| c.head != crate::review::post::Head::Checking);
+    press(&mut screen, KeyCode::Enter);
+    assert_eq!(pull.requests().len(), 0, "no frame showed the summary: nothing posted");
+    let Mode::Post(confirm) = &screen.mode else { panic!("the summary waits") };
+    assert!(!confirm.shown && !confirm.posting);
+    // Drawn once: the keys waiting are dropped, and the next Enter posts.
+    let _ = frame(&mut screen, 120, 40);
+    assert!(!screen.after_draw(), "only the first frame drops the waiting keys");
+    post_it(&mut screen);
+    assert_eq!(pull.requests().len(), 1);
+}
+
+/// A post whose answer never came back may exist on GitHub: say so, and mark nothing posted.
+#[test]
+fn a_post_with_no_clear_answer_may_have_been_posted() {
+    let pull = Pull::new("post-unsure");
+    pull.answer_api("", "gh: Bad Gateway (HTTP 502)\n", 1);
+    let mut screen = pull.open();
+    comment_on(&mut screen, Side::New, 9, "name the total");
+    summary(&mut screen);
+    post_it(&mut screen);
+    let Mode::Post(confirm) = &screen.mode else { panic!("the summary stays open") };
+    let failed = confirm.failed.clone().unwrap_or_default();
+    assert!(failed.starts_with("This may have been posted: GitHub's answer did not come back"), "{failed}");
+    assert!(failed.ends_with(&format!("before you post again: {URL}/pull/7")), "{failed}");
+    assert_eq!(screen.status.as_deref(), Some("may have been posted to GitHub: check the pull request"));
+    assert_eq!(screen.store.posts(), []);
+}
+
+/// A note longer than GitHub takes is named in the summary, before Enter, and nothing goes.
+#[test]
+fn a_note_too_long_for_github_is_named_before_posting() {
+    let pull = Pull::new("post-long");
+    pull.answer_created();
+    let mut screen = pull.open();
+    comment_on(&mut screen, Side::New, 5, "short for now");
+    let id = screen.store.annotations()[0].id.clone();
+    let long = "x".repeat(plannotator_tui_review::post::MAX_BODY_CHARS + 1);
+    screen
+        .store
+        .edit(&id, |n| {
+            n.text = Some(long.clone());
+            true
+        })
+        .expect("edits");
+    let rows = summary(&mut screen);
+    row_with(&rows, "The note on app.py:5 new is 65537 characters; GitHub takes");
+    post_it(&mut screen);
+    assert_eq!(pull.requests().len(), 0);
+    let Mode::Post(confirm) = &screen.mode else { panic!("the summary stays open") };
+    assert_eq!(confirm.failed.as_deref(), Some("Nothing was posted: shorten the notes named above first."));
 }

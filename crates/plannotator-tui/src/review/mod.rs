@@ -247,6 +247,8 @@ pub(crate) struct Screen {
     pick_request: bool,
     /// The other reviews this session showed, for the notes left unsent on them.
     switched: pick::shown::Switched,
+    /// A `gh` call for the post summary under way: the PR check, or the post.
+    post_job: Option<post::Job>,
     quit: bool,
 }
 
@@ -339,6 +341,7 @@ impl Screen {
             help_room: std::cell::Cell::new(0),
             pick_request: false,
             switched: pick::shown::Switched::default(),
+            post_job: None,
             quit: false,
         };
         screen.notes_rail.settle(!screen.store.annotations().is_empty());
@@ -448,6 +451,7 @@ impl Screen {
         changed |= self.take_attributes()?;
         changed |= self.poll_pi();
         changed |= self.poll_search()?;
+        changed |= self.poll_post();
         let typing = matches!(self.mode, Mode::Compose(_))
             || self.last_key.is_some_and(|at| at.elapsed() < watch::QUIET_AFTER_KEY);
         changed |= self.watch.poll(&self.repo, &self.capture.scope, !typing);
@@ -463,11 +467,14 @@ impl Screen {
         Ok(changed || self.diff.needs_draw() || whole_draw)
     }
 
-    pub(crate) fn after_draw(&mut self) {
+    /// After a frame. True when the keys already waiting should be dropped: the post
+    /// summary just came on screen, and they were typed before it.
+    pub(crate) fn after_draw(&mut self) -> bool {
         self.diff.after_draw();
         if let Some(whole) = &mut self.whole {
             whole.after_draw();
         }
+        self.post_shown()
     }
 
     /// Stop the viewer's workers. Call it once the loop ends, so their errors are reported.

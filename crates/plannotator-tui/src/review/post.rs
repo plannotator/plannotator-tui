@@ -5,21 +5,33 @@
 //! The summary names the PR, how many notes go inline and how many in the review body (and
 //! why), what is left out, and the verdict: Comment unless the person picks Approve or
 //! Request changes, as the browser offers them. `Enter` posts and `Esc` cancels; nothing
-//! leaves the machine before `Enter`. Comments are anchored to the commit the diff was
-//! captured at, the one the person reviewed; when the PR has moved on since, the summary
-//! says so. A post that fails posted nothing (GitHub takes the review whole or not at all),
-//! and the summary stays open with the reason. A post that succeeds marks its notes posted,
-//! a state of its own beside sent, saved with the notes; a later post carries only notes that
-//! are new or edited since.
+//! leaves the machine before `Enter`, and `Enter` counts only once the whole summary has been
+//! on screen: a key typed before it appeared is not an answer to it ([`Confirm::shown`]).
+//! Comments are anchored to the commit the diff was captured at, the one the person
+//! reviewed; when the PR has moved on since, the summary says so.
+//!
+//! Both `gh` calls run on a thread of their own and wake the event loop when they answer, so
+//! a slow GitHub never freezes the screen: the summary says it is checking the PR, then that
+//! it is posting. A refusal posted nothing (GitHub takes the review whole or not at all), and
+//! the summary stays open with the reason. An answer that never came back may have posted
+//! the review, and the summary says to check the PR first. A post that succeeds marks its
+//! notes posted, a state of its own beside sent, saved with the notes; a later post carries
+//! only notes that are new or edited since.
 
 use std::fmt::Write as _;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::Duration;
 
-use plannotator_tui_review::post::{Event, InBody, Plan, PostError, Posting, Skip, Target};
-use plannotator_tui_review::{CodeAnnotation, PrSpec, Scope};
+use plannotator_tui_review::post::{Event, Plan, PostError, PostedReview, Posting, Skip, Target};
+use plannotator_tui_review::{CodeAnnotation, PrSpec, PrView, Scope};
 use ratatui::crossterm::event::KeyEvent;
 
+use super::post_view::{comment_places, too_long};
 use super::{Mode, Screen};
 use crate::keys::{self, Action};
+
+/// How long the check of the PR's head may take before the summary says it could not check.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The summary on screen before a post.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,13 +42,19 @@ pub(super) struct Confirm {
     pub(super) head: Head,
     /// `closed` or `merged` when the PR is no longer open; GitHub still takes a review.
     pub(super) ended: Option<&'static str>,
-    /// Why the last try posted nothing.
+    /// Why the last try did not post, or may not have.
     pub(super) failed: Option<String>,
+    /// A post is under way: keys wait for GitHub's answer.
+    pub(super) posting: bool,
+    /// The summary was drawn whole, the PR checked. `Enter` posts only from then on.
+    pub(super) shown: bool,
 }
 
 /// The PR's head on GitHub, against the commit the person reviewed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Head {
+    /// `gh pr view` has not answered yet.
+    Checking,
     Reviewed,
     /// The PR has newer commits than the reviewed one.
     Moved {
@@ -44,6 +62,18 @@ pub(super) enum Head {
     },
     /// `gh pr view` failed; the post will say what is wrong.
     Unknown(String),
+}
+
+/// What a `gh` thread answers.
+enum Answer {
+    Head(Result<Box<PrView>, String>),
+    Posted(Result<PostedReview, PostError>),
+}
+
+/// A `gh` call under way: its answer, and the summary a post was confirmed from.
+pub(super) struct Job {
+    answer: Receiver<Answer>,
+    posting: Option<Confirm>,
 }
 
 impl Screen {
@@ -76,15 +106,27 @@ impl Screen {
             Scope::PullRequest { url, number } => PrSpec::parse(url).unwrap_or(PrSpec::Number(*number)),
             _ => PrSpec::Number(pull.view.number),
         };
-        let (head, ended) = match gh.view(&spec, self.repo.workdir()) {
-            Ok(view) if view.head_sha == pull.head => (Head::Reviewed, view.ended()),
-            Ok(view) => {
-                let ended = view.ended();
-                (Head::Moved { now: view.head_sha }, ended)
+        let (gh, dir) = (gh.clone(), self.repo.workdir().to_path_buf());
+        let job = self.start("pr-check", None, move || {
+            Answer::Head(gh.view_within(&spec, &dir, CHECK_TIMEOUT).map(Box::new).map_err(|e| e.to_string()))
+        });
+        let head = match job {
+            Ok(job) => {
+                self.post_job = Some(job);
+                Head::Checking
             }
-            Err(err) => (Head::Unknown(err.to_string()), None),
+            Err(why) => Head::Unknown(why),
         };
-        self.mode = Mode::Post(Confirm { plan, event: Event::default(), head, ended, failed: None });
+        let confirm = Confirm {
+            plan,
+            event: Event::default(),
+            head,
+            ended: None,
+            failed: None,
+            posting: false,
+            shown: false,
+        };
+        self.mode = Mode::Post(confirm);
     }
 
     fn posting(&self, note: &CodeAnnotation) -> Posting {
@@ -97,42 +139,129 @@ impl Screen {
         }
     }
 
+    /// Run `work` on a thread named `name`, waking the event loop when it answers.
+    fn start(
+        &self,
+        name: &str,
+        posting: Option<Confirm>,
+        work: impl FnOnce() -> Answer + Send + 'static,
+    ) -> Result<Job, String> {
+        let (tell, answer) = mpsc::sync_channel(1);
+        let wake = self.wake.clone();
+        std::thread::Builder::new()
+            .name(name.to_owned())
+            .spawn(move || {
+                let _ = tell.send(work());
+                let _ = wake.try_send(());
+            })
+            .map_err(|err| format!("could not start gh: {err}"))?;
+        Ok(Job { answer, posting })
+    }
+
+    /// Take a `gh` answer that arrived. Returns whether the screen changed.
+    pub(super) fn poll_post(&mut self) -> bool {
+        let Some(job) = &self.post_job else { return false };
+        let answer = match job.answer.try_recv() {
+            Ok(answer) => answer,
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) if job.posting.is_some() => {
+                Answer::Posted(Err(PostError::Uncertain { detail: "the post stopped".into() }))
+            }
+            Err(TryRecvError::Disconnected) => Answer::Head(Err("the check stopped".into())),
+        };
+        let Some(job) = self.post_job.take() else { return false };
+        match (answer, job.posting) {
+            (Answer::Posted(result), Some(confirm)) => self.finish_post(confirm, result),
+            (Answer::Head(view), _) => {
+                // A summary closed meanwhile has no use for it.
+                let (Mode::Post(confirm), Some(pull)) = (&mut self.mode, &self.capture.pull) else {
+                    return true;
+                };
+                (confirm.head, confirm.ended) = match view {
+                    Ok(view) if view.head_sha == pull.head => (Head::Reviewed, view.ended()),
+                    Ok(view) => {
+                        let ended = view.ended();
+                        (Head::Moved { now: view.head_sha }, ended)
+                    }
+                    Err(why) => (Head::Unknown(why), None),
+                };
+            }
+            (Answer::Posted(_), None) => {}
+        }
+        true
+    }
+
+    /// After a frame: the summary, checked, was on screen. True the first time, so the event
+    /// loop drops the keys that were already waiting: they were typed before it showed.
+    pub(super) fn post_shown(&mut self) -> bool {
+        match &mut self.mode {
+            Mode::Post(confirm) if !confirm.shown && confirm.head != Head::Checking => {
+                confirm.shown = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn post_key(&mut self, key: KeyEvent, mut confirm: Confirm) {
         let step = |event: Event, by: isize| {
             let at = Event::ALL.iter().position(|e| *e == event).unwrap_or(0);
             let next = at.saturating_add_signed(by).min(Event::ALL.len() - 1);
             Event::ALL.get(next).copied().unwrap_or_default()
         };
+        if confirm.posting {
+            // It is GitHub's turn; the answer closes or updates the summary.
+            self.mode = Mode::Post(confirm);
+            return;
+        }
         match self.keys.action(&key, keys::POST_REVIEW) {
             Some(Action::Left) => confirm.event = step(confirm.event, -1),
             Some(Action::Right) => confirm.event = step(confirm.event, 1),
-            Some(Action::Confirm) => return self.post(confirm),
+            Some(Action::Confirm) if confirm.shown => return self.post(confirm),
             Some(Action::Back | Action::Interrupt) => {
+                self.post_job = None;
                 self.mode = Mode::Browse;
                 self.status = Some("nothing posted to GitHub".into());
                 return;
             }
-            _ => return,
+            _ => {}
         }
         self.mode = Mode::Post(confirm);
     }
 
-    /// The person confirmed: post, then mark what was posted.
+    /// The person confirmed: post on a thread of its own; [`Self::finish_post`] takes the answer.
     fn post(&mut self, mut confirm: Confirm) {
         let (Some(pull), Some(gh)) = (&self.capture.pull, self.repo.gh()) else {
             self.mode = Mode::Browse;
             return;
         };
-        if confirm.plan.body_too_long() {
-            confirm.failed = Some(format!(
-                "the review body is over GitHub's {} characters; post fewer notes",
-                plannotator_tui_review::post::MAX_BODY_CHARS
-            ));
+        if !too_long(&confirm.plan).is_empty() {
+            confirm.failed = Some("Nothing was posted: shorten the notes named above first.".into());
             self.mode = Mode::Post(confirm);
             return;
         }
         let request = confirm.plan.request(confirm.event);
-        match gh.post_review(&pull.view.repo, pull.view.number, &request) {
+        let (gh, repo, number) = (gh.clone(), pull.view.repo.clone(), pull.view.number);
+        confirm.failed = None;
+        confirm.posting = true;
+        let work = move || Answer::Posted(gh.post_review(&repo, number, &request));
+        match self.start("pr-post", Some(confirm.clone()), work) {
+            Ok(job) => {
+                self.post_job = Some(job);
+                self.status = Some("posting to GitHub\u{2026}".into());
+            }
+            Err(why) => {
+                confirm.posting = false;
+                confirm.failed = Some(format!("Nothing was posted: {why}."));
+            }
+        }
+        self.mode = Mode::Post(confirm);
+    }
+
+    /// GitHub answered the post confirmed with `confirm`.
+    fn finish_post(&mut self, mut confirm: Confirm, result: Result<PostedReview, PostError>) {
+        confirm.posting = false;
+        match result {
             Ok(review) => {
                 let ids = confirm.plan.ids();
                 let saved = self.store.record_post(&review.url, &confirm.plan.commit_id, &ids);
@@ -149,12 +278,22 @@ impl Screen {
                 if let Err(err) = saved {
                     let _ = write!(
                         status,
-                        " \u{b7} could not save the posted state ({err}); a later post may repeat these notes"
+                        " \u{b7} could not save the posted state ({err}); after a restart a post may repeat \
+                         these notes"
                     );
                 }
                 self.status = Some(status);
                 self.mode = Mode::Browse;
                 self.after_note_change();
+            }
+            Err(err) if err.may_have_posted() => {
+                let url = self.capture.pull.as_ref().map(|p| p.view.url.clone()).unwrap_or_default();
+                confirm.failed = Some(format!(
+                    "This may have been posted: {err}. Check the pull request on GitHub before you post \
+                     again: {url}"
+                ));
+                self.status = Some("may have been posted to GitHub: check the pull request".into());
+                self.mode = Mode::Post(confirm);
             }
             Err(err) => {
                 let mut why = format!("Nothing was posted: {err}.");
@@ -187,22 +326,6 @@ impl Screen {
     }
 }
 
-/// `app.py:9 new, app.py:3-5 old`.
-fn comment_places(plan: &Plan) -> String {
-    let places: Vec<String> = plan
-        .comments
-        .iter()
-        .map(|c| {
-            let side = if c.side == "LEFT" { "old" } else { "new" };
-            match c.start_line {
-                Some(start) => format!("{}:{start}-{} {side}", c.path, c.line),
-                None => format!("{}:{} {side}", c.path, c.line),
-            }
-        })
-        .collect();
-    places.join(", ")
-}
-
 /// A few words for the footer; the summary has the rest.
 fn short_reason(err: &PostError) -> &'static str {
     match err {
@@ -215,58 +338,10 @@ fn short_reason(err: &PostError) -> &'static str {
         PostError::Positions { .. } => "GitHub refused a comment's place",
         PostError::OwnPullRequest { .. } => "your own pull request",
         PostError::Other { .. } => "gh api failed",
+        PostError::Uncertain { .. } => "no answer from GitHub",
     }
 }
 
 pub(super) fn short(sha: &str) -> &str {
     sha.get(..7).unwrap_or(sha)
-}
-
-/// The summary's lines about what goes where, for the overlay.
-pub(super) fn summary(plan: &Plan) -> Vec<String> {
-    let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    let mut lines = vec![plural(plan.comments.len(), "inline comment", "inline comments")];
-    let body: Vec<String> = [
-        (InBody::Change, "whole-change note", "whole-change notes"),
-        (InBody::File, "file note", "file notes"),
-        (
-            InBody::OutsideDiff,
-            "note outside the diff, quoted with a link",
-            "notes outside the diff, quoted with a link",
-        ),
-        (
-            InBody::OffDiff,
-            "line note outdated or no longer in the diff, quoted",
-            "line notes outdated or no longer in the diff, quoted",
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(kind, one, many)| {
-        let n = plan.count_in_body(kind);
-        (n > 0).then(|| format!("  {}", plural(n, one, many)))
-    })
-    .collect();
-    if body.is_empty() {
-        lines.push("nothing else in the review body".to_owned());
-    } else {
-        lines.push(format!("{} in the review body:", plan.in_body.len()));
-        lines.extend(body);
-    }
-    if !plan.reposted.is_empty() {
-        lines.push(format!(
-            "{} edited since posted: posted again as new comments (the earlier ones stay on GitHub)",
-            plan.reposted.len()
-        ));
-    }
-    let skipped: Vec<String> = [(Skip::AlreadyPosted, "already posted"), (Skip::Empty, "empty")]
-        .into_iter()
-        .filter_map(|(why, label)| {
-            let n = plan.count_skipped(why);
-            (n > 0).then(|| format!("{n} {label}"))
-        })
-        .collect();
-    if !skipped.is_empty() {
-        lines.push(format!("skipped: {}", skipped.join(", ")));
-    }
-    lines
 }

@@ -177,10 +177,12 @@ impl Shown {
         Ok(())
     }
 
-    pub(crate) fn after_draw(&mut self) {
+    /// True when the keys already waiting should be dropped ([`Screen::after_draw`]).
+    pub(crate) fn after_draw(&mut self) -> bool {
         if let Some(screen) = &mut self.screen {
-            screen.after_draw();
+            return screen.after_draw();
         }
+        false
     }
 
     pub(crate) fn held_at_edge(&self) -> bool {
