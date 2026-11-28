@@ -275,7 +275,9 @@ impl ReviewStore {
     }
 
     /// Record a review posted to GitHub at `url`, anchored to `commit_id`, carrying `ids`. Its
-    /// time is never before the newest covered edit, as a delivery's.
+    /// time is never before the newest covered edit, as a delivery's. The review exists on
+    /// GitHub whatever the disk says, so the record keeps it even when saving fails (the error
+    /// says so): this session does not post those notes again.
     pub fn record_post(&mut self, url: &str, commit_id: &str, ids: &[String]) -> Result<()> {
         if ids.is_empty() {
             return Ok(());
@@ -285,10 +287,11 @@ impl ReviewStore {
         let at = format_millis(newest.max().unwrap_or(0).max(now_millis()));
         let posted =
             Posted { at, url: url.to_owned(), commit_id: commit_id.to_owned(), annotation_ids: ids.to_vec() };
-        self.commit(|record| {
-            record.posted.push(posted);
-            true
-        })
+        let mut next = self.record.clone();
+        next.posted.push(posted);
+        let saved = save(&self.path, &next);
+        self.record = next;
+        saved
     }
 
     /// Finish every sent, unchanged note (outdated ones too): move it to `archived` whole.

@@ -248,6 +248,20 @@ fn a_failed_save_leaves_the_store_as_it_was() {
 }
 
 #[test]
+fn a_post_stays_recorded_in_memory_when_it_cannot_be_saved() {
+    let f = Fixture::new("post-fail");
+    let mut store = f.load();
+    store.add(note("posted")).expect("adds");
+    let id = store.annotations()[0].id.clone();
+    let path = store.path().to_path_buf();
+    // A directory where the temporary file goes: writing it fails.
+    std::fs::create_dir_all(path.with_extension("json.tmp")).expect("blocker");
+    let err = store.record_post("https://github.com/o/r/pull/1#pullrequestreview-1", "abc", &[id]);
+    assert!(err.is_err(), "the failed save is reported");
+    assert!(store.is_posted(&store.annotations()[0]), "the review exists on GitHub: not posted twice");
+}
+
+#[test]
 fn times_read_back_to_the_millisecond_and_round_finer_digits_up() {
     assert_eq!(format_millis(1_793_000_000_123), "2026-10-26T07:33:20.123Z");
     assert_eq!(parse_millis("2026-10-26T07:33:20.123Z"), Some(1_793_000_000_123));
