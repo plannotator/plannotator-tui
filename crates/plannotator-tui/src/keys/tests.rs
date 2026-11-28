@@ -368,3 +368,28 @@ fn pick_changes_is_p_in_the_code_review_and_yields_to_an_older_config_that_gave_
         assert_eq!(keymap.hint(PickChanges), key, "pick-changes in {config:?}");
     }
 }
+
+#[test]
+fn post_to_github_is_ctrl_g_in_the_code_review_and_yields_to_an_older_config_that_gave_it_away() {
+    let ctrl_g = press(KeyCode::Char('g'), KeyModifiers::CONTROL);
+    let keymap = Keymap::default();
+    assert_eq!(keymap.action(&ctrl_g, REVIEW_GLOBAL), Some(PostToGithub));
+    // (config, `post-to-github`)
+    let table = [
+        ("", "ctrl+g"),
+        ("send = [\"ctrl+g\"]\n", ""),
+        ("next-hunk = [\"ctrl+g\"]\n", ""),
+        ("toggle-notes = [\"ctrl+g\"]\n", ""),
+        // `ctrl+g` in the document screen only: the code review keeps it.
+        ("word-forward = [\"ctrl+g\"]\n", "ctrl+g"),
+        ("post-to-github = [\"ctrl+p\"]\n", "ctrl+p"),
+        ("post-to-github = []\n", ""),
+    ];
+    for (config, key) in table {
+        let keymap = parse(config).unwrap_or_else(|err| panic!("{config:?} loads: {err}"));
+        assert_eq!(keymap.check(), Ok(()), "{config:?}");
+        assert_eq!(keymap.hint(PostToGithub), key, "post-to-github in {config:?}");
+    }
+    let keymap = parse("send = [\"ctrl+g\"]\n").expect("loads");
+    assert_eq!(keymap.action(&ctrl_g, REVIEW_GLOBAL), Some(Send), "the user's meaning stays");
+}

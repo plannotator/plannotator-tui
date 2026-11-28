@@ -89,7 +89,7 @@ impl Screen {
                     (key(&[Action::ChangeComment, Action::PostToGithub]), CHANGE_AND_POST),
                     (
                         key(&[Action::ReviewMenu, Action::UndoFinish]),
-                        "review menu: comment, resend, finish / undo a finish or a removal",
+                        "review menu: comment, post, resend, finish / undo a finish or a removal",
                     ),
                     (key(&[Action::PickTarget]), "choose the agent Send goes to"),
                     (
