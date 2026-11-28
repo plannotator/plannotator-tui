@@ -7,7 +7,9 @@
 //!   `start_line`/`start_side` (the same side) are added only for a range. The body is the
 //!   note's text (after a browser note's conventional-comment prefix) and, for a suggestion,
 //!   a `` ```suggestion `` block, fenced past any backticks in the code (a suggestion on
-//!   Markdown can hold a fence of its own).
+//!   Markdown can hold a fence of its own). GitHub applies a suggestion only to new lines,
+//!   so one on old lines (made in the browser or by Pi) is a plain comment with its code
+//!   quoted ([`Plan::plain_suggestions`]).
 //! - **The review body**, in note order: whole-change notes as plain paragraphs, file notes
 //!   as `**path:** text`, and line notes GitHub cannot take inline (outdated, or their lines
 //!   are no longer in the diff) as `**path (L5-L9, new):**` with the code they were made on.
@@ -37,7 +39,7 @@ use crate::patch::FilePatch;
 
 mod submit;
 
-pub use submit::{PostError, PostedReview};
+pub use submit::{POST_TIMEOUT, PostError, PostedReview};
 
 /// The browser's `OUTSIDE_DIFF_BODY_HEADING`.
 pub const OUTSIDE_DIFF_BODY_HEADING: &str = "Comments outside the diff";
@@ -48,7 +50,7 @@ pub const OUTSIDE_DIFF_QUOTE_MAX_LINES: usize = 40;
 /// The browser's `COMMENT_BODY_PLACEHOLDER`.
 pub const BODY_PLACEHOLDER: &str = "See inline comments.";
 
-/// GitHub refuses a review body longer than this many characters.
+/// GitHub refuses a review body, or an inline comment, longer than this many characters.
 pub const MAX_BODY_CHARS: usize = 65_536;
 
 /// The review's verdict. The browser defaults to a comment and offers the other two as
@@ -152,6 +154,10 @@ pub struct Plan {
     pub skipped: Vec<(String, Skip)>,
     /// Ids of included notes a post carried before they were edited: posted again, new.
     pub reposted: Vec<String>,
+    /// Ids of suggestions on old lines, posted inline as plain comments with the code quoted.
+    pub plain_suggestions: Vec<String>,
+    /// Each body entry's length in characters, by why it is in the body.
+    pub body_sizes: Vec<(InBody, usize)>,
 }
 
 impl Plan {
@@ -171,6 +177,8 @@ impl Plan {
             in_body: Vec::new(),
             skipped: Vec::new(),
             reposted: Vec::new(),
+            plain_suggestions: Vec::new(),
+            body_sizes: Vec::new(),
         };
         let mut parts: Vec<String> = Vec::new();
         let mut outside: Vec<String> = Vec::new();
@@ -183,17 +191,26 @@ impl Plan {
             let place = placement(note, files);
             let placed = match place {
                 Placement::Inline => inline_comment(note).map(|comment| plan.comments.push(comment)),
-                Placement::Body(InBody::OutsideDiff) => {
-                    outside_entry(note, target).map(|entry| outside.push(entry))
-                }
-                Placement::Body(kind) => body_entry(note, kind).map(|entry| parts.push(entry)),
+                Placement::Body(InBody::OutsideDiff) => outside_entry(note, target).map(|entry| {
+                    plan.body_sizes.push((InBody::OutsideDiff, entry.chars().count()));
+                    outside.push(entry);
+                }),
+                Placement::Body(kind) => body_entry(note, kind).map(|entry| {
+                    plan.body_sizes.push((kind, entry.chars().count()));
+                    parts.push(entry);
+                }),
             };
             if placed.is_none() {
                 plan.skipped.push((note.id.clone(), Skip::Empty));
                 continue;
             }
             match place {
-                Placement::Inline => plan.inline.push(note.id.clone()),
+                Placement::Inline => {
+                    if note.side == Side::Old && suggested(note).is_some() {
+                        plan.plain_suggestions.push(note.id.clone());
+                    }
+                    plan.inline.push(note.id.clone());
+                }
                 Placement::Body(kind) => plan.in_body.push((note.id.clone(), kind)),
             }
             if state == Posting::Edited {
@@ -241,6 +258,28 @@ impl Plan {
     pub fn body_too_long(&self) -> bool {
         self.body.chars().count() > MAX_BODY_CHARS
     }
+
+    /// The inline comments over GitHub's limit, with their length in characters.
+    pub fn too_long_comments(&self) -> Vec<(&InlineComment, usize)> {
+        self.comments
+            .iter()
+            .map(|c| (c, c.body.chars().count()))
+            .filter(|(_, chars)| *chars > MAX_BODY_CHARS)
+            .collect()
+    }
+
+    /// How many characters of the body each kind of note takes, the largest first.
+    pub fn body_size_by_kind(&self) -> Vec<(InBody, usize)> {
+        let mut sizes: Vec<(InBody, usize)> = Vec::new();
+        for (kind, chars) in &self.body_sizes {
+            match sizes.iter_mut().find(|(k, _)| k == kind) {
+                Some((_, total)) => *total += chars,
+                None => sizes.push((*kind, *chars)),
+            }
+        }
+        sizes.sort_by_key(|(_, chars)| std::cmp::Reverse(*chars));
+        sizes
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -278,9 +317,16 @@ fn github_side(side: Side) -> &'static str {
 /// The browser's `buildAnnotationFileComments` for one note; `None` when its body is empty.
 fn inline_comment(note: &CodeAnnotation) -> Option<InlineComment> {
     let mut body = format!("{}{}", conventional_prefix(&note.other), text(note));
-    if let Some(code) = suggested(note) {
-        let fence = fence(code);
-        let _ = write!(body, "\n\n{fence}suggestion\n{code}\n{fence}");
+    match (suggested(note), note.side) {
+        (Some(code), Side::New) => {
+            let fence = fence(code);
+            let _ = write!(body, "\n\n{fence}suggestion\n{code}\n{fence}");
+        }
+        // GitHub cannot apply a suggestion to lines the change removed.
+        (Some(code), Side::Old) => {
+            let _ = write!(body, "\n\nSuggested code:\n{}", code_fence(code));
+        }
+        (None, _) => {}
     }
     let body = body.trim().to_owned();
     if body.is_empty() {

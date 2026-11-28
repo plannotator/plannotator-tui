@@ -303,3 +303,40 @@ fn gh_failures_are_named_for_the_person() {
         "GitHub refused the place of an inline comment (Unprocessable Entity: Line could not be resolved)"
     );
 }
+
+#[test]
+fn a_suggestion_on_old_lines_is_a_plain_comment_with_its_code_quoted() {
+    // GitHub applies a suggestion only to new lines; the browser or Pi can make one on old.
+    let old = note(json!({"id": "s", "type": "suggestion", "side": "old", "lineStart": 2, "lineEnd": 2,
+        "text": "keep it", "suggestedCode": "two()"}));
+    let plan = plan(&[old]);
+    assert_eq!(plan.comments.len(), 1, "{plan:?}");
+    assert_eq!(plan.comments[0].side, "LEFT");
+    assert_eq!(plan.comments[0].body, "keep it\n\nSuggested code:\n```\ntwo()\n```");
+    assert_eq!(plan.plain_suggestions, ["s"]);
+}
+
+#[test]
+fn notes_too_long_for_github_are_named_before_posting() {
+    let long = "x".repeat(MAX_BODY_CHARS + 10);
+    let one = plan(&[line("a", "new", 2, 2, &long), line("b", "new", 3, 3, "short")]);
+    let too_long = one.too_long_comments();
+    assert_eq!(too_long.len(), 1);
+    assert_eq!((too_long[0].0.line, too_long[0].1), (2, MAX_BODY_CHARS + 10));
+    assert!(!one.body_too_long());
+
+    let quoted = "y\n".repeat(30);
+    let outside: Vec<CodeAnnotation> = (0..2000)
+        .map(|n| {
+            note(json!({"id": format!("o{n}"), "lineStart": 40, "lineEnd": 41, "text": "why?",
+                "anchorText": quoted, "outsideDiff": true}))
+        })
+        .chain([note(json!({"id": "g", "scope": "general", "filePath": "", "lineStart": 0, "lineEnd": 0,
+            "text": "overall fine"}))])
+        .collect();
+    let plan = plan(&outside);
+    assert!(plan.body_too_long());
+    let by_kind = plan.body_size_by_kind();
+    assert_eq!(by_kind.first().map(|(kind, _)| *kind), Some(InBody::OutsideDiff), "{by_kind:?}");
+    assert_eq!(by_kind.get(1), Some(&(InBody::Change, "overall fine".len())));
+}
