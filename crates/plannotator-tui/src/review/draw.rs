@@ -1,36 +1,31 @@
-//! The frame: our header and footer around the diff (the viewer draws no chrome), the
-//! notes rail on the right (`rail`), and the comment box, menu, picker and help over them
-//! (`overlays`). The look
+//! The frame: our header and footer (`footer`) around the diff (the viewer draws no chrome),
+//! the file list on the left (`files`), the notes rail on the right (`rail`), and the
+//! comment box (`compose_at`), menu, picker and help over them (`overlays`). The look
 //! is the document review's: the same buttons, hints and boxes from `ui/`.
 
 use anyhow::Result;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Style, Stylize as _};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
-use unicode_width::UnicodeWidthStr as _;
 
 use plannotator_tui_review::Side;
 
-use super::diff::{Lines, Progress};
+use super::diff::Lines;
+use super::files::fit;
 use super::{Draft, Focus, Geometry, Mode, Screen};
-use crate::keys::Action;
-use crate::theme::palette;
-use crate::ui::{compose, hints, send_button};
+use crate::ui::compose;
 
 const RAIL_WIDTH: u16 = 36;
-const RAIL_MIN_WIDTH: u16 = 28;
+pub(super) const RAIL_MIN_WIDTH: u16 = 28;
 /// Below this the rail is dropped; notes still show as gutter markers.
-const RAIL_MIN_TOTAL_WIDTH: u16 = 80;
-/// The comment box's widest; code suggestions want the room.
-pub(super) const COMPOSE_MAX_WIDTH: u16 = 84;
+pub(super) const RAIL_MIN_TOTAL_WIDTH: u16 = 80;
 
 /// The most characters of a PR's title the header shows.
 const PR_TITLE_MAX: usize = 48;
 
 impl Screen {
     pub(crate) fn draw(&mut self, frame: &mut Frame) -> Result<()> {
+        self.take_whitespace()?;
+        self.track_current();
         let area = frame.area();
         let [header, body, footer] = Layout::vertical([
             Constraint::Length(1),
@@ -39,33 +34,100 @@ impl Screen {
         ])
         .areas(area);
         // A hidden rail gives its columns to the diff, which the viewer reflows as on a resize.
-        let rail_width = if self.rail_shown() && area.width >= RAIL_MIN_TOTAL_WIDTH {
-            (area.width * 3 / 10).clamp(RAIL_MIN_WIDTH, RAIL_WIDTH)
+        let mut rail_width = if self.rail_shown() && area.width >= RAIL_MIN_TOTAL_WIDTH {
+            let fitted = (area.width * 3 / 10).clamp(RAIL_MIN_WIDTH, RAIL_WIDTH);
+            self.dividers.notes_width(fitted, body.width, self.files_wanted())
         } else {
             0
         };
-        let [diff, _gap, rail] = Layout::horizontal([
+        // The file list on the left, as wide as its names need within its share; without
+        // room it hides, unless it has the focus, when the notes rail makes way for it.
+        // A list that does not show builds no rows.
+        let focused = self.focus == Focus::Files;
+        let wanted = self.files_wanted();
+        let content = if wanted { self.shown_width() } else { 0 };
+        let fits = |room: u16, focused| fit::width(content, room, self.files.chosen_width(), focused);
+        let mut files_width = None;
+        if wanted {
+            files_width = fits(body.width.saturating_sub(rail_width + u16::from(rail_width > 0)), focused);
+            if files_width.is_none() && focused && rail_width > 0 {
+                rail_width = 0;
+                files_width = fits(body.width, focused);
+            }
+        }
+        let [main, _gap, rail] = Layout::horizontal([
             Constraint::Min(1),
             Constraint::Length(u16::from(rail_width > 0)),
             Constraint::Length(rail_width),
         ])
         .areas(body);
-        self.geometry = Geometry { diff, rail, ..Geometry::default() };
+        // Not even the whole width fits the list at its narrowest: `f` and the footer say so.
+        self.files.no_room = wanted && fits(body.width, true).is_none();
+        if files_width.is_none() && focused {
+            self.focus = Focus::Diff;
+        }
+        self.files.drawn(files_width.unwrap_or(0));
+        let (files, diff) = match files_width {
+            Some(width) => {
+                let [files, _divider, diff] = Layout::horizontal([
+                    Constraint::Length(width),
+                    Constraint::Length(1),
+                    Constraint::Min(1),
+                ])
+                .areas(main);
+                (files, diff)
+            }
+            None => (Rect::default(), main),
+        };
+        self.geometry = Geometry { screen: area, diff, rail, files, ..Geometry::default() };
+        self.dividers.notes_drawn(rail_width);
+        self.dividers.place(files, rail);
+        // Before anything asks whether the diff is split: `auto` follows the terminal.
+        self.decide_auto(area.width, diff.width)?;
         self.draw_header(frame, header);
-        match &mut self.whole {
-            Some(whole) => whole.draw(frame, diff)?,
-            None => self.diff.draw(frame, diff)?,
+        let cursor_selected = self.cursor_selected();
+        if let Some(whole) = &mut self.whole {
+            whole.draw(frame, diff)?;
+        } else {
+            // The notes' boxes as the last frame's columns size them, then again for this
+            // frame's when those changed (a resize, a pane opened or closed, the line between
+            // the sides moved), drawn again before anything shows.
+            self.sync_boxes();
+            self.diff.draw(frame, diff)?;
+            if self.sync_boxes() {
+                self.diff.draw(frame, diff)?;
+            }
+        }
+        let (middle, code) = match self.active_diff_mut() {
+            Some(shown) => {
+                let middle = if shown.split() { shown.split_line() } else { None };
+                (middle, (diff.top()..diff.bottom()).map(|y| shown.code_row(y)).collect())
+            }
+            None => (None, Vec::new()),
+        };
+        let code = |y: u16| code.get(usize::from(y - diff.y)).copied().unwrap_or(true);
+        let selected = super::mouse::tint_selection(frame.buffer_mut(), diff, middle, cursor_selected, code);
+        self.draw_boxes(frame);
+        self.tell_saved_below();
+        if files.width > 0 {
+            let listing = self.listing();
+            self.draw_files(frame, files, &listing);
         }
         if rail_width > 0 {
             self.draw_rail(frame, rail);
         }
+        self.dividers.draw(frame);
         self.draw_footer(frame, footer);
+        if !matches!(self.mode, Mode::Compose(_)) {
+            self.compose_at = None;
+        }
         match &self.mode {
             Mode::Compose(draft) => {
                 let draft = draft.clone();
                 self.draw_compose(frame, diff, &draft);
             }
             Mode::Menu(cursor) => self.draw_menu(frame, *cursor),
+            Mode::Settings(cursor) => self.draw_settings(frame, *cursor),
             Mode::PickTarget => {
                 let root = self.real_root();
                 self.picker.draw(frame, area, &self.keys, &root, self.start_delivery.as_deref());
@@ -79,8 +141,13 @@ impl Screen {
                 let confirm = confirm.clone();
                 self.draw_post(frame, area, &confirm);
             }
-            Mode::Browse | Mode::ConfirmQuit => {}
+            Mode::Browse => self.draw_toolbar(frame, diff, selected),
+            Mode::Kinds(cursor) => self.draw_kinds(frame, *cursor),
+            Mode::ConfirmQuit | Mode::FilterFiles => {}
         }
+        // Last, so whatever was drawn over the line between the sides (the toolbar, a box)
+        // keeps its cells and takes their clicks.
+        self.draw_split_line(frame, diff);
         Ok(())
     }
 
@@ -97,223 +164,9 @@ impl Screen {
         format!("PR #{}{title} \u{b7} {} \u{2190} {}", view.number, view.base_ref, view.head_ref)
     }
 
-    /// `Uncommitted · 4 files +120 −30` on the left; on the right the Review menu and the
-    /// Send button, on the edge.
-    fn draw_header(&mut self, frame: &mut Frame, area: Rect) {
-        let (added, removed) = self.capture.totals();
-        let files = self.capture.files.len();
-        let title = match self.whole_title() {
-            Some(whole) => format!(" {whole} "),
-            None => format!(
-                " {} \u{b7} {files} file{} +{added} \u{2212}{removed} \u{b7} {} ",
-                self.scope_title(),
-                if files == 1 { "" } else { "s" },
-                self.viewed_label()
-            ),
-        };
-        let send = format!(" {} ", self.send_label());
-        let review = match self.keys.hint(Action::ReviewMenu) {
-            key if key.is_empty() => " Review \u{25be} ".to_owned(),
-            key => format!(" Review \u{25be} ({key}) "),
-        };
-        let buf = frame.buffer_mut();
-        buf.set_span(
-            area.x,
-            area.y,
-            &Span::styled(title.as_str(), Style::new().fg(palette().accent).bold()),
-            area.width,
-        );
-        let send_width = (send.width() as u16).min(area.width);
-        let send_rect = Rect { x: area.right() - send_width, y: area.y, width: send_width, height: 1 };
-        let style = send_button::style(&self.send_state, self.store.pending().len());
-        buf.set_span(send_rect.x, send_rect.y, &Span::styled(send, style), send_rect.width);
-        self.geometry.send_button = Some(send_rect);
-        let review_width = review.width() as u16;
-        let room = area.width.saturating_sub(send_width + 1 + title.width() as u16);
-        if review_width <= room {
-            let rect = Rect { x: send_rect.x - 1 - review_width, y: area.y, width: review_width, height: 1 };
-            let style = Style::new().fg(palette().accent).bg(palette().toolbar_bg);
-            buf.set_span(rect.x, rect.y, &Span::styled(review, style), rect.width);
-            self.geometry.review_button = Some(rect);
-        }
-    }
-
-    fn footer_height(&self, width: u16) -> u16 {
-        if self.mode == Mode::ConfirmQuit { 1 } else { self.footer_text(width).1.len().max(1) as u16 }
-    }
-
-    fn draw_footer(&self, frame: &mut Frame, area: Rect) {
-        if self.mode == Mode::ConfirmQuit {
-            let answers = [(Action::Yes, "send"), (Action::No, "quit"), (Action::Back, "cancel")]
-                .into_iter()
-                .filter_map(|(action, label)| self.keys.labelled(action, label))
-                .collect::<Vec<_>>()
-                .join(" \u{b7} ");
-            let question = format!(" send notes to {} before quitting? {answers}", self.delivery.describe());
-            frame.render_widget(Paragraph::new(Line::from(Span::raw(question).bold())), area);
-            return;
-        }
-        let (text, rows) = self.footer_text(area.width);
-        for (index, (hints, y)) in rows.iter().rev().zip((area.y..area.bottom()).rev()).enumerate() {
-            let row = Rect { y, height: 1, ..area };
-            let hints = if hints.is_empty() { String::new() } else { format!("{hints} ") };
-            let help_area = if index == 0 {
-                let [text_area, help_area] =
-                    Layout::horizontal([Constraint::Min(0), Constraint::Length(hints.width() as u16)])
-                        .areas(row);
-                // The disk notice stands out from the rest of the dim text.
-                let notice = self.disk_notice().map(|n| format!(" {n}"));
-                let line = match notice.as_deref().and_then(|n| Some((n, text.strip_prefix(n)?))) {
-                    Some((notice, rest)) => Line::from(vec![
-                        Span::styled(notice.to_owned(), Style::new().fg(palette().accent).bold()),
-                        Span::raw(rest).dim(),
-                    ]),
-                    None => Line::from(Span::raw(text.as_str()).dim()),
-                };
-                frame.render_widget(Paragraph::new(line), text_area);
-                help_area
-            } else {
-                row
-            };
-            frame
-                .render_widget(Paragraph::new(Line::from(Span::raw(hints).dim()).right_aligned()), help_area);
-        }
-    }
-
-    /// The footer's left text (status first, as in document reviews) and its hint rows.
-    fn footer_text(&self, width: u16) -> (String, Vec<String>) {
-        let mut parts: Vec<String> = self.nav.notice().into_iter().chain(self.disk_notice()).collect();
-        parts.extend(self.status.iter().cloned());
-        if self.whole.as_ref().is_some_and(|w| w.version == super::whole::Version::Base)
-            && self.status.as_deref() != Some(super::whole::BASE_READ_ONLY)
-        {
-            parts.push(super::whole::BASE_READ_ONLY.to_owned());
-        }
-        match self.diff.progress() {
-            Progress::Loading => parts.push("loading the diff\u{2026}".into()),
-            Progress::Coloring => parts.push("coloring\u{2026}".into()),
-            Progress::SourceFailed => parts.push("source unavailable".into()),
-            Progress::Failed(error) => parts.push(format!("diff error: {error}")),
-            Progress::Ready => {}
-        }
-        let notes = self.store.annotations();
-        let outdated = notes.iter().filter(|n| super::notes::is_outdated(n)).count();
-        if self.cursor_file_viewed() {
-            parts.push("\u{2713} viewed".into());
-        }
-        parts.push(self.repo_name());
-        parts.push(match outdated {
-            0 => count(notes.len()),
-            n => format!("{} ({n} outdated)", count(notes.len())),
-        });
-        if let Some(lines) = self.diff.selection() {
-            let span = if lines.first == lines.last {
-                lines.first.to_string()
-            } else {
-                format!("{}-{}", lines.first, lines.last)
-            };
-            parts.push(format!("selected {span} {}", lines.side.as_str()));
-        }
-        if self.notes_rail.closed() {
-            parts.push(match self.keys.hint(Action::ToggleNotes) {
-                key if key.is_empty() => "notes hidden".to_owned(),
-                key => format!("notes hidden: {key} shows them"),
-            });
-        } else if self.rail_shown() && width < RAIL_MIN_TOTAL_WIDTH {
-            parts.push("rail hidden: widen to \u{2265}80 cols".into());
-        }
-        let text = format!(" {}", parts.join(" \u{b7} "));
-        let room = usize::from(width).saturating_sub(1);
-        let beside = room.saturating_sub(text.width() + 1);
-        (text, hints::flow(&self.footer_hints(), room, beside))
-    }
-
-    /// `the diff changed on disk · r refreshes`, once a check saw the diff change.
-    fn disk_notice(&self) -> Option<String> {
-        self.watch.changed().then(|| match self.keys.hint(Action::Reload) {
-            key if key.is_empty() => "the diff changed on disk".to_owned(),
-            key => format!("the diff changed on disk \u{b7} {key} refreshes"),
-        })
-    }
-
-    fn footer_hints(&self) -> Vec<String> {
-        if matches!(self.mode, Mode::Compose(_)) {
-            return Vec::new();
-        }
-        let key = |action, label| self.keys.labelled(action, label);
-        let pair = |a: Action, b: Action, label: &str| {
-            let keys: Vec<String> =
-                [a, b].map(|x| self.keys.hint(x)).into_iter().filter(|k| !k.is_empty()).collect();
-            (!keys.is_empty()).then(|| format!("{} {label}", keys.join("/")))
-        };
-        let tail = [key(Action::Send, "send"), key(Action::Help, "help"), key(Action::Quit, "quit")];
-        if let (Some(whole), Focus::Diff) = (&self.whole, self.focus) {
-            let current = whole.version == super::whole::Version::Current;
-            let back: Vec<String> = [Action::WholeFile, Action::WholeBase, Action::Back]
-                .map(|x| self.keys.hint(x))
-                .into_iter()
-                .filter(|k| !k.is_empty())
-                .collect();
-            let hints = [
-                (!back.is_empty()).then(|| format!("{} back to the diff", back.join("/"))),
-                current.then(|| key(Action::Visual, "select")).flatten(),
-                current.then(|| key(Action::Comment, "comment")).flatten(),
-                key(Action::GoToDefinition, "definition"),
-                pair(Action::NextHunk, Action::PreviousHunk, "change"),
-                pair(Action::NextFile, Action::PreviousFile, "file"),
-                (!self.store.annotations().is_empty()).then(|| key(Action::CycleFocus, "notes")).flatten(),
-            ];
-            return hints.into_iter().chain(tail).flatten().collect();
-        }
-        let hints: Vec<Option<String>> = match self.focus {
-            Focus::Diff if self.diff.selection().is_some() => vec![
-                self.diff.selecting().then(|| key(Action::Visual, "end selection")).flatten(),
-                key(Action::Comment, "comment"),
-                key(Action::Suggest, "suggest"),
-                key(Action::Back, "clear"),
-            ],
-            Focus::Diff => [
-                key(Action::Visual, "select"),
-                key(Action::Comment, "comment"),
-                key(Action::Suggest, "suggest"),
-                key(Action::FileComment, "file note"),
-                pair(Action::WholeFile, Action::WholeBase, "whole file"),
-                key(Action::GoToDefinition, "definition"),
-                pair(Action::NextHunk, Action::PreviousHunk, "hunk"),
-                pair(Action::NextFile, Action::PreviousFile, "file"),
-                key(Action::ToggleViewed, "viewed"),
-                key(Action::Reload, "reload"),
-                (!self.store.annotations().is_empty()).then(|| key(Action::CycleFocus, "notes")).flatten(),
-            ]
-            .into_iter()
-            .chain(tail)
-            .collect(),
-            Focus::Notes => [
-                pair(Action::Down, Action::Up, "move"),
-                key(Action::Edit, "edit"),
-                key(Action::Remove, "remove"),
-                key(Action::ToggleNotes, "hide"),
-                key(Action::CycleFocus, "diff"),
-            ]
-            .into_iter()
-            .chain(tail)
-            .collect(),
-        };
-        hints.into_iter().flatten().collect()
-    }
-
-    /// The comment box, along the bottom of the diff, as wide as code needs.
+    /// The comment box, next to what it is about (`compose_at`).
     fn draw_compose(&mut self, frame: &mut Frame, diff: Rect, draft: &Draft) {
-        let width = diff.width.min(COMPOSE_MAX_WIDTH);
-        let wrap_width = usize::from(width.saturating_sub(compose::CHROME));
-        self.geometry.compose_wrap = wrap_width;
-        let height = compose::height(&self.compose, wrap_width).min(diff.height);
-        let rect = Rect {
-            x: diff.x + (diff.width - width) / 2,
-            y: diff.bottom().saturating_sub(height),
-            width,
-            height,
-        };
+        let rect = self.compose_rect(diff, draft);
         let verb = match draft {
             Draft::Comment(lines) => {
                 format!("comment on {}", lines_label(lines))
@@ -327,7 +180,10 @@ impl Screen {
             Draft::Edit(_) => "edit".to_owned(),
         };
         let title = self.compose.heading(&verb, self.shift_enter, &self.keys);
-        compose::draw(frame, rect, &self.compose, &title);
+        let (text, first) = compose::draw(frame, rect, &self.compose, &title);
+        // The text wraps one column short of its area, which keeps a column for the cursor.
+        self.geometry.compose_wrap = usize::from(text.width.saturating_sub(1)).max(1);
+        self.geometry.compose_text = Some((text, first));
     }
 }
 
@@ -339,6 +195,6 @@ fn lines_label(lines: &Lines) -> String {
 }
 
 /// `1 note`, `3 notes`.
-fn count(notes: usize) -> String {
+pub(super) fn count(notes: usize) -> String {
     if notes == 1 { "1 note".to_owned() } else { format!("{notes} notes") }
 }

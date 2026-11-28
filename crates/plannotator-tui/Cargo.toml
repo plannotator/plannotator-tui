@@ -14,9 +14,9 @@ name = "plannotator-tui"
 path = "src/main.rs"
 
 [dependencies]
-plannotator-tui-schema = { path = "../plannotator-tui-schema", version = "0.11.0" }
-plannotator-tui-hosts = { path = "../plannotator-tui-hosts", version = "0.11.0" }
-plannotator-tui-review = { path = "../plannotator-tui-review", version = "0.11.0" }
+plannotator-tui-schema = { path = "../plannotator-tui-schema", version = "0.12.1" }
+plannotator-tui-hosts = { path = "../plannotator-tui-hosts", version = "0.12.1" }
+plannotator-tui-review = { path = "../plannotator-tui-review", version = "0.12.1" }
 anyhow.workspace = true
 # The Pi link's per-process token (src/pi.rs). Already in the tree through dev-dependencies.
 getrandom = "0.3"
@@ -43,10 +43,14 @@ terminal-colorsaurus = "1.0.3"
 # Already in the tree through crossterm; polls the terminal for a hang-up (src/hangup.rs) and
 # names it for `last --stdin` (src/last/mod.rs).
 rustix = { version = "1", features = ["event", "fs", "stdio", "termios"] }
+# Already in the tree through crossterm; ends a code review cleanly on SIGHUP and SIGTERM,
+# its git commands and index copies with it (src/review/exit.rs).
+signal-hook = "0.3"
 # The diff viewer behind `plannotator-tui review` (src/review/). Unix only: its patch reader is.
 # Default features off: `dev-tty` would switch crossterm, for this whole build, to reading
 # /dev/tty, and `clipboard` is its own macOS clipboard; this app owns its input and copies.
-diffs-rs = { version = "0.2.1", default-features = false }
+# 0.2.4: the version the unpublished branch patched in at the workspace root carries.
+diffs-rs = { version = "0.2.6", default-features = false }
 
 [dev-dependencies]
 rusqlite = { version = "0.31.0", features = ["bundled"] }

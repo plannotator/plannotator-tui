@@ -7,6 +7,7 @@ use plannotator_tui_review::Side;
 use ratatui::crossterm::event::{Event, KeyEvent, KeyEventKind, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 
+use super::diff::Diff;
 use super::whole::Version;
 use super::{Focus, Mode, Screen};
 use crate::keys::{self, Action};
@@ -40,24 +41,85 @@ impl MenuRow {
 
 impl Screen {
     pub(crate) fn handle_event(&mut self, event: Event) -> Result<()> {
+        let event = match event {
+            Event::Mouse(mouse) => match crate::ui::drag::on_screen(mouse, self.geometry.screen) {
+                Some(mouse) => Event::Mouse(mouse),
+                None => return Ok(()),
+            },
+            event => event,
+        };
         if matches!(event, Event::Key(_) | Event::Paste(_)) {
             self.last_key = Some(std::time::Instant::now());
+            self.toolbar = None;
+        }
+        // A drag ends with its release over the review. Anything else first (a key, a paste,
+        // the terminal resized or left, a second press, the pointer moving with no button
+        // held, which says the release went elsewhere, any mouse event over a box or the
+        // help) drops it unapplied, its highlight with it, so what is lit is what `c` uses.
+        let drops = match &event {
+            Event::Key(key) => key.kind != KeyEventKind::Release,
+            Event::Paste(_) | Event::Resize(..) | Event::FocusLost => true,
+            Event::Mouse(mouse) => {
+                self.mode != Mode::Browse
+                    || matches!(mouse.kind, MouseEventKind::Down(_) | MouseEventKind::Moved)
+            }
+            Event::FocusGained => false,
+        };
+        if drops {
+            self.cancel_drags();
+        }
+        if event == Event::FocusLost {
+            self.dividers.unlight();
+        }
+        // A waiting whitespace change is taken before anything that reads the diff; a burst
+        // of whitespace changes waits for the frame (`settings::whitespace`).
+        if !self.changes_whitespace_only(&event) {
+            self.take_whitespace()?;
         }
         match event {
-            Event::Key(key) if key.kind != KeyEventKind::Release => self.key(key),
-            Event::Paste(text) if matches!(self.mode, Mode::Compose(_)) => {
-                self.compose.insert_text(&text);
-                Ok(())
+            Event::Key(key) if key.kind != KeyEventKind::Release => self.key(key)?,
+            Event::Paste(text) if matches!(self.mode, Mode::Compose(_)) => self.compose.insert_text(&text),
+            Event::Paste(text) if self.mode == Mode::FilterFiles => self.paste_filter(&text),
+            Event::Mouse(mouse) => {
+                // Nothing the mouse does may end the review: what fails is said in the footer.
+                if let Err(error) = self.mouse(mouse) {
+                    self.cancel_drags();
+                    self.status = Some(format!("{error:#}"));
+                }
             }
-            Event::Mouse(mouse) => self.mouse(mouse),
             Event::Resize(..) => {
                 if let Some(whole) = &mut self.whole {
                     whole.handle_event(event.clone())?;
                 }
-                self.diff.handle_event(event).map(drop)
+                self.diff.handle_event(event)?;
             }
-            _ => Ok(()),
+            _ => {}
         }
+        if let Some(notice) = self.active_diff_mut().and_then(Diff::take_notice) {
+            self.status = Some(notice.into());
+        }
+        // A key that opened a box, the help or a menu mid-drag dropped the drag above; one
+        // that did so by the mouse (a toolbar button) leaves none behind either.
+        if self.mode != Mode::Browse {
+            self.cancel_drags();
+        }
+        // With a draft open no line between panes can be dragged, so none is lit.
+        if matches!(self.mode, Mode::Compose(_)) {
+            self.dividers.unlight();
+        }
+        // Whatever moved the diff (a key, a note picked in the rail, a jump, the mouse), the
+        // file list and the footer follow the file its cursor is in; the frame asks again.
+        self.track_current();
+        self.remember_settings();
+        Ok(())
+    }
+
+    /// Drop a drag in progress, of lines or of a pane's edge, without applying it.
+    pub(super) fn cancel_drags(&mut self) {
+        if self.drag.take().is_some() {
+            self.sync_markers();
+        }
+        self.dividers.cancel();
     }
 
     fn key(&mut self, key: KeyEvent) -> Result<()> {
@@ -67,7 +129,7 @@ impl Screen {
                 // Up and Down move by the rows the box shows; before its first frame, by
                 // the widest it can be.
                 let wrap = match self.geometry.compose_wrap {
-                    0 => usize::from(super::draw::COMPOSE_MAX_WIDTH.saturating_sub(compose::CHROME)),
+                    0 => usize::from(super::compose_at::MAX_WIDTH.saturating_sub(compose::CHROME)),
                     drawn => drawn,
                 };
                 match self.compose.key(&self.keys, key, wrap) {
@@ -79,17 +141,25 @@ impl Screen {
             }
             Mode::ConfirmQuit => {
                 match self.keys.action(&key, keys::CONFIRM_QUIT) {
-                    Some(Action::Yes | Action::Confirm) => {
+                    // Only this review's notes can be sent from here.
+                    Some(Action::Yes | Action::Confirm) if self.has_unsent() => {
                         self.mode = Mode::Browse;
                         self.send_and_quit();
                     }
                     Some(Action::No) => self.quit = true,
-                    Some(Action::Back) => self.mode = Mode::Browse,
+                    Some(Action::Back) => {
+                        self.mode = Mode::Browse;
+                        self.go_to_unsent_elsewhere();
+                    }
                     _ => {}
                 }
                 Ok(())
             }
             Mode::Menu(cursor) => self.menu_key(key, cursor),
+            Mode::Settings(cursor) => {
+                self.settings_key(key, cursor);
+                Ok(())
+            }
             Mode::PickTarget => {
                 match self.picker.key(&self.keys, &key, self.start_delivery.is_some()) {
                     PickerKey::Stay => {}
@@ -115,6 +185,8 @@ impl Screen {
                 Ok(())
             }
             Mode::Pick(pick) => self.pick_key(key, pick),
+            Mode::FilterFiles => self.filter_key(key),
+            Mode::Kinds(cursor) => self.kinds_key(key, cursor),
             Mode::Post(confirm) => {
                 self.post_key(key, confirm);
                 Ok(())
@@ -148,7 +220,7 @@ impl Screen {
                         self.show_selected_note();
                         Focus::Notes
                     }
-                    Focus::Diff | Focus::Notes => Focus::Diff,
+                    Focus::Diff | Focus::Notes | Focus::Files => Focus::Diff,
                 };
                 return Ok(());
             }
@@ -181,24 +253,73 @@ impl Screen {
                 self.mode = Mode::Help;
                 return Ok(());
             }
+            Some(action @ (Action::NarrowNotes | Action::WidenNotes)) => {
+                self.resize_notes(action == Action::WidenNotes);
+                return Ok(());
+            }
             Some(Action::ToggleNotes) => {
                 self.toggle_notes();
                 return Ok(());
             }
+            Some(Action::DiffSettings) => {
+                self.open_settings();
+                return Ok(());
+            }
+            Some(Action::PickChanges) => {
+                self.pick_request = true;
+                return Ok(());
+            }
             _ => {}
+        }
+        if self.focus != Focus::Diff && self.whitespace_key(&key) {
+            self.toggle_whitespace();
+            return Ok(());
         }
         match self.focus {
             Focus::Diff => self.diff_key(key),
             Focus::Notes => self.notes_key(key),
+            Focus::Files => self.files_key(key),
         }
     }
 
     fn diff_key(&mut self, key: KeyEvent) -> Result<()> {
-        let Some(action) = self.keys.action(&key, keys::DIFF) else { return Ok(()) };
+        if self.box_key(&key)? {
+            return Ok(());
+        }
+        match self.keys.action(&key, keys::DIFF) {
+            Some(action) => self.diff_action(action),
+            None => Ok(()),
+        }
+    }
+
+    /// A diff key's action, or the toolbar button for it.
+    fn diff_action(&mut self, action: Action) -> Result<()> {
         match action {
+            Action::CopyLines => {
+                self.copy_selection();
+                return Ok(());
+            }
             Action::GoToDefinition => return self.go_to_definition(),
             Action::JumpBack => return self.jump_history(false),
             Action::JumpForward => return self.jump_history(true),
+            // The file list's keys work the same over the whole-file view.
+            Action::ToggleFiles => {
+                self.toggle_files();
+                return Ok(());
+            }
+            Action::FilterFiles => {
+                self.start_file_filter();
+                return Ok(());
+            }
+            Action::FilterKinds => {
+                self.mode = Mode::Kinds(0);
+                return Ok(());
+            }
+            Action::HideViewed => return self.toggle_hide_viewed(),
+            Action::NarrowFiles | Action::WidenFiles => {
+                self.resize_files(action == Action::WidenFiles);
+                return Ok(());
+            }
             _ => {}
         }
         if self.whole.is_some() {
@@ -210,7 +331,10 @@ impl Screen {
             Action::Visual | Action::VisualLine => return self.diff.begin_or_end_selection(),
             Action::Comment => return self.start_comment(),
             Action::Suggest => return self.start_suggestion(),
-            Action::FileComment => return self.start_file_comment(),
+            Action::FileComment => {
+                self.start_file_comment();
+                return Ok(());
+            }
             Action::WholeFile => return self.open_whole(Version::Current),
             Action::WholeBase => return self.open_whole(Version::Base),
             Action::Left => return self.go_to_side(Side::Old),
@@ -223,12 +347,28 @@ impl Screen {
             Action::Bottom => Command::LastSource,
             Action::NextHunk => Command::NextHunk,
             Action::PreviousHunk => Command::PreviousHunk,
-            Action::NextFile => Command::NextFile,
-            Action::PreviousFile => Command::PreviousFile,
-            Action::ToggleLayout => Command::ToggleLayout,
-            Action::ToggleWrap => Command::ToggleWrap,
-            Action::ToggleFiles => Command::Files,
-            Action::ToggleViewed => return self.toggle_viewed(),
+            Action::NextFile => return self.step_file(true),
+            Action::PreviousFile => return self.step_file(false),
+            Action::ToggleLayout => {
+                self.toggle_layout();
+                return Ok(());
+            }
+            Action::ToggleWrap => {
+                self.toggle_wrap();
+                return Ok(());
+            }
+            Action::ToggleWhitespace => {
+                self.toggle_whitespace();
+                return Ok(());
+            }
+            Action::SplitLeft | Action::SplitRight => {
+                self.step_split(action == Action::SplitRight);
+                return Ok(());
+            }
+            Action::ToggleViewed => {
+                self.toggle_viewed();
+                return Ok(());
+            }
             Action::NextUnviewed => return self.jump_unviewed(true),
             Action::PreviousUnviewed => return self.jump_unviewed(false),
             Action::Confirm => Command::Activate,
@@ -293,6 +433,30 @@ impl Screen {
         Ok(())
     }
 
+    /// A click on the header's Send button, menus, switches or chip does what it says. False
+    /// when it is on none of them.
+    fn header_click(&mut self, at: Position) -> bool {
+        let inside = |rect: Option<Rect>| rect.is_some_and(|r| r.contains(at));
+        if inside(self.geometry.send_button) {
+            self.send(false);
+        } else if inside(self.geometry.review_button) {
+            self.mode = Mode::Menu(0);
+        } else if inside(self.geometry.settings_button) {
+            self.open_settings();
+        } else if inside(self.geometry.wrap_switch) {
+            self.toggle_wrap();
+        } else if inside(self.geometry.whitespace_chip) {
+            self.toggle_whitespace();
+        } else if let Some(&(_, split)) =
+            self.geometry.layout_switch.iter().find(|(rect, _)| rect.contains(at))
+        {
+            self.pick_layout(split);
+        } else {
+            return false;
+        }
+        true
+    }
+
     fn mouse(&mut self, mouse: MouseEvent) -> Result<()> {
         let at = Position::new(mouse.column, mouse.row);
         let inside = |rect: Option<Rect>| rect.is_some_and(|r| r.contains(at));
@@ -306,15 +470,71 @@ impl Screen {
                 self.mode = Mode::Browse;
                 return Ok(());
             }
+            Mode::Settings(_) => {
+                self.settings_mouse(mouse);
+                return Ok(());
+            }
+            Mode::Help => {
+                let room = self.help_room.get();
+                match mouse.kind {
+                    MouseEventKind::ScrollDown => self.help_scroll = (self.help_scroll + 3).min(room),
+                    MouseEventKind::ScrollUp => self.help_scroll = self.help_scroll.saturating_sub(3),
+                    _ => {}
+                }
+                return Ok(());
+            }
+            // While the box is open a click on its text moves the text cursor; nothing else
+            // the mouse does changes anything: a click elsewhere keeps the draft, and the
+            // wheel leaves the diff, and the lines the box is next to, where they are.
+            Mode::Compose(_) => {
+                if click
+                    && let Some((text, first)) = self.geometry.compose_text
+                    && text.contains(at)
+                {
+                    let (row, col) = (first + usize::from(at.y - text.y), usize::from(at.x - text.x));
+                    self.compose.click(row, col, self.geometry.compose_wrap);
+                }
+                return Ok(());
+            }
             Mode::Browse => {}
             _ => return Ok(()),
         }
-        if click && inside(self.geometry.send_button) {
-            self.send(false);
+        // A line between panes takes its own presses and drags; a drag that selects lines
+        // goes on wherever the pointer is, over the list, the notes or past the pane.
+        if self.divider_mouse(mouse) {
+            self.toolbar = None;
             return Ok(());
         }
-        if click && inside(self.geometry.review_button) {
-            self.mode = Mode::Menu(0);
+        if self.drag.is_some() {
+            match mouse.kind {
+                MouseEventKind::Drag(MouseButton::Left) => return self.drag_to(mouse),
+                MouseEventKind::Up(MouseButton::Left) => return self.release(mouse),
+                _ => {}
+            }
+        }
+        if self.geometry.files.contains(at) {
+            if click {
+                self.toolbar = None;
+            }
+            return self.files_mouse(mouse);
+        }
+        let toolbar = self.toolbar.is_some();
+        if click
+            && toolbar
+            && let Some(action) = self.toolbar_hit(at)
+        {
+            self.toolbar = None;
+            self.focus = Focus::Diff;
+            return self.diff_action(action);
+        }
+        // Between and beside its buttons the toolbar takes the click and does nothing.
+        if click && toolbar && inside(self.geometry.toolbar_bar) {
+            return Ok(());
+        }
+        if click || matches!(mouse.kind, MouseEventKind::ScrollUp | MouseEventKind::ScrollDown) {
+            self.toolbar = None;
+        }
+        if click && self.header_click(at) {
             return Ok(());
         }
         if self.geometry.rail.contains(at) {
@@ -335,11 +555,14 @@ impl Screen {
         }
         if self.geometry.diff.contains(at) {
             if click {
-                self.focus = Focus::Diff;
+                self.press(mouse)?;
+                self.follow_box();
+                return Ok(());
             }
-            match &mut self.whole {
-                Some(whole) => whole.handle_event(Event::Mouse(mouse))?,
-                None => self.diff.handle_event(Event::Mouse(mouse)).map(drop)?,
+            if let Some(whole) = &mut self.whole {
+                whole.handle_event(Event::Mouse(mouse))?;
+            } else {
+                self.diff.handle_event(Event::Mouse(mouse))?;
             }
         }
         Ok(())

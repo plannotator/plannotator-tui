@@ -1,4 +1,4 @@
-#![allow(clippy::expect_used, reason = "tests assert by panicking")]
+#![allow(clippy::expect_used, clippy::panic, reason = "tests assert by panicking")]
 
 use super::*;
 
@@ -238,4 +238,133 @@ fn go_to_definition_is_d_with_ctrl_o_back_and_ctrl_i_forward_in_the_diff() {
     let keymap = parse("toggle-files = [\"d\"]\n").expect("an older config keeps loading");
     assert_eq!(keymap.hint(GoToDefinition), "");
     assert_eq!((keymap.hint(JumpBack), keymap.hint(JumpForward)), ("ctrl+o".into(), "ctrl+i".into()));
+}
+
+#[test]
+fn the_file_list_width_keys_yield_to_an_older_config_and_the_reading_column_keeps_its_own() {
+    let keymap = Keymap::default();
+    let wider = press(KeyCode::Char('>'), KeyModifiers::SHIFT);
+    assert_eq!(keymap.action(&wider, DIFF), Some(WidenFiles));
+    assert_eq!(keymap.action(&wider, FILES), Some(WidenFiles));
+    assert_eq!(keymap.action(&wider, DOCUMENT), Some(WidenColumn));
+    // Written when `>` meant nothing in the code review: it keeps the user's meaning there,
+    // and the reading column keeps `>`.
+    let keymap = parse("toggle-layout = [\">\"]\n").expect("an older config keeps loading");
+    assert_eq!(keymap.action(&wider, DIFF), Some(ToggleLayout));
+    assert_eq!(keymap.action(&wider, DOCUMENT), Some(WidenColumn));
+    assert_eq!(keymap.hint(WidenFiles), "");
+    assert_eq!(keymap.hint(NarrowFiles), "<");
+}
+
+#[test]
+fn configs_written_before_copy_lines_load_and_keep_copy_on_the_document_screen() {
+    // (config, the document's `copy`, the code review's `copy-lines`, `toggle-viewed`)
+    let table = [
+        ("", "y", "y", "x"),
+        ("toggle-viewed = [\"y\"]\n", "y", "", "y"),
+        ("copy = [\"y\"]\ntoggle-viewed = [\"y\"]\n", "y", "", "y"),
+        ("copy = [\"x\"]\n", "x", "", "x"),
+        ("copy = [\"Y\"]\n", "Y", "Y", "x"),
+        ("comment = [\"y\"]\n", "", "", "x"),
+        ("down = [\"y\"]\n", "y", "", "x"),
+        ("copy = [\"y\"]\ncopy-lines = [\"Y\"]\n", "y", "Y", "x"),
+        ("copy-lines = []\n", "y", "", "x"),
+    ];
+    for (config, copy, lines, viewed) in table {
+        let keymap = parse(config).unwrap_or_else(|err| panic!("{config:?} loads: {err}"));
+        assert_eq!(keymap.hint(CopySelection), copy, "copy in {config:?}");
+        assert_eq!(keymap.hint(CopyLines), lines, "copy-lines in {config:?}");
+        assert_eq!(keymap.hint(ToggleViewed), viewed, "toggle-viewed in {config:?}");
+        // The document screen reads `copy` from the toolbar's keys, as it did.
+        if !copy.is_empty() {
+            let key: Key = copy.parse().expect("a key");
+            let event = press(key.code, KeyModifiers::NONE);
+            assert_eq!(keymap.action(&event, TOOLBAR), Some(CopySelection), "{config:?}");
+        }
+    }
+    // A key the person gave both on purpose is still an error.
+    let err = parse("toggle-viewed = [\"y\"]\ncopy-lines = [\"y\"]\n").expect_err("both explicit");
+    assert!(err.message().contains("copy-lines"), "{}", err.message());
+}
+
+#[test]
+fn the_settings_and_split_keys_yield_to_an_older_config_that_gave_them_away() {
+    let comma = press(KeyCode::Char(','), KeyModifiers::NONE);
+    let open = press(KeyCode::Char('('), KeyModifiers::SHIFT);
+    let close = press(KeyCode::Char(')'), KeyModifiers::SHIFT);
+    let keymap = Keymap::default();
+    assert_eq!(keymap.action(&comma, REVIEW_GLOBAL), Some(DiffSettings));
+    assert_eq!(keymap.action(&comma, SETTINGS), Some(DiffSettings));
+    assert_eq!(keymap.action(&open, DIFF), Some(SplitLeft));
+    assert_eq!(keymap.action(&close, DIFF), Some(SplitRight));
+    // (config, `diff-settings`, `split-left`, `split-right`)
+    let table = [
+        ("", ",", "(", ")"),
+        ("toggle-notes = [\",\"]\n", "", "(", ")"),
+        ("toggle-layout = [\"(\"]\ntoggle-wrap = [\")\"]\n", ",", "", ""),
+        ("jump-back = [\"(\"]\n", ",", "", ")"),
+        ("diff-settings = [\"ctrl+g\"]\n", "ctrl+g", "(", ")"),
+        ("split-left = [\"[\"]\nsplit-right = [\"]\"]\n", ",", "[", "]"),
+        ("diff-settings = []\nsplit-left = []\n", "", "", ")"),
+    ];
+    for (config, settings, left, right) in table {
+        let keymap = parse(config).unwrap_or_else(|err| panic!("{config:?} loads: {err}"));
+        assert_eq!(keymap.check(), Ok(()), "{config:?}");
+        assert_eq!(keymap.hint(DiffSettings), settings, "diff-settings in {config:?}");
+        assert_eq!(keymap.hint(SplitLeft), left, "split-left in {config:?}");
+        assert_eq!(keymap.hint(SplitRight), right, "split-right in {config:?}");
+    }
+    let keymap = parse("toggle-layout = [\"(\"]\n").expect("loads");
+    assert_eq!(keymap.action(&open, DIFF), Some(ToggleLayout), "the user's meaning stays");
+}
+
+#[test]
+fn the_whitespace_key_is_shift_w_and_yields_to_an_older_config_that_gave_it_away() {
+    let shift_w = press(KeyCode::Char('W'), KeyModifiers::SHIFT);
+    let keymap = Keymap::default();
+    assert_eq!(keymap.action(&shift_w, DIFF), Some(ToggleWhitespace));
+    assert_eq!(keymap.action(&shift_w, FILES), None, "the diff's key, as wrap is");
+    // (config, `toggle-whitespace`)
+    let table = [
+        ("", "W"),
+        ("toggle-files = [\"W\"]\n", ""),
+        ("next-hunk = [\"W\"]\n", ""),
+        ("send = [\"W\"]\n", ""),
+        // `W` in the document screen only: the code review keeps it.
+        ("word-forward = [\"W\"]\n", "W"),
+        ("toggle-whitespace = [\"ctrl+w\"]\n", "ctrl+w"),
+        ("toggle-whitespace = []\n", ""),
+    ];
+    for (config, key) in table {
+        let keymap = parse(config).unwrap_or_else(|err| panic!("{config:?} loads: {err}"));
+        assert_eq!(keymap.check(), Ok(()), "{config:?}");
+        assert_eq!(keymap.hint(ToggleWhitespace), key, "toggle-whitespace in {config:?}");
+    }
+    let keymap = parse("toggle-files = [\"W\"]\n").expect("loads");
+    assert_eq!(keymap.action(&shift_w, DIFF), Some(ToggleFiles), "the user's meaning stays");
+}
+
+#[test]
+fn pick_changes_is_p_in_the_code_review_and_yields_to_an_older_config_that_gave_it_away() {
+    let p = press(KeyCode::Char('p'), KeyModifiers::NONE);
+    let keymap = Keymap::default();
+    assert_eq!(keymap.action(&p, REVIEW_GLOBAL), Some(PickChanges));
+    assert_eq!(keymap.action(&p, PICK_CHANGES), Some(PickChanges), "again closes the picker");
+    assert_eq!(keymap.action(&p, GLOBAL), Some(PickMessage), "the document review keeps its p");
+    // (config, `pick-changes`)
+    let table = [
+        ("", "p"),
+        ("next-file = [\"p\"]\n", ""),
+        ("toggle-files = [\"p\"]\n", ""),
+        ("help = [\"p\"]\n", ""),
+        // `p` in the document screen only: the code review keeps it.
+        ("pick-message = [\"p\", \"ctrl+m\"]\n", "p"),
+        ("pick-changes = [\"ctrl+r\"]\n", "ctrl+r"),
+        ("pick-changes = []\n", ""),
+    ];
+    for (config, key) in table {
+        let keymap = parse(config).unwrap_or_else(|err| panic!("{config:?} loads: {err}"));
+        assert_eq!(keymap.check(), Ok(()), "{config:?}");
+        assert_eq!(keymap.hint(PickChanges), key, "pick-changes in {config:?}");
+    }
 }

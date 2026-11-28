@@ -85,6 +85,10 @@ impl Screen {
         let path = note.file_path.clone();
         let (side, line) = (note.side, note.line_start);
         let on_lines = note.scope == NoteScope::Line && !notes::is_outdated(note);
+        if note.scope != NoteScope::General && self.whole.is_none() && !self.files.is_shown(&path) {
+            self.status = Some(format!("{path} is hidden by the file filter"));
+            return;
+        }
         let place = match note.scope {
             // On no file: the rail is its only place.
             NoteScope::General => return,
@@ -117,7 +121,8 @@ impl Screen {
         match place {
             Ok((side, line)) => {
                 if let Err(err) = self.diff.reveal(&path, side, line) {
-                    self.status = Some(format!("{err:#}"));
+                    let hidden = self.hidden_whitespace_reason(&path, side, line);
+                    self.status = Some(hidden.unwrap_or_else(|| format!("{err:#}")));
                 }
             }
             Err(status) => self.status = Some(status),

@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use plannotator_tui_schema::{DocumentSource, Kind};
 use ratatui::crossterm::event::{
-    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    self, DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
+    EnableFocusChange, EnableMouseCapture, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
+    PushKeyboardEnhancementFlags,
 };
 use ratatui::crossterm::execute;
 
@@ -36,22 +37,23 @@ pub(crate) const USAGE: &str = "usage:
   plannotator-tui --annotate <file.md> <quote> <text> [comment|looks_good|delete] [--occurrence N]
   plannotator-tui --annotate-block <file.md> <block> <text> [comment|looks_good|delete]
   plannotator-tui --snapshot <file.md> [cols rows scroll] [select-quote] [menu]
-  plannotator-tui review [--staged | --base REF | --commit SHA | PR] [DIR]
+  plannotator-tui review [--staged | --unstaged | --base REF | --commit SHA | PR | --pick] [DIR]
   plannotator-tui config
   plannotator-tui --version
   plannotator-tui herdr open [file.md | folder] [--placement overlay|split|popup] [--deliver-to <pane>]
                              [--gate] [--result-file <path>]
   plannotator-tui herdr last [--placement P] [--deliver-to <pane>] [--newest]
   plannotator-tui herdr terminal [--lines N] [--placement P] [--deliver-to <pane>] [--print]
-  plannotator-tui herdr review [--staged | --base REF | --commit SHA | PR] [--placement P] [--deliver-to <pane>]
+  plannotator-tui herdr review [--staged | --unstaged | --base REF | --commit SHA | PR | --pick] [--placement P]
+                               [--deliver-to <pane>]
   plannotator-tui herdr pane
   plannotator-tui rex open [file.md | folder] [--block <id>] [--session <id>] [--paste]
                            [--placement split|popup|tab] [--gate] [--result-file <path>]
   plannotator-tui rex last [--block <id>] [--session <id>] [--newest] [--paste] [--placement P]
   plannotator-tui rex terminal [--block <id>] [--session <id>] [--lines N] [--paste] [--placement P] [--print]
   plannotator-tui rex find [--block <id>] [--session <id>] [--lines N] [--paste] [--placement P]
-  plannotator-tui rex review [--staged | --base REF | --commit SHA | PR] [--block <id>] [--session <id>] [--paste]
-                             [--placement P]
+  plannotator-tui rex review [--staged | --unstaged | --base REF | --commit SHA | PR | --pick] [--block <id>]
+                             [--session <id>] [--paste] [--placement P]
   plannotator-tui rex install [--dry-run | --print]
   plannotator-tui rex pane (open <path> [--gate [--result-file <path>]] | last <last args>
                             | terminal --block <id> [--lines N] | review <scope> <repo>)
@@ -61,7 +63,8 @@ pub(crate) const USAGE: &str = "usage:
   plannotator-tui hc open [file.md | folder] [--terminal <t>] [--placement overlay|split|popup]
                           [--gate] [--result-file <path>]
   plannotator-tui hc last [--terminal <t>] [--placement P] [--newest] [--session <transcript>]
-  plannotator-tui hc review [--staged | --base REF | --commit SHA | PR] [--terminal <t>] [--placement P]
+  plannotator-tui hc review [--staged | --unstaged | --base REF | --commit SHA | PR | --pick] [--terminal <t>]
+                            [--placement P]
   plannotator-tui hc pane (open <path> [--gate [--result-file <path>]] | last <last args> | review <scope> <repo>)
   plannotator-tui last [--host claude|codex|pi|omp|copilot|droid|hermes|opencode|cmd|agy] [--pid N] [--session <transcript>]
                        [--session-id <id>] [--stdin] [--print] [--pick N] [--newest]";
@@ -94,7 +97,7 @@ fn review_delivery(interactive: bool, path: Option<&Path>) -> Box<dyn Delivery> 
     if !interactive {
         return Box::new(Discard);
     }
-    agent_pane().or_else(|| deliver_command(path)).unwrap_or_else(|| Box::new(Clipboard))
+    agent_pane(true).or_else(|| deliver_command(path)).unwrap_or_else(|| Box::new(Clipboard))
 }
 
 /// `PLANNOTATOR_TUI_DELIVER_CMD`, else `[deliver] command`. A config that does not parse
@@ -105,15 +108,28 @@ fn deliver_command(path: Option<&Path>) -> Option<Box<dyn Delivery>> {
     Some(Box::new(command))
 }
 
-/// A gated review sends to the same agent pane; without one its decision goes to the caller.
+/// A gated review sends to the same agent pane; without one, or when the pane cannot reach
+/// it, its decision goes to the caller.
 fn gate_delivery() -> Box<dyn Delivery> {
-    agent_pane().unwrap_or_else(|| Box::new(Caller))
+    agent_pane(false).unwrap_or_else(|| Box::new(Caller))
 }
 
-/// The Rex block, hc terminal or Herdr agent pane the environment names, if any.
-fn agent_pane() -> Option<Box<dyn Delivery>> {
-    if let Some(agent) = RexAgent::from_lookup(|k| std::env::var(k).ok()) {
-        return Some(Box::new(agent));
+/// The Pi that started the review, or the Rex block, hc terminal or Herdr agent pane the
+/// environment names, if any. With `refuse_unreachable`, a Rex launcher's agent that this
+/// pane cannot reach is a target that refuses Send and says why.
+fn agent_pane(refuse_unreachable: bool) -> Option<Box<dyn Delivery>> {
+    // Set only by Pi's `/plannotator-review`, for the review it runs in its own terminal. A
+    // Pi that cannot be found refuses Send: the Rex block, hc terminal or Herdr pane in Pi's
+    // environment is the one the review now runs in.
+    match crate::pi::target::PiSession::from_lookup(|k| std::env::var(k).ok(), &crate::pi::root()) {
+        Some(Ok(pi)) => return Some(Box::new(pi)),
+        Some(Err(gone)) => return Some(Box::new(gone)),
+        None => {}
+    }
+    match RexAgent::from_lookup(|k| std::env::var(k).ok()) {
+        Some(Ok(agent)) => return Some(Box::new(agent)),
+        Some(Err(unreachable)) if refuse_unreachable => return Some(Box::new(unreachable)),
+        _ => {}
     }
     if let Some(agent) = HcAgent::from_lookup(|k| std::env::var(k).ok()) {
         return Some(Box::new(agent));
@@ -589,6 +605,9 @@ fn run_review(build: impl FnOnce(usize) -> Result<App>) -> Result<Option<Decisio
         app.ui = session.config.ui;
         app.start_notes_rail();
         app.editor = crate::editor::from_env(|key| std::env::var(key).ok());
+        if let Some(notice) = session.config_notice {
+            app.add_notice(notice);
+        }
         event_loop(terminal, app)
     })
 }
@@ -596,6 +615,9 @@ fn run_review(build: impl FnOnce(usize) -> Result<App>) -> Result<Option<Decisio
 /// What a screen learns while the terminal is being taken over.
 pub(crate) struct Session {
     pub(crate) config: Config,
+    /// The config file could not be loaded and the defaults are in force: the line that
+    /// says so, for the screen's footer.
+    pub(crate) config_notice: Option<String>,
     /// Whether the terminal reports Shift+Enter distinctly (kitty keyboard protocol).
     pub(crate) shift_enter: bool,
 }
@@ -609,32 +631,48 @@ pub(crate) fn with_terminal<T>(
     // Settle the palette before the screen is ours: the background-colour query talks to
     // the terminal directly, and it must not race the alternate screen or the event loop.
     // A config that fails to parse never kept the plain TUI from starting; it still does
-    // not. `plannotator-tui config` is where the error is reported.
-    let config = Config::load().unwrap_or_default();
+    // not, but the screen says so in its footer. `plannotator-tui config` reports it too.
+    let (config, config_notice) = Config::load_for_screen(&Config::path());
     crate::theme::install(
         crate::theme::resolve(|key| std::env::var(key).ok(), config.ui.theme, crate::theme::detect)?,
         &config.colors,
     );
     let mut terminal = ratatui::init();
-    crate::layout::keep_hook_off_layout_threads();
+    // From here a code review's git runs in the background, off the terminal.
+    plannotator_tui_review::children::screen_taken(true);
     #[cfg(unix)]
     crate::hangup::watch();
+    // ratatui's hook leaves the alternate screen and raw mode on a panic. The modes this app
+    // turns on go first, or the shell is left with mouse, focus and paste reports; the hook
+    // is in place before any of them is on. Whether the keyboard flags were pushed is only
+    // known once the terminal answers below.
+    let pushed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flags = std::sync::Arc::clone(&pushed);
+    std::panic::set_hook(release_first(
+        move || release_input(flags.load(std::sync::atomic::Ordering::Acquire)),
+        std::panic::take_hook(),
+    ));
+    crate::layout::keep_hook_off_layout_threads();
     execute!(stdout(), EnableMouseCapture)?;
     // Shift+Enter is only distinguishable from Enter where the kitty keyboard protocol
     // holds end to end (terminal, and any multiplexer in between). Ask for it; the flag
     // gates the compose box's hint so it never advertises a key that cannot arrive.
     let shift_enter = ratatui::crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false);
+    pushed.store(shift_enter, std::sync::atomic::Ordering::Release);
     claim_input(shift_enter);
-    let result = run(&mut terminal, Session { config, shift_enter });
+    let result = run(&mut terminal, Session { config, config_notice, shift_enter });
     release_input(shift_enter);
     ratatui::restore();
+    plannotator_tui_review::children::screen_taken(false);
     result
 }
 
 /// Bracketed paste and, where the terminal has it, the kitty keyboard protocol. Mouse
 /// capture is the caller's: the first claim turns it on before the keyboard query.
 fn claim_input(shift_enter: bool) {
-    let _ = execute!(stdout(), EnableBracketedPaste);
+    // Focus changes tell the code review the pointer left, so a drag whose release went
+    // elsewhere ends; the document screen ignores them.
+    let _ = execute!(stdout(), EnableBracketedPaste, EnableFocusChange);
     if shift_enter {
         let _ = execute!(
             stdout(),
@@ -644,12 +682,22 @@ fn claim_input(shift_enter: bool) {
 }
 
 /// Undo `claim_input` and mouse capture, in reverse order.
-fn release_input(shift_enter: bool) {
+pub(crate) fn release_input(shift_enter: bool) {
     if shift_enter {
         let _ = execute!(stdout(), PopKeyboardEnhancementFlags);
     }
-    let _ = execute!(stdout(), DisableBracketedPaste);
+    let _ = execute!(stdout(), DisableFocusChange, DisableBracketedPaste);
     let _ = execute!(stdout(), DisableMouseCapture);
+}
+
+type PanicHook = Box<dyn Fn(&std::panic::PanicHookInfo<'_>) + Send + Sync + 'static>;
+
+/// A panic hook that runs `release` and then `previous`.
+fn release_first(release: impl Fn() + Send + Sync + 'static, previous: PanicHook) -> PanicHook {
+    Box::new(move |info| {
+        release();
+        previous(info);
+    })
 }
 
 /// Give the terminal to the editor until it exits, then take the screen back. The outer
@@ -694,8 +742,15 @@ fn event_loop(terminal: &mut ratatui::DefaultTerminal, mut app: App) -> Result<O
             app.record_frame(started.elapsed().as_secs_f64() * 1000.0);
             dirty = false;
         }
-        let wait_ms = if app.background_pending() { 25 } else { 250 };
-        if event::poll(Duration::from_millis(wait_ms))? {
+        // A selection held past the text's edge scrolls on the tick.
+        let wait = if app.background_pending() {
+            Duration::from_millis(25)
+        } else if app.held_at_edge() {
+            crate::ui::drag::STEP
+        } else {
+            Duration::from_millis(250)
+        };
+        if event::poll(wait)? {
             app.handle_event(&event::read()?)?;
             dirty = true;
             // Coalesce bursts (wheel, drag) into one redraw.
@@ -841,6 +896,36 @@ mod tests {
     fn last_offers_the_configured_count_and_pick_overrides_it() {
         assert_eq!(last_options(&args(&["--newest"]), 60).expect("parses").pick, 60);
         assert_eq!(last_options(&args(&["--pick", "5"]), 60).expect("parses").pick, 5);
+    }
+
+    #[test]
+    fn a_panic_turns_the_input_modes_off_before_the_hook_that_gives_the_screen_back() {
+        use std::sync::{Arc, Mutex};
+        use std::thread;
+        // Only this thread's panic is recorded; any other test's goes to the hook as before.
+        let here = thread::current().id();
+        let order = Arc::new(Mutex::new(Vec::new()));
+        let original: Arc<super::PanicHook> = Arc::new(std::panic::take_hook());
+        let (released, given_back, others) = (Arc::clone(&order), Arc::clone(&order), Arc::clone(&original));
+        let previous: super::PanicHook = Box::new(move |info| {
+            if thread::current().id() == here {
+                given_back.lock().expect("order").push("screen");
+            } else {
+                others(info);
+            }
+        });
+        let release = move || {
+            if thread::current().id() == here {
+                released.lock().expect("order").push("input modes");
+            }
+        };
+        std::panic::set_hook(super::release_first(release, previous));
+        #[allow(clippy::panic, reason = "the hook runs on a panic")]
+        let outcome = std::panic::catch_unwind(|| std::panic::panic_any("on purpose"));
+        drop(std::panic::take_hook());
+        std::panic::set_hook(Box::new(move |info| original(info)));
+        assert!(outcome.is_err());
+        assert_eq!(*order.lock().expect("order"), ["input modes", "screen"]);
     }
 
     #[test]

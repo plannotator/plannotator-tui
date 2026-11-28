@@ -27,7 +27,7 @@ impl Screen {
                         format!("Resend all \u{b7} {} notes", self.store.annotations().len())
                     }
                     MenuRow::Finish => format!("Finish review \u{b7} archive {sent} sent"),
-                    MenuRow::Undo => "Undo finish".to_owned(),
+                    MenuRow::Undo => self.undo_label().to_owned(),
                 };
                 format!(" {}  {label} ", self.keys.hint(row.binding()))
             })
@@ -71,7 +71,7 @@ impl Screen {
     }
 
     /// The key help's sections: a title, then each key with what it does.
-    fn help_sections(&self) -> [(&'static str, Vec<(String, &'static str)>); 4] {
+    fn help_sections(&self) -> [(&'static str, Vec<(String, &'static str)>); 5] {
         let key = |actions: &[Action]| {
             actions.iter().map(|a| self.keys.hint(*a)).filter(|k| !k.is_empty()).collect::<Vec<_>>().join(" ")
         };
@@ -83,16 +83,19 @@ impl Screen {
                     (key(&[Action::ToggleNotes]), "hide the notes, or show them again"),
                     (key(&[Action::Send]), "send new and edited notes"),
                     (key(&[Action::SendAndClose]), "send and close"),
-                    (key(&[Action::ChangeComment]), "comment on the whole change"),
                     (
-                        key(&[Action::PostToGithub]),
-                        "post the notes to the pull request on GitHub, after a summary",
+                        key(&[Action::ChangeComment, Action::PostToGithub]),
+                        "comment on the whole change / post the notes to the PR on GitHub",
                     ),
                     (
-                        key(&[Action::ReviewMenu]),
-                        "review menu: whole-change comment, post to GitHub, resend all, finish, undo",
+                        key(&[Action::ReviewMenu, Action::UndoFinish]),
+                        "review menu: comment, resend, finish / undo a finish or a removal",
                     ),
                     (key(&[Action::PickTarget]), "choose the agent Send goes to"),
+                    (
+                        key(&[Action::PickChanges]),
+                        "pick what to review: uncommitted, unstaged, staged, a commit",
+                    ),
                     (
                         key(&[Action::Reload]),
                         "reload the diff (the footer says when it changed); notes follow",
@@ -114,9 +117,15 @@ impl Screen {
                     (key(&[Action::Top, Action::Bottom]), "first / last"),
                     (key(&[Action::Left, Action::Right]), "old / new side"),
                     (key(&[Action::Visual]), "select lines (again to finish); shift-click too"),
+                    ("drag".to_owned(), "select lines with the mouse, then comment or suggest"),
+                    (key(&[Action::CopyLines]), "copy the selected lines"),
                     (key(&[Action::Comment]), "comment on the selection or line"),
                     (key(&[Action::Suggest]), "suggest code for new lines"),
                     (key(&[Action::FileComment]), "comment on the file"),
+                ]
+                .into_iter()
+                .chain(self.box_help())
+                .chain([
                     (key(&[Action::WholeFile]), "the whole file as it is now, at this line"),
                     (key(&[Action::WholeBase]), "the whole file before the change (base)"),
                     (key(&[Action::GoToDefinition]), "go to the definition of a word on the line"),
@@ -125,9 +134,38 @@ impl Screen {
                         "back / forward to where you jumped from",
                     ),
                     (key(&[Action::Back]), "clear the selection"),
-                    (key(&[Action::ToggleLayout]), "split / unified"),
+                    (key(&[Action::ToggleLayout]), "split / unified (or click the header)"),
                     (key(&[Action::ToggleWrap]), "wrap long lines"),
-                    (key(&[Action::ToggleFiles]), "file list"),
+                    (key(&[Action::ToggleWhitespace]), "hide whitespace-only changes, or show them (no ws)"),
+                    (key(&[Action::SplitLeft, Action::SplitRight]), "move the line between the sides"),
+                    ("drag the middle".to_owned(), "resize the sides; double-click to even them"),
+                    (key(&[Action::DiffSettings]), "diff settings (remembered for next time)"),
+                    (key(&[Action::ToggleFiles]), "the file list: open it and move there; there, close it"),
+                    (key(&[Action::FilterFiles]), "filter the files by name"),
+                    (
+                        key(&[Action::FilterKinds]),
+                        "show only some kinds: code, tests, docs, config, generated",
+                    ),
+                    (key(&[Action::HideViewed]), "hide viewed files, or show them again"),
+                    (key(&[Action::NarrowFiles, Action::WidenFiles]), "narrow / widen the file list"),
+                ])
+                .collect(),
+            ),
+            (
+                "file list",
+                vec![
+                    (key(&[Action::Down, Action::Up]), "next / previous row (the diff follows)"),
+                    (key(&[Action::Confirm]), "go to the file; open or close a folder"),
+                    (key(&[Action::Left, Action::Right]), "close / open a folder"),
+                    (
+                        key(&[Action::FilterFiles]),
+                        "type a filter: words in the path; enter shows the matches, esc clears",
+                    ),
+                    (key(&[Action::FilterKinds]), "kinds: space turns one on or off, enter shows it alone"),
+                    (key(&[Action::HideViewed]), "hide viewed files"),
+                    (key(&[Action::ToggleViewed]), "mark the file viewed, or not"),
+                    (key(&[Action::Back]), "clear the name filter, then back to the diff"),
+                    ("drag its line".to_owned(), "wider / narrower; double-click it to fit the names again"),
                 ],
             ),
             (
@@ -148,6 +186,8 @@ impl Screen {
                 "notes",
                 vec![
                     (key(&[Action::Down, Action::Up]), "next / previous (the diff follows)"),
+                    (key(&[Action::WidenNotes, Action::NarrowNotes]), "widen / narrow the notes"),
+                    ("drag its line".to_owned(), "wider / narrower; double-click it to fit again"),
                     (key(&[Action::Confirm]), "show it; a note not in the diff opens the whole file"),
                     (key(&[Action::Edit]), "edit"),
                     (key(&[Action::Remove]), "remove"),

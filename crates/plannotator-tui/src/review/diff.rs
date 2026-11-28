@@ -10,16 +10,31 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::SyncSender;
 
 use anyhow::{Context as _, Result};
-use diffs_rs::engine::{
-    self, Badge, BadgeColor, Command, Engine, FileMark, Input, InputEffect, Marker, Options,
-};
+use diffs_rs::engine::{self, Command, Engine, Input, InputEffect, Marker, Options, SidebarPreference};
 use diffs_rs::reading::SourceRange;
-use diffs_rs::theme::Appearance;
 use plannotator_tui_review::{Capture, Side};
+
+use crate::config::review::ReviewConfig;
 use ratatui::Frame;
-use ratatui::crossterm::event::Event;
+use ratatui::crossterm::event::{Event, MouseEventKind};
 use ratatui::layout::Rect;
 use ratatui::style::Style;
+
+mod insets;
+mod place;
+mod sections;
+mod settings;
+mod whitespace;
+
+pub(super) use insets::Slot;
+use sections::Sections;
+use settings::{layout, options};
+
+/// A number no viewer's patch had before.
+fn next_generation() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
 
 /// Lines `first..=last` on one side of the file at `path` (the capture's path).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,11 +57,26 @@ pub(super) enum Progress {
 
 pub(super) struct Diff {
     engine: Engine,
+    /// Each file's section of the capture's patch, by path, for the patch of the key.
+    sections: Option<(String, Sections)>,
     /// The capture's path for each engine file, in engine order, as far as files have
     /// arrived.
     paths: Vec<String>,
     /// A whole-file view's one file, named by its capture path whatever the patch says.
     fixed: Option<String>,
+    /// Where it was drawn last.
+    area: Rect,
+    /// Which patch is shown, unique among every viewer opened, so a drag can tell its lines
+    /// are from an earlier one or from another view.
+    generation: u64,
+    /// What the footer should say about the last move, once.
+    notice: Option<&'static str>,
+    /// Drawn since its files last changed.
+    drawn: bool,
+    /// Whether it draws on the terminal's own background, as last set.
+    terminal_background: bool,
+    /// The whole-file view: always unified, so no layout or split ratio applies.
+    whole: bool,
 }
 
 impl std::fmt::Debug for Diff {
@@ -56,43 +86,84 @@ impl std::fmt::Debug for Diff {
 }
 
 impl Diff {
-    /// Show `capture`'s patch. The engine reads it on its own thread and sends on `wake`
-    /// when it has something to show.
-    pub(super) fn open(capture: &Capture, light: bool, wake: SyncSender<()>) -> Result<Self> {
+    /// Show the files at `paths` of `capture`'s patch, in that order. The engine reads them
+    /// on its own thread and sends on `wake` when it has something to show.
+    /// `settings` say how it is drawn, `light` which colours `auto` means.
+    pub(super) fn open(
+        capture: &Capture,
+        paths: &[String],
+        settings: ReviewConfig,
+        light: bool,
+        wake: SyncSender<()>,
+    ) -> Result<Self> {
         let options = Options {
-            appearance: if light { Appearance::Light } else { Appearance::Dark },
-            // The header, footer and help are this app's own (`review::draw`).
+            layout: layout(settings.layout),
+            // The header, footer, help and file list are this app's own (`review::draw`,
+            // `review::files`).
             chrome: false,
-            ..Options::default()
+            sidebar: SidebarPreference::Hide,
+            ..options(settings, light)
         };
-        let mut engine = Engine::open(input(capture)?, options, wake).context("opening the diff viewer")?;
-        // Draw on the terminal's own background and text colour, as the document screen does;
-        // the changed-line tints come from the light or dark palette picked above.
-        engine.set_terminal_background(true)?;
-        Ok(Self { engine, paths: Vec::new(), fixed: None })
+        let sections = Sections::of(&capture.patch);
+        let patch = sections.select(&capture.patch, paths);
+        let input = input_bytes(&patch, capture.scope.title())?;
+        let engine = Engine::open(input, options, wake).context("opening the diff viewer")?;
+        let mut diff = Self::with(engine, Some((capture.patch_key.clone(), sections)), None);
+        diff.apply(settings, light)?;
+        Ok(diff)
+    }
+
+    fn with(engine: Engine, sections: Option<(String, Sections)>, fixed: Option<String>) -> Self {
+        Self {
+            engine,
+            whole: fixed.is_some(),
+            sections,
+            paths: Vec::new(),
+            fixed,
+            area: Rect::default(),
+            generation: next_generation(),
+            notice: None,
+            drawn: false,
+            terminal_background: false,
+        }
     }
 
     /// A whole-file view: `patch` is one file as a single unchanged hunk (`super::whole`),
-    /// shown unified, its lines named by `path`.
-    pub(super) fn open_whole(bytes: &[u8], name: &str, light: bool, wake: SyncSender<()>) -> Result<Self> {
-        let options = Options {
-            appearance: if light { Appearance::Light } else { Appearance::Dark },
-            layout: engine::Layout::Unified,
-            chrome: false,
-            ..Options::default()
-        };
+    /// shown unified, its lines named by `path`, drawn as `settings` say otherwise.
+    pub(super) fn open_whole(
+        bytes: &[u8],
+        name: &str,
+        settings: ReviewConfig,
+        light: bool,
+        wake: SyncSender<()>,
+    ) -> Result<Self> {
+        let options = Options { layout: engine::Layout::Unified, chrome: false, ..options(settings, light) };
         let input = input_bytes(bytes, name.to_owned())?;
-        let mut engine = Engine::open(input, options, wake).context("opening the whole-file view")?;
-        // The same terminal background as the diff, so both views match.
-        engine.set_terminal_background(true)?;
-        Ok(Self { engine, paths: Vec::new(), fixed: Some(name.to_owned()) })
+        let engine = Engine::open(input, options, wake).context("opening the whole-file view")?;
+        let mut diff = Self::with(engine, None, Some(name.to_owned()));
+        diff.apply(settings, light)?;
+        Ok(diff)
     }
 
-    /// Show a new capture of the same review, keeping the layout and wrapping.
-    pub(super) fn replace(&mut self, capture: &Capture) -> Result<()> {
-        self.engine.replace(input(capture)?).context("reloading the diff viewer")?;
+    /// Show the files at `paths` of `capture`, a new capture of the same review or the same
+    /// one filtered, keeping the layout and wrapping.
+    pub(super) fn replace(&mut self, capture: &Capture, paths: &[String]) -> Result<()> {
+        let fresh = self.sections.as_ref().is_none_or(|(key, _)| *key != capture.patch_key);
+        if fresh {
+            self.sections = Some((capture.patch_key.clone(), Sections::of(&capture.patch)));
+        }
+        let patch = self.sections.as_ref().map(|(_, s)| s.select(&capture.patch, paths)).unwrap_or_default();
+        let input = input_bytes(&patch, capture.scope.title())?;
+        self.engine.replace(input).context("reloading the diff viewer")?;
         self.paths.clear();
+        self.generation = next_generation();
+        self.drawn = false;
         Ok(())
+    }
+
+    /// Counts the patches this viewer has shown.
+    pub(super) fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// Take what the engine's workers have ready. True when more files arrived, so the
@@ -108,6 +179,7 @@ impl Diff {
             return Ok(true);
         }
         self.paths = (0..files).map(|index| self.capture_path(capture, index)).collect();
+        self.drawn = false;
         Ok(true)
     }
 
@@ -140,11 +212,19 @@ impl Diff {
     }
 
     pub(super) fn draw(&mut self, frame: &mut Frame, area: Rect) -> Result<()> {
-        self.engine.draw(frame, area)
+        self.engine.draw(frame, area)?;
+        self.area = area.intersection(frame.area());
+        Ok(())
     }
 
     pub(super) fn after_draw(&mut self) {
         self.engine.after_draw();
+        self.drawn = !self.paths.is_empty();
+    }
+
+    /// Whether the files it has were drawn, so their rows are laid out.
+    pub(super) fn drawn(&self) -> bool {
+        self.drawn
     }
 
     pub(super) fn close(&mut self) -> Result<()> {
@@ -167,13 +247,47 @@ impl Diff {
     }
 
     pub(super) fn run(&mut self, command: Command) -> Result<()> {
-        self.engine.execute(command).map(drop)
+        let growing = self.growing();
+        let effect = self.engine.execute(command)?;
+        let step = match command {
+            _ if effect == InputEffect::Ignored => return Ok(()),
+            Command::Down | Command::PageDown => Some(true),
+            Command::Up | Command::PageUp => Some(false),
+            _ => None,
+        };
+        self.keep_in_hunk(growing, step)
     }
 
     /// Mouse and resize events, which the engine handles itself. Keys never come here:
     /// this app maps them to commands. True when the engine acted on it.
     pub(super) fn handle_event(&mut self, event: Event) -> Result<bool> {
-        Ok(self.engine.handle_event(event, true)? != InputEffect::Ignored)
+        let step = match &event {
+            Event::Mouse(mouse) => match mouse.kind {
+                MouseEventKind::ScrollDown => Some(true),
+                MouseEventKind::ScrollUp => Some(false),
+                _ => None,
+            },
+            _ => None,
+        };
+        let growing = self.growing();
+        let acted = self.engine.handle_event(event, true)? != InputEffect::Ignored;
+        if acted {
+            self.keep_in_hunk(growing, step)?;
+        }
+        Ok(acted)
+    }
+
+    /// What the footer should say about the last move (a selection stopped at its hunk's
+    /// edge), once.
+    pub(super) fn take_notice(&mut self) -> Option<&'static str> {
+        self.notice.take()
+    }
+
+    /// The hunk that shows `line` of `path` on `side`: its index in the file, and its first
+    /// and last line on that side.
+    pub(super) fn hunk_span(&self, path: &str, side: Side, line: u32) -> Option<(usize, (u32, u32))> {
+        let file = self.index(path)?;
+        self.hunk_of(file, side == Side::Old, line)
     }
 
     /// The finished or growing selection, when there is one.
@@ -205,7 +319,71 @@ impl Diff {
 
     /// The side the cursor is on.
     pub(super) fn cursor_side(&self) -> Result<Option<Side>> {
-        Ok(self.engine.selected_source()?.map(|at| side_of(at.side)))
+        if let Some(at) = self.engine.selected_source()? {
+            return Ok(Some(side_of(at.side)));
+        }
+        // On a note's box: the side it is over.
+        let on_box =
+            self.engine.cursor_row().filter(|row| matches!(row.kind, engine::DiffRowKind::Inset { .. }));
+        Ok(on_box.map(|row| side_of(row.side)))
+    }
+
+    /// The cursor's line on `side`, with its file: `None` on a header, a gap, or a row that
+    /// has nothing on that side (an added line has no old number).
+    pub(super) fn line_on(&self, side: Side) -> Result<Option<(&str, u32)>> {
+        let Some(at) = self.engine.selected_source()? else { return Ok(None) };
+        let line = match side {
+            Side::Old => at.old_line,
+            Side::New => at.new_line,
+        };
+        Ok(self.paths.get(at.file).map(String::as_str).zip(line))
+    }
+
+    /// Whether `v` would start a selection here: the cursor is on a line of code and the
+    /// diff, not the file list, has the focus. Asks by starting one and clearing it.
+    pub(super) fn selectable(&mut self) -> Result<bool> {
+        if self.engine.execute(Command::SelectLines)? == InputEffect::Ignored {
+            return Ok(false);
+        }
+        self.run(Command::ClearSelection)?;
+        Ok(true)
+    }
+
+    /// Select `lines` as `v` would, the cursor on the last.
+    pub(super) fn select(&mut self, lines: &Lines) -> Result<()> {
+        let file = self.index(&lines.path).with_context(|| format!("{} is not in the diff", lines.path))?;
+        let range = SourceRange {
+            review: self.engine.review_id(),
+            file,
+            side: engine_side(lines.side),
+            first: lines.first,
+            last: lines.last,
+        };
+        self.engine.select_range(range)?;
+        Ok(())
+    }
+
+    /// Select `lines` from a drag, or a shift-click, that went `up` to `lines.first` from
+    /// `lines.last` or down to `lines.last`, the cursor on the line it went to, and leave
+    /// the view where it is.
+    ///
+    /// [`Self::select`] puts the cursor on the last line, scrolling when that line is not on
+    /// screen, and forgets which screen rows the viewer drew: until the next frame every
+    /// line looks off screen to it, so a [`Self::reveal`] of the first line right after a
+    /// drag up brought that line to the pane's bottom, and a pane resized before the next
+    /// frame (a footer that takes a row less) put the cursor's line on the wrong row. So a
+    /// selection is made by clicking where its two ends are drawn
+    /// ([`Self::select_in_place`]), and otherwise only when one end is off screen: a drag
+    /// held past the pane's edge, where the view goes to the line the pointer reached.
+    pub(super) fn select_from(&mut self, lines: &Lines, up: bool) -> Result<()> {
+        if self.select_in_place(lines, up)? {
+            return Ok(());
+        }
+        self.select(lines)?;
+        if up {
+            self.reveal(&lines.path, lines.side, lines.first)?;
+        }
+        Ok(())
     }
 
     pub(super) fn begin_or_end_selection(&mut self) -> Result<()> {
@@ -219,7 +397,8 @@ impl Diff {
     /// Put the cursor on `lines.first`. An error means the diff does not show that line.
     pub(super) fn reveal(&mut self, path: &str, side: Side, line: u32) -> Result<()> {
         let file = self.index(path).with_context(|| format!("{path} is not in the diff"))?;
-        self.engine.reveal(file, engine_side(side), line)
+        self.engine.reveal(file, engine_side(side), line)?;
+        Ok(())
     }
 
     /// Replace every gutter marker. Lines in files that have not arrived are skipped; the
@@ -243,32 +422,10 @@ impl Diff {
             .collect();
         self.engine.set_markers(&markers)
     }
-
-    /// Tick the viewed files in the viewer's file list and dim their rows. The viewer ticks a
-    /// folder too once every file in it is viewed.
-    pub(super) fn set_viewed(&mut self, viewed: &[String]) -> Result<()> {
-        // The viewer names a file by its own path, which for a file that has arrived can
-        // differ from the capture's (a deleted file); the others keep the capture's path.
-        let paths: Vec<String> = viewed
-            .iter()
-            .map(|path| {
-                let meta = self.index(path).and_then(|index| self.engine.file(index));
-                meta.map_or_else(|| path.clone(), |meta| meta.path.to_string())
-            })
-            .collect();
-        let tick = Badge { text: "\u{2713}", color: BadgeColor::Added };
-        let marks: Vec<FileMark<'_>> =
-            paths.iter().map(|path| FileMark { path, badge: Some(tick), dimmed: true }).collect();
-        self.engine.set_file_marks(&marks)
-    }
 }
 
 /// The patch as a stream: a temporary file, unlinked as soon as it is open, so nothing is
 /// left behind however the review ends.
-fn input(capture: &Capture) -> Result<Input> {
-    input_bytes(&capture.patch, capture.scope.title())
-}
-
 fn input_bytes(bytes: &[u8], label: String) -> Result<Input> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let path = std::env::temp_dir().join(format!(

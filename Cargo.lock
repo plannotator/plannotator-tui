@@ -534,9 +534,9 @@ dependencies = [
 
 [[package]]
 name = "diffs-rs"
-version = "0.2.1"
+version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "decb064e7e2147239489f0c1a9ba6de44ed69947386da6bed82849cecb909eb9"
+checksum = "ea974d078fbc82f526482cf85943953370c3c5e96b2bc9176648e35ee60bbbbf"
 dependencies = [
  "anyhow",
  "clap",
@@ -1619,7 +1619,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plannotator-tui"
-version = "0.11.0"
+version = "0.12.1"
 dependencies = [
  "anyhow",
  "diffs-rs",
@@ -1635,6 +1635,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "signal-hook",
  "similar",
  "terminal-colorsaurus",
  "time",
@@ -1645,7 +1646,7 @@ dependencies = [
 
 [[package]]
 name = "plannotator-tui-hosts"
-version = "0.11.0"
+version = "0.12.1"
 dependencies = [
  "rusqlite",
  "serde_json",
@@ -1653,10 +1654,11 @@ dependencies = [
 
 [[package]]
 name = "plannotator-tui-review"
-version = "0.11.0"
+version = "0.12.1"
 dependencies = [
  "plannotator-tui-schema",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.11.0",
@@ -1665,7 +1667,7 @@ dependencies = [
 
 [[package]]
 name = "plannotator-tui-schema"
-version = "0.11.0"
+version = "0.12.1"
 dependencies = [
  "jsonschema",
  "serde",

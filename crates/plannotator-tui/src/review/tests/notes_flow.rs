@@ -6,6 +6,13 @@ use ratatui::crossterm::event::{Event, KeyCode};
 use super::*;
 use crate::review::{Draft, Mode};
 
+/// Whether a drawn row of a one-file review marks a note's line: the gutter's bar at the start
+/// of the row, unified, or right of the line between the sides, split. At 120 columns the
+/// diff stays split when the notes panel opens.
+fn marked(row: &str) -> bool {
+    row.starts_with('\u{258c}') || row.contains("\u{2502}\u{258c}")
+}
+
 #[test]
 fn a_selection_becomes_a_line_comment_marked_in_the_gutter_and_listed_in_the_rail() {
     let fixture = Fixture::new("comment");
@@ -16,14 +23,15 @@ fn a_selection_becomes_a_line_comment_marked_in_the_gutter_and_listed_in_the_rai
     assert_eq!((selected.first, selected.last, selected.side), (9, 10, Side::New));
     keys(&mut screen, "c");
     type_and_save(&mut screen, "name the total");
+    open_notes(&mut screen);
     let [note] = screen.store.annotations() else { panic!("one note") };
     assert_eq!((note.line_start, note.line_end, note.side), (9, 10, Side::New));
     assert_eq!(note.anchor_text.as_deref(), Some("    total = a + b\n    return total"));
     assert_eq!(screen.diff.selection(), None, "the selection became the note");
     keys(&mut screen, "gg");
     let rows = frame(&mut screen, 120, 40);
-    assert!(row_with(&rows, "total = a + b").starts_with('\u{258c}'), "marked: {rows:#?}");
-    assert!(row_with(&rows, "return total").starts_with('\u{258c}'));
+    assert!(marked(row_with(&rows, "total = a + b")), "marked: {rows:#?}");
+    assert!(marked(row_with(&rows, "return total")));
     assert!(row_with(&rows, "9-10 new").contains("\u{1f4ac}"));
     assert!(row_with(&rows, "name the total").contains('\u{2502}'), "the bubble holds the text");
     assert!(row_with(&rows, "Uncommitted").contains("Send 1 new \u{25b8} test agent (E)"));
@@ -127,7 +135,7 @@ fn reload_moves_a_note_whose_lines_shifted_and_keeps_it_sent() {
     assert!(screen.status.as_deref().is_some_and(|s| s.contains("1 moved")), "{:?}", screen.status);
     keys(&mut screen, "gg");
     let rows = frame(&mut screen, 120, 40);
-    assert!(row_with(&rows, "total = a + b").starts_with('\u{258c}'), "the marker moved too");
+    assert!(marked(row_with(&rows, "total = a + b")), "the marker moved too");
 }
 
 #[test]
@@ -137,6 +145,7 @@ fn reload_puts_a_note_whose_code_changed_under_outdated_without_a_marker() {
     at(&mut screen, 9);
     keys(&mut screen, "c");
     type_and_save(&mut screen, "name the total");
+    open_notes(&mut screen);
     fixture.write("app.py", &AFTER.replace("total = a + b", "result = a + b"));
     keys(&mut screen, "r");
     settle(&mut screen);
@@ -148,7 +157,7 @@ fn reload_puts_a_note_whose_code_changed_under_outdated_without_a_marker() {
             || rows.iter().any(|r| r.contains(" Outdated"))
     );
     assert!(row_with(&rows, "app.py 9 new").contains("\u{1f4ac}"), "an outdated note names its file");
-    assert!(!rows.iter().any(|r| r.starts_with('\u{258c}')), "no marker: {rows:#?}");
+    assert!(!rows.iter().any(|r| marked(r)), "no marker: {rows:#?}");
     let feedback = screen.feedback(&screen.store.annotations().iter().collect::<Vec<_>>());
     assert!(feedback.contains(plannotator_tui_review::OUTDATED_ANNOTATION_LABEL), "{feedback}");
 }
@@ -165,7 +174,7 @@ fn notes_are_saved_and_come_back_on_the_next_open() {
     let [note] = again.store.annotations() else { panic!("the note came back") };
     assert_eq!(note.text.as_deref(), Some("argv may be empty"));
     let rows = frame(&mut again, 120, 40);
-    assert!(row_with(&rows, "greet(sys.argv[1])").starts_with('\u{258c}'));
+    assert!(marked(row_with(&rows, "greet(sys.argv[1])")));
 }
 
 #[test]
@@ -201,6 +210,7 @@ fn at_80_columns_the_header_footer_and_rail_all_fit() {
     at(&mut screen, 9);
     keys(&mut screen, "c");
     type_and_save(&mut screen, "name the total");
+    open_notes(&mut screen);
     let rows = frame(&mut screen, 80, 24);
     assert!(rows[0].starts_with(" Uncommitted \u{b7} 1 file +7 \u{2212}3"), "{:?}", rows[0]);
     assert!(rows[0].trim_end().ends_with("Send 1 new \u{25b8} test agent (E)"), "{:?}", rows[0]);
@@ -218,6 +228,7 @@ fn a_comment_on_the_whole_change_heads_the_rail_and_the_feedback() {
     at(&mut screen, 9);
     keys(&mut screen, "c");
     type_and_save(&mut screen, "name the total");
+    open_notes(&mut screen);
     keys(&mut screen, "M");
     assert_eq!(screen.mode, Mode::Compose(Draft::Change));
     let rows = frame(&mut screen, 120, 40);
@@ -275,4 +286,26 @@ fn the_review_menu_comments_on_the_whole_change_and_the_note_survives_reload_and
     let mut again = fixture.open();
     let rows = frame(&mut again, 120, 40);
     assert!(row_with(&rows, "needs a changelog entry").contains('\u{2502}'), "{rows:#?}");
+}
+
+#[test]
+fn an_unedited_suggestion_keeps_the_code_exactly_carriage_returns_tabs_and_trailing_spaces() {
+    let fixture = Fixture::new("suggest-exact");
+    fixture.write("crlf.py", "def f():\r\n\treturn 1\r\n");
+    fixture.git(&["add", "."]);
+    fixture.git(&["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "crlf"]);
+    fixture.write("crlf.py", "def f():\r\n\tvalue = 1  \r\n\treturn value\r\n");
+    let mut screen = fixture.open();
+    screen.diff.reveal("crlf.py", Side::New, 2).expect("line 2");
+    keys(&mut screen, "vjs");
+    let code = "\tvalue = 1  \r\n\treturn value\r";
+    assert_eq!(screen.compose.value(), code);
+    // The box shows the tabs as four columns and no carriage return.
+    let rows = frame(&mut screen, 120, 40);
+    assert!(row_with(&rows, "value = 1").contains("    value = 1"), "{rows:#?}");
+    // A new line typed after the code goes; everything else stays.
+    screen.handle_event(Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT))).expect("key");
+    press(&mut screen, KeyCode::Enter);
+    let note = screen.store.annotations().iter().find(|n| n.file_path == "crlf.py").expect("saved");
+    assert_eq!(note.suggested_code.as_deref(), Some(code));
 }

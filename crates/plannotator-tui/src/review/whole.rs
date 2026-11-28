@@ -100,6 +100,7 @@ impl Whole {
         path: &str,
         version: Version,
         reveal: Option<u32>,
+        settings: crate::config::review::ReviewConfig,
         light: bool,
         wake: SyncSender<()>,
     ) -> Self {
@@ -111,7 +112,7 @@ impl Whole {
         let view = match capture.read_whole(version.side(), side_path) {
             Ok(WholeFile::Text(content)) if content.is_empty() => View::Message(format!("{path} is empty.")),
             Ok(WholeFile::Text(content)) => {
-                match Diff::open_whole(&whole_patch(path, &content), path, light, wake) {
+                match Diff::open_whole(&whole_patch(path, &content), path, settings, light, wake) {
                     Ok(diff) => View::Shown { diff: Box::new(diff), content },
                     Err(err) => View::Message(format!("could not show {path}: {err:#}")),
                 }
@@ -144,14 +145,14 @@ impl Whole {
         Self { path: path.to_owned(), version, view, opened_on: path.to_owned(), reveal, summary }
     }
 
-    fn diff(&self) -> Option<&Diff> {
+    pub(super) fn diff(&self) -> Option<&Diff> {
         match &self.view {
             View::Shown { diff, .. } => Some(&**diff),
             View::Message(_) => None,
         }
     }
 
-    fn diff_mut(&mut self) -> Option<&mut Diff> {
+    pub(super) fn diff_mut(&mut self) -> Option<&mut Diff> {
         match &mut self.view {
             View::Shown { diff, .. } => Some(&mut **diff),
             View::Message(_) => None,
@@ -347,7 +348,7 @@ impl Screen {
             };
             (path, line)
         } else {
-            let Some(path) = self.file_under_cursor()? else {
+            let Some(path) = self.file_under_cursor() else {
                 self.status = Some("move the cursor onto a file first".into());
                 return Ok(());
             };
@@ -367,7 +368,15 @@ impl Screen {
             None => path.to_owned(),
         };
         let light = crate::theme::theme() == crate::theme::Theme::Light;
-        let mut whole = Whole::load(&self.capture, path, version, line, light, self.wake.clone());
+        let mut whole = Whole::load(
+            &self.capture,
+            path,
+            version,
+            line,
+            self.settings.for_viewer(),
+            light,
+            self.wake.clone(),
+        );
         whole.opened_on = opened_on;
         self.status = None;
         self.whole = Some(whole);
@@ -439,7 +448,15 @@ impl Screen {
             Action::PageUp => Command::PageUp,
             Action::Top => Command::FirstSource,
             Action::Bottom => Command::LastSource,
-            Action::ToggleWrap => Command::ToggleWrap,
+            Action::ToggleWrap => {
+                self.toggle_wrap();
+                return Ok(());
+            }
+            // The whole file has no changes to hide; the diff behind it does.
+            Action::ToggleWhitespace => {
+                self.toggle_whitespace();
+                return Ok(());
+            }
             _ => return Ok(()),
         };
         match self.whole.as_mut().and_then(Whole::diff_mut) {
@@ -448,16 +465,18 @@ impl Screen {
         }
     }
 
-    /// `n`/`N` in the view: the next or previous changed file, same version, from its top.
+    /// `n`/`N` in the view: the next or previous file the list shows, same version, from its
+    /// top.
     fn whole_next_file(&mut self, delta: isize) {
         let Some(whole) = &self.whole else { return };
         let (path, version) = (whole.path.clone(), whole.version);
-        let at = self.capture.files.iter().position(|f| f.path == path);
+        let shown = self.files.shown();
+        let at = shown.iter().position(|p| *p == path);
         let next = match at {
-            Some(i) => i.checked_add_signed(delta).filter(|&n| n < self.capture.files.len()),
+            Some(i) => i.checked_add_signed(delta).filter(|&n| n < shown.len()),
             None => Some(0),
         };
-        match next.and_then(|n| self.capture.files.get(n)).map(|f| f.path.clone()) {
+        match next.and_then(|n| shown.get(n)).cloned() {
             Some(next) => self.show_whole(&next, version, None),
             None => self.status = Some(if delta > 0 { "last file" } else { "first file" }.into()),
         }
@@ -559,6 +578,12 @@ impl Screen {
                     last: note.line_end,
                 };
                 marks.push((lines, style));
+            }
+        }
+        // The lines a drag in the view is going over, over everything else.
+        if let Some(lines) = self.drag.as_ref().and_then(super::mouse::Drag::lines) {
+            for engine_side in [Side::Old, Side::New] {
+                marks.push((Lines { side: engine_side, ..lines.clone() }, super::mouse::drag_mark()));
             }
         }
         if let Some(Err(err)) = self.whole.as_mut().and_then(Whole::diff_mut).map(|d| d.set_markers(&marks)) {

@@ -2,23 +2,47 @@
 //! diff viewer, a `TestBackend` frame, and a stand-in for the agent (the one external seam).
 #![allow(clippy::expect_used, clippy::indexing_slicing, clippy::panic, reason = "tests assert by panicking")]
 
-mod blocked_send;
+mod auto_layout;
 #[cfg(unix)]
+mod big;
+mod blocked_send;
+mod compose_near;
+mod compose_split;
+mod compose_still;
 mod disk_flow;
+mod divider_mouse;
+mod drag_burst;
+mod file_kinds;
+mod file_list;
+mod file_list_mouse;
+mod file_moves;
 #[cfg(unix)]
 mod first_look;
+mod inline_engine;
+mod inline_fixes;
+mod inline_flow;
+mod inline_support;
+mod inline_view;
 mod jump_flow;
 mod look;
+mod mouse_flow;
+mod mouse_guard;
 mod notes_flow;
 mod notes_rail;
 mod pi_notes;
+mod place_flow;
 #[cfg(unix)]
 mod post_flow;
 #[cfg(unix)]
 mod pull_flow;
+mod release_view;
 mod rex_picker;
+mod save_keeps_view;
 mod send_flow;
+mod settings_flow;
+mod split_drag;
 mod viewed_flow;
+mod whitespace_flow;
 mod whole_flow;
 
 use std::cell::{Cell, RefCell};
@@ -112,7 +136,7 @@ impl Fixture {
         std::fs::write(self.repo().join(path), text).expect("write");
     }
 
-    fn git(&self, args: &[&str]) {
+    pub(super) fn git(&self, args: &[&str]) {
         let status = Command::new("git").arg("-C").arg(self.repo()).args(args).status().expect("git");
         assert!(status.success(), "git {args:?}");
     }
@@ -126,6 +150,39 @@ impl Fixture {
             Screen::open(repo, capture, &self.data(), Box::new(self.agent.clone()), wake).expect("screen");
         settle(&mut screen);
         screen
+    }
+
+    /// The config file the review writes its settings to.
+    pub(super) fn config(&self) -> PathBuf {
+        self.dir.join("config").join("config.toml")
+    }
+
+    /// Where the review remembers the person's choices for the diff.
+    pub(super) fn state(&self) -> PathBuf {
+        super::settings::state::path(&self.data())
+    }
+
+    /// The review screen as [`Self::open`] does, its diff drawn as `[review]` in the
+    /// fixture's config file says (the defaults when it has none) with the remembered choices
+    /// over it, and remembering changes as the app does.
+    pub(super) fn open_configured(&self) -> Screen {
+        let (repo, capture) =
+            super::capture(&self.repo(), &Request::Uncommitted { base: None }).expect("capture");
+        let (wake, _ready) = std::sync::mpsc::sync_channel(1);
+        let review = crate::config::Config::load_from(&self.config()).expect("config").review;
+        let settings = super::settings::Settings::load(review, Some(self.state()));
+        let mut screen =
+            Screen::open_with(repo, capture, &self.data(), Box::new(self.agent.clone()), wake, settings)
+                .expect("screen");
+        settle(&mut screen);
+        screen
+    }
+
+    /// Write the fixture's config file.
+    pub(super) fn write_config(&self, text: &str) {
+        let path = self.config();
+        std::fs::create_dir_all(path.parent().expect("dir")).expect("config dir");
+        std::fs::write(path, text).expect("config");
     }
 
     pub(super) fn sent(&self) -> Vec<String> {
@@ -145,9 +202,11 @@ pub(super) fn settle(screen: &mut Screen) {
     loop {
         screen.tick().expect("tick");
         let _ = frame(screen, 120, 40);
-        let loaded = screen.diff.files_shown() == screen.capture.files.len()
+        let loaded = screen.diff.files_shown() >= screen.files.shown().len()
             && screen.diff.progress() != super::diff::Progress::Loading;
         if loaded {
+            // A file a filter waits to show is gone to once its rows are drawn.
+            screen.tick().expect("tick");
             return;
         }
         assert!(started.elapsed() < Duration::from_secs(10), "the viewer never loaded");
@@ -187,6 +246,23 @@ pub(super) fn at(screen: &mut Screen, line: u32) {
 pub(super) fn type_and_save(screen: &mut Screen, text: &str) {
     screen.handle_event(Event::Paste(text.to_owned())).expect("paste");
     press(screen, KeyCode::Enter);
+}
+
+/// Open the notes rail by hand (`z`), as the person does: a saved note never opens it.
+pub(super) fn open_notes(screen: &mut Screen) {
+    if !screen.rail_shown() {
+        press(screen, KeyCode::Char('z'));
+    }
+    assert!(screen.rail_shown(), "the notes rail opened");
+}
+
+/// The part of a drawn row right of the file list and its divider: what the diff drew.
+pub(super) fn diff_side(screen: &Screen, row: &str) -> String {
+    let list = match screen.files.drawn_width {
+        0 => 0,
+        width => usize::from(width) + 1,
+    };
+    row.chars().skip(list).collect()
 }
 
 pub(super) fn row_with<'a>(rows: &'a [String], needle: &str) -> &'a str {

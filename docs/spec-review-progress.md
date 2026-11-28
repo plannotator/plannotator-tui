@@ -61,6 +61,7 @@ How this app's scopes map to the browser's diff types (`Scope::diff_type`):
 |---|---|---|
 | uncommitted | `uncommitted` | `null` |
 | `--staged` | `staged` | `null` |
+| `--unstaged` | `unstaged` | `null` |
 | `--base REF` (and the default branch review) | `since-base` | the ref as the header names it, e.g. `origin/main` |
 | `--commit SHA` | `commit:<full sha>` | `null` |
 
@@ -84,6 +85,7 @@ diff type:
 |---|---|
 | `uncommitted` | `git diff HEAD`, plus each untracked file |
 | `staged` | `git diff --staged` |
+| `unstaged` | `git diff`, plus each untracked file |
 | `since-base` | `git diff <merge-base(base, HEAD)>`, plus each untracked file |
 | `commit:<sha>` | `git diff <sha>^..<sha>` (the empty tree for a root commit) |
 
@@ -144,5 +146,6 @@ backward jump has no default key.
 
 The header counts the marks (`3/12 viewed`). The file list (`f`) shows `✓` after a viewed
 file's counts and dims its row; a folder gets the tick when every file in it is viewed,
-also when it is collapsed. The footer shows `✓ viewed` when the file under the cursor is
+also when it is collapsed. `H` hides the viewed files from the list and the diff; a file
+marked while they are hidden leaves both, and the diff goes on to the next one. The footer shows `✓ viewed` when the file under the cursor is
 marked.

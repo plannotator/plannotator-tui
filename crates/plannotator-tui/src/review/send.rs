@@ -10,7 +10,7 @@ use plannotator_tui_review::{CodeAnnotation, NoteScope, agent_feedback, pull_age
 use super::{Mode, Screen};
 use crate::archive::{self, AnnotationRecord, ReviewTarget, Submission, Target};
 use crate::delivery::{Clipboard, Delivery as _, DeliveryError};
-use crate::ui::send_button::SendState;
+use crate::ui::send_button::{LastSend, SendState};
 
 /// The largest feedback a send carries. Highlighted code is capped per note, so normal
 /// reviews stay far below this; a larger one is refused rather than cut.
@@ -22,6 +22,15 @@ pub(super) const MAX_SEND_BYTES: usize = 256 * 1024;
 pub(crate) struct PickThen {
     all: bool,
     close: bool,
+}
+
+/// One thing `undo-finish` can take back.
+#[derive(Debug)]
+pub(super) enum Undo {
+    /// The notes a finish archived.
+    Finish(Vec<String>),
+    /// A removed note and where it was among the notes.
+    Removed(usize, Box<CodeAnnotation>),
 }
 
 impl Screen {
@@ -89,6 +98,7 @@ impl Screen {
             Ok(()) => {
                 self.archive(&text, records, ids.len());
                 let saved = self.store.record_delivery(&target, &ids);
+                self.last_send = LastSend::to(self.delivery.is_agent());
                 let verb = if self.delivery.is_agent() { "sent" } else { "copied" };
                 let mut status = format!("{verb} {} note(s) → {target}", ids.len());
                 if let Some(notice) = self.delivery.notice() {
@@ -157,9 +167,13 @@ impl Screen {
         self.delivery.is_agent() && !self.store.pending().is_empty()
     }
 
+    /// Quit, or ask first when notes are unsent here or on a review this session left
+    /// ([`super::pick::shown::Switched`]).
     pub(super) fn request_quit(&mut self) {
-        if self.has_unsent() {
+        self.count_unsent_elsewhere();
+        if self.has_unsent() || !self.switched.unsent.is_empty() || !self.switched.gone.is_empty() {
             self.mode = Mode::ConfirmQuit;
+            self.told_of_gone();
         } else {
             self.quit = true;
         }
@@ -190,21 +204,42 @@ impl Screen {
             format!("archived {} note(s)", ids.len())
         });
         if !ids.is_empty() {
-            self.undo = ids;
+            self.undo.push(Undo::Finish(ids));
         }
         self.after_note_change();
     }
 
+    /// `undo-finish`: take back the last finish or removal of this session. A note comes back
+    /// where it was, as sent as it was, its box where it was.
     pub(super) fn undo_finish(&mut self) -> Result<()> {
-        if self.undo.is_empty() {
-            self.status = Some("nothing to undo".into());
-            return Ok(());
+        match self.undo.pop() {
+            None => self.status = Some("nothing to undo".into()),
+            Some(Undo::Finish(ids)) => {
+                let restored = self.store.restore_archived(&ids)?;
+                self.place_notes()?;
+                self.status = Some(format!("restored {restored} note(s)"));
+                self.after_note_change();
+            }
+            Some(Undo::Removed(index, note)) => {
+                let id = note.id.clone();
+                self.status = Some(if self.store.put_back(index, *note)? {
+                    "note restored".to_owned()
+                } else {
+                    "that note is back already".to_owned()
+                });
+                self.after_note_change();
+                self.select_note(&id);
+            }
         }
-        let restored = self.store.restore_archived(&std::mem::take(&mut self.undo))?;
-        self.place_notes()?;
-        self.status = Some(format!("restored {restored} note(s)"));
-        self.after_note_change();
         Ok(())
+    }
+
+    /// The review menu's undo row: what it would take back.
+    pub(super) fn undo_label(&self) -> &'static str {
+        match self.undo.last() {
+            Some(Undo::Removed(..)) => "Undo remove",
+            _ => "Undo finish",
+        }
     }
 
     /// The Send button's words.
@@ -224,9 +259,21 @@ impl Screen {
             key if key.is_empty() => String::new(),
             key => format!(" ({key})"),
         };
+        // Before a send this session, the review's record says where its notes went last, so
+        // a reopened review whose notes were only copied does not read `Sent ✓`.
+        let copied = match self.last_send {
+            LastSend::Clipboard => true,
+            LastSend::Agent => false,
+            LastSend::None => {
+                self.store.deliveries().last().is_some_and(|d| d.target == Clipboard.describe())
+            }
+        };
         match &self.send_state {
             SendState::Blocked(_) => format!("{} at a dialog · retry{key}", self.delivery.describe()),
-            _ => format!("{verb} {count} new{to}{key}"),
+            SendState::Sent if copied => "Copied ✓".to_owned(),
+            SendState::Sent if self.delivery.is_agent() => format!("Sent ✓{to}"),
+            SendState::Sent => "Sent ✓".to_owned(),
+            SendState::Ready => format!("{verb} {count} new{to}{key}"),
         }
     }
 }

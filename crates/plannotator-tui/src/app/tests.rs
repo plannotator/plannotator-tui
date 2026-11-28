@@ -117,6 +117,9 @@ fn the_header_draws_the_send_button_and_records_where_it_is() {
     let rect = app.geometry.send_button.expect("button rect recorded");
     assert_eq!(rect.y, 0);
     assert_eq!(rect.right(), 80, "the button sits on the right edge");
+    app.send_state = SendState::Sent;
+    let rows = draw(&mut app);
+    assert!(row(&rows, 0).ends_with("Sent ✓ ▸ claude in w1:p1 "), "header was {:?}", row(&rows, 0));
 }
 
 #[test]
@@ -234,6 +237,24 @@ fn a_status_leads_the_footer_so_a_narrow_pane_cannot_truncate_it_away() {
     assert!(
         footer.contains("no session id from Herdr, showing the newest transcript for this folder"),
         "footer was {footer:?}"
+    );
+}
+
+#[test]
+fn a_config_that_did_not_load_is_said_in_the_footer_ahead_of_the_screens_own_status() {
+    let path = scratch_data_dir().join("config.toml");
+    std::fs::create_dir_all(path.parent().expect("dir")).expect("dir");
+    std::fs::write(&path, "[ui]\ncopy_on_select = false\n[review]\ntab_width = 99\n").expect("write");
+    let (_, notice) = crate::config::Config::load_for_screen(&path);
+    let mut app = app(Box::new(Discard));
+    app.set_status("comment saved".to_owned());
+    app.add_notice(notice.expect("a notice"));
+    let rows = draw_sized(&mut app, 200, 20);
+    let footer = row(&rows, 19);
+    assert!(footer.trim_start().starts_with("config not loaded: tab_width 99 is out of range"), "{footer:?}");
+    assert!(
+        footer.contains("; using defaults (") && footer.contains("config.toml) \u{b7} comment saved"),
+        "{footer:?}"
     );
 }
 

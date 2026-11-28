@@ -136,6 +136,7 @@ fn ctrl_g_shows_a_summary_and_posts_one_review_only_on_enter() {
 
     let status = screen.status.clone().unwrap_or_default();
     assert_eq!(status, format!("posted to GitHub: 4 inline, 3 in the body \u{b7} {REVIEW_URL}"));
+    open_notes(&mut screen);
     let rows = frame(&mut screen, 120, 40);
     assert!(rows[39].contains(REVIEW_URL) || rows[38].contains(REVIEW_URL), "the footer shows the link");
     row_with(&rows, "5 new \u{b7} posted");
@@ -322,6 +323,7 @@ fn a_note_both_sent_and_posted_says_so_even_when_its_title_has_no_room() {
     keys(&mut screen, "E");
     ctrl_g(&mut screen);
     press(&mut screen, KeyCode::Enter);
+    open_notes(&mut screen);
     let rows = frame(&mut screen, 120, 40);
     let title = row_with(&rows, "app.py 14-15 new");
     assert!(title.trim_end().ends_with('\u{256e}'), "the border is whole: {title}");

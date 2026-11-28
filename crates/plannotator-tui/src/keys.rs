@@ -64,6 +64,10 @@ pub(crate) enum Action {
     /// Copy the waiting selection to the clipboard.
     #[serde(rename = "copy")]
     CopySelection,
+    /// Copy the selected lines of the code review's diff. Its own action, so the keys a
+    /// config gave the diff before it existed keep their meaning; it takes `copy`'s keys
+    /// when only those are set.
+    CopyLines,
     Yes,
     No,
     // Code review (`plannotator-tui review`).
@@ -80,8 +84,16 @@ pub(crate) enum Action {
     /// Split or unified diff.
     ToggleLayout,
     ToggleWrap,
-    /// Show or hide the diff's file list.
+    /// Hide the code review's changes that only touch whitespace, or show them again.
+    ToggleWhitespace,
+    /// Show the diff's file list and move to it, or close it from there.
     ToggleFiles,
+    /// Filter the code review's file list by name.
+    FilterFiles,
+    /// Pick the kinds of file the code review shows: code, tests, docs, config, generated.
+    FilterKinds,
+    /// Hide the files marked viewed from the code review, or show them again.
+    HideViewed,
     /// Mark the file under the cursor viewed, or not (`docs/spec-review-progress.md`).
     ToggleViewed,
     /// The next or previous file not marked viewed, wrapping around.
@@ -91,6 +103,13 @@ pub(crate) enum Action {
     /// The reading column, by eight columns.
     NarrowColumn,
     WidenColumn,
+    /// The code review's file list, by four columns. Its own action, so a config that gave
+    /// `<` or `>` to a code review key before the list existed keeps the reading column's.
+    NarrowFiles,
+    WidenFiles,
+    /// The code review's notes panel, by four columns.
+    NarrowNotes,
+    WidenNotes,
     /// The whole file under the cursor as it is now, or back to the diff.
     WholeFile,
     /// The whole file as it was before the change (its base), or back to the diff.
@@ -107,24 +126,33 @@ pub(crate) enum Action {
     /// Back to the place before a jump, and forward again.
     JumpBack,
     JumpForward,
+    /// The code review's diff settings: layout, wrap, line numbers, colours, split ratio.
+    DiffSettings,
+    /// Move the line between a split diff's sides left or right: less or more of the old side.
+    SplitLeft,
+    SplitRight,
+    /// Pick what the code review shows: uncommitted, unstaged or staged changes, the branch,
+    /// or one of the recent commits.
+    PickChanges,
     /// Post the notes to the pull request on GitHub as one review, after a summary.
     PostToGithub,
 }
 
 use Action::{
-    Approve, Archive, AttachImage, Back, Bottom, ClearAll, ClearBlock, Comment, Confirm, CopySelection,
-    CycleFocus, Delete, Down, Edit, FinishReview, Interrupt, Left, LineEnd, LineStart, LooksGood, MoveCursor,
-    No, OpenInEditor, PageDown, PageUp, PickMessage, PickTarget, QuickOpen, Quit, Reload, Remove,
-    RemoveImage, ResendAll, ReviewMenu, Right, Send, SendAndClose, ToggleHidden, ToggleTree, Top, UndoFinish,
-    Up, Visual, VisualLine, WordBack, WordEnd, WordForward, Yes,
+    Approve, Archive, AttachImage, Back, Bottom, ClearAll, ClearBlock, Comment, Confirm, CopyLines,
+    CopySelection, CycleFocus, Delete, Down, Edit, FinishReview, Interrupt, Left, LineEnd, LineStart,
+    LooksGood, MoveCursor, No, OpenInEditor, PageDown, PageUp, PickMessage, PickTarget, QuickOpen, Quit,
+    Reload, Remove, RemoveImage, ResendAll, ReviewMenu, Right, Send, SendAndClose, ToggleHidden, ToggleTree,
+    Top, UndoFinish, Up, Visual, VisualLine, WordBack, WordEnd, WordForward, Yes,
 };
 use Action::{
     ChangeComment, FileComment, Help, NextFile, NextHunk, NextMatch, NextUnviewed, PreviousFile,
     PreviousHunk, PreviousMatch, PreviousUnviewed, Search, Suggest, ToggleFiles, ToggleLayout, ToggleViewed,
     ToggleWrap, WholeBase, WholeFile,
 };
-use Action::{GoToDefinition, JumpBack, JumpForward, PostToGithub};
-use Action::{NarrowColumn, ToggleNotes, WidenColumn};
+use Action::{DiffSettings, PickChanges, PostToGithub, SplitLeft, SplitRight, ToggleWhitespace};
+use Action::{FilterFiles, FilterKinds, GoToDefinition, HideViewed, JumpBack, JumpForward};
+use Action::{NarrowColumn, NarrowFiles, NarrowNotes, ToggleNotes, WidenColumn, WidenFiles, WidenNotes};
 
 /// Browsing, before the focused pane gets the key.
 pub(crate) const GLOBAL: &[Action] = &[
@@ -213,6 +241,10 @@ pub(crate) const REVIEW_GLOBAL: &[Action] = &[
     PickTarget,
     Help,
     ToggleNotes,
+    NarrowNotes,
+    WidenNotes,
+    DiffSettings,
+    PickChanges,
 ];
 /// The diff. `left` and `right` pick the old and the new side.
 pub(crate) const DIFF: &[Action] = &[
@@ -236,7 +268,11 @@ pub(crate) const DIFF: &[Action] = &[
     Right,
     ToggleLayout,
     ToggleWrap,
+    ToggleWhitespace,
     ToggleFiles,
+    FilterFiles,
+    FilterKinds,
+    HideViewed,
     ToggleViewed,
     NextUnviewed,
     PreviousUnviewed,
@@ -245,8 +281,35 @@ pub(crate) const DIFF: &[Action] = &[
     GoToDefinition,
     JumpBack,
     JumpForward,
+    NarrowFiles,
+    WidenFiles,
+    SplitLeft,
+    SplitRight,
     Confirm,
+    CopyLines,
 ];
+/// The code review's file list.
+pub(crate) const FILES: &[Action] = &[
+    Down,
+    Up,
+    PageDown,
+    PageUp,
+    Top,
+    Bottom,
+    Confirm,
+    Back,
+    Left,
+    Right,
+    ToggleFiles,
+    FilterFiles,
+    FilterKinds,
+    HideViewed,
+    ToggleViewed,
+    NarrowFiles,
+    WidenFiles,
+];
+/// The kind picker over the file list; Space turns a row on or off.
+pub(crate) const KINDS: &[Action] = &[Down, Up, Confirm, Back, FilterKinds, Interrupt];
 /// The code review's notes rail.
 pub(crate) const NOTES: &[Action] = &[Down, Up, Confirm, Edit, Remove, Back];
 pub(crate) const REVIEW_MENU: &[Action] = &[
@@ -265,6 +328,12 @@ pub(crate) const REVIEW_MENU: &[Action] = &[
 /// The summary before a post to GitHub: `left`/`right` choose the verdict, `confirm` posts,
 /// `back` cancels.
 pub(crate) const POST_REVIEW: &[Action] = &[Left, Right, Confirm, Back, Interrupt];
+/// The code review's diff settings: up and down pick a setting, left and right change it,
+/// Enter (and Space) moves it on; the settings key again closes the menu.
+pub(crate) const SETTINGS: &[Action] = &[Down, Up, Left, Right, Confirm, Back, DiffSettings, Interrupt];
+/// The change picker (`pick-changes`, or `review --pick`): `pick-changes` again closes it.
+pub(crate) const PICK_CHANGES: &[Action] =
+    &[Down, Up, PageDown, PageUp, Top, Bottom, Confirm, Back, Reload, Help, PickChanges, Quit, Interrupt];
 /// The code review's key help: the motions scroll it when it does not fit; the rest close it.
 pub(crate) const HELP: &[Action] = &[Back, Help, Quit, Interrupt, Down, Up, PageDown, PageUp];
 
@@ -284,8 +353,12 @@ const SHARED: &[&[&[Action]]] = &[
     &[ARCHIVE],
     &[REVIEW_GLOBAL, DIFF],
     &[REVIEW_GLOBAL, NOTES],
+    &[REVIEW_GLOBAL, FILES],
+    &[KINDS],
     &[REVIEW_MENU],
     &[POST_REVIEW],
+    &[SETTINGS],
+    &[PICK_CHANGES],
     &[HELP],
 ];
 
@@ -444,6 +517,7 @@ const DEFAULTS: &[(Action, &[Key])] = &[
     (LooksGood, &[ch('a')]),
     (Delete, &[ch('d')]),
     (CopySelection, &[ch('y')]),
+    (CopyLines, &[ch('y')]),
     (Yes, &[ch('y'), ch('Y')]),
     (No, &[ch('n'), ch('N')]),
     (Suggest, &[ch('s')]),
@@ -455,7 +529,11 @@ const DEFAULTS: &[(Action, &[Key])] = &[
     (PreviousFile, &[ch('N')]),
     (ToggleLayout, &[ch('u')]),
     (ToggleWrap, &[ch('w')]),
+    (ToggleWhitespace, &[ch('W')]),
     (ToggleFiles, &[ch('f')]),
+    (FilterFiles, &[ch('/')]),
+    (FilterKinds, &[ch('t')]),
+    (HideViewed, &[ch('H')]),
     (ToggleViewed, &[ch('x')]),
     // `n` with Ctrl: the next file, skipping viewed ones. Ctrl+Shift+N reaches most
     // terminals as Ctrl+N, so the backward jump has no default key.
@@ -464,6 +542,10 @@ const DEFAULTS: &[(Action, &[Key])] = &[
     (Help, &[ch('?')]),
     (NarrowColumn, &[ch('<')]),
     (WidenColumn, &[ch('>')]),
+    (NarrowFiles, &[ch('<')]),
+    (WidenFiles, &[ch('>')]),
+    (NarrowNotes, &[ch('}')]),
+    (WidenNotes, &[ch('{')]),
     (WholeFile, &[ch('o')]),
     (WholeBase, &[ch('O')]),
     (ToggleNotes, &[ch('z')]),
@@ -474,14 +556,27 @@ const DEFAULTS: &[(Action, &[Key])] = &[
     (JumpBack, &[ctrl('o')]),
     // Ctrl+I is Tab in terminals that do not tell them apart; there `cycle-focus` gets it.
     (JumpForward, &[ctrl('i')]),
+    (DiffSettings, &[ch(',')]),
+    (SplitLeft, &[ch('(')]),
+    (SplitRight, &[ch(')')]),
+    (PickChanges, &[ch('p')]),
     // G for GitHub; free in every code review context.
     (PostToGithub, &[ctrl('g')]),
 ];
 
 /// Actions added after configs were written: `approve` (live only in a gated review), `copy`
 /// (on a waiting selection), `word-end`, `visual-line`, the code review's own, the reading
-/// column's, `toggle-notes` and search.
+/// column's, `toggle-notes` and search. The newest come first (`post-to-github`, then
+/// `pick-changes`, then `toggle-whitespace`, then `diff-settings`, `split-left` and
+/// `split-right`, then `copy-lines`), so they yield a key before an older action does.
 const LATE: &[Action] = &[
+    PostToGithub,
+    PickChanges,
+    ToggleWhitespace,
+    DiffSettings,
+    SplitLeft,
+    SplitRight,
+    CopyLines,
     Approve,
     CopySelection,
     WordEnd,
@@ -495,6 +590,9 @@ const LATE: &[Action] = &[
     ToggleLayout,
     ToggleWrap,
     ToggleFiles,
+    FilterFiles,
+    FilterKinds,
+    HideViewed,
     ToggleViewed,
     NextUnviewed,
     PreviousUnviewed,
@@ -502,6 +600,10 @@ const LATE: &[Action] = &[
     ChangeComment,
     NarrowColumn,
     WidenColumn,
+    NarrowFiles,
+    WidenFiles,
+    NarrowNotes,
+    WidenNotes,
     WholeFile,
     WholeBase,
     ToggleNotes,
@@ -511,7 +613,6 @@ const LATE: &[Action] = &[
     GoToDefinition,
     JumpBack,
     JumpForward,
-    PostToGithub,
 ];
 
 /// The keys bound to each action. A `[keys]` entry replaces that action's keys and leaves the
@@ -531,13 +632,18 @@ impl<'de> Deserialize<'de> for Keymap {
         let entries = BTreeMap::<Action, Vec<Key>>::deserialize(deserializer)?;
         let user_keys: Vec<Key> = entries.values().flatten().copied().collect();
         let unset: Vec<Action> = LATE.iter().copied().filter(|late| !entries.contains_key(late)).collect();
+        // Copying in the diff follows the keys a config gave `copy`, unless it says otherwise.
+        let copy = entries.get(&CopySelection).filter(|_| !entries.contains_key(&CopyLines)).cloned();
         keymap.0.extend(entries);
+        if let Some(keys) = copy {
+            keymap.0.insert(CopyLines, keys);
+        }
         // Their default keys yield to a config that gives those keys to another action, so
         // a config that loaded before they existed still loads.
         for late in unset {
             let taken =
                 keymap.0.get(&late).is_some_and(|keys| keys.iter().any(|key| user_keys.contains(key)));
-            if taken && keymap.check().is_err() {
+            if taken && keymap.clashes(late) {
                 keymap.0.insert(late, Vec::new());
             }
         }
@@ -561,6 +667,15 @@ impl Keymap {
         self.keys(action).first().map(|key| key.hint()).unwrap_or_default()
     }
 
+    /// The action's first key that no action of `context` takes, as the hints spell it;
+    /// empty when there is none.
+    #[cfg_attr(not(unix), allow(dead_code, reason = "only the code review, Unix-only, asks"))]
+    pub(crate) fn hint_besides(&self, action: Action, context: &[Action]) -> String {
+        let taken =
+            |key: &Key| context.iter().any(|&other| other != action && self.keys(other).contains(key));
+        self.keys(action).iter().find(|key| !taken(key)).map(|key| key.hint()).unwrap_or_default()
+    }
+
     /// `key label` for a hint line, or nothing when the action is unbound, so an unbound
     /// action leaves no bare label behind.
     pub(crate) fn labelled(&self, action: Action, label: &str) -> Option<String> {
@@ -575,6 +690,18 @@ impl Keymap {
 
     fn keys(&self, action: Action) -> &[Key] {
         self.0.get(&action).map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether one of `action`'s keys means another action where both read the keypress.
+    fn clashes(&self, action: Action) -> bool {
+        SHARED.iter().any(|contexts| {
+            let actions: Vec<Action> = contexts.iter().copied().flatten().copied().collect();
+            actions.contains(&action)
+                && self
+                    .keys(action)
+                    .iter()
+                    .any(|key| actions.iter().any(|&other| other != action && self.keys(other).contains(key)))
+        })
     }
 
     /// No key may mean two actions where both read the same keypress.
@@ -652,6 +779,7 @@ impl Action {
             Self::LooksGood => "looks-good",
             Self::Delete => "delete",
             Self::CopySelection => "copy",
+            Self::CopyLines => "copy-lines",
             Self::Yes => "yes",
             Self::No => "no",
             Self::Suggest => "suggest",
@@ -663,13 +791,21 @@ impl Action {
             Self::PreviousFile => "previous-file",
             Self::ToggleLayout => "toggle-layout",
             Self::ToggleWrap => "toggle-wrap",
+            Self::ToggleWhitespace => "toggle-whitespace",
             Self::ToggleFiles => "toggle-files",
+            Self::FilterFiles => "filter-files",
+            Self::FilterKinds => "filter-kinds",
+            Self::HideViewed => "hide-viewed",
             Self::ToggleViewed => "toggle-viewed",
             Self::NextUnviewed => "next-unviewed",
             Self::PreviousUnviewed => "previous-unviewed",
             Self::Help => "help",
             Self::NarrowColumn => "narrow-column",
             Self::WidenColumn => "widen-column",
+            Self::NarrowFiles => "narrow-files",
+            Self::WidenFiles => "widen-files",
+            Self::NarrowNotes => "narrow-notes",
+            Self::WidenNotes => "widen-notes",
             Self::WholeFile => "whole-file",
             Self::WholeBase => "whole-base",
             Self::ToggleNotes => "toggle-notes",
@@ -679,6 +815,10 @@ impl Action {
             Self::GoToDefinition => "go-to-definition",
             Self::JumpBack => "jump-back",
             Self::JumpForward => "jump-forward",
+            Self::DiffSettings => "diff-settings",
+            Self::SplitLeft => "split-left",
+            Self::SplitRight => "split-right",
+            Self::PickChanges => "pick-changes",
             Self::PostToGithub => "post-to-github",
         }
     }
