@@ -68,6 +68,11 @@ const DIFF_FLAGS: [&str; 6] = [
     "--submodule=short",
 ];
 
+/// A pull request's diff has GitHub's hunks whatever the person's `diff.context` and
+/// `diff.interHunkContext` say: three lines of context, hunks joined only where they touch.
+/// A note on a line a wider local hunk shows but GitHub's does not would be refused.
+const PULL_CONTEXT: [&str; 2] = ["-U3", "--inter-hunk-context=0"];
+
 /// A git work tree, found from any folder inside it; for a pull request, the repository its
 /// commits are fetched into.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -247,7 +252,8 @@ impl Repo {
             Error::NoBase { base: format!("{} ({}) of PR #{n}", view.base_ref, short(&view.base_sha)) }
         })?;
         let merge_base = self.merge_base_of(&base, &head)?;
-        let patch = Self::diff(git::command(&self.root), &[], &[&merge_base, &head], MAX_PATCH_BYTES)?;
+        let patch =
+            Self::diff(git::command(&self.root), &PULL_CONTEXT, &[&merge_base, &head], MAX_PATCH_BYTES)?;
         let files = patch::parse(&String::from_utf8_lossy(&patch));
         let scope = Scope::PullRequest { url: view.url.clone(), number: n };
         let clone = (!source.cache).then(|| self.root.clone());

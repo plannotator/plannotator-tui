@@ -251,3 +251,30 @@ fn failures_say_what_is_wrong() {
     let err = Repo::pull_request(&w.work(), "7", &w.cache(), &gh).expect_err("no PR");
     assert!(err.to_string().starts_with("PR #7 not found"), "{err}");
 }
+
+#[test]
+fn a_pr_diff_has_githubs_hunks_whatever_the_clones_diff_context() {
+    let Some(w) = World::new("context") else { return };
+    let work = w.work();
+    let lines: Vec<String> = (1..=30).map(|n| format!("line {n}")).collect();
+    std::fs::write(work.join("long.txt"), format!("{}\n", lines.join("\n"))).expect("write");
+    w.commit("long file on main");
+    git(&work, &["push", "-q", "origin", "main"]);
+    git(&work, &["checkout", "-q", "feature"]);
+    git(&work, &["merge", "-q", "--no-edit", "main"]);
+    let changed: Vec<String> = lines
+        .iter()
+        .enumerate()
+        .map(|(i, line)| if i == 1 || i == 19 { line.to_uppercase() } else { line.clone() })
+        .collect();
+    std::fs::write(work.join("long.txt"), format!("{}\n", changed.join("\n"))).expect("write");
+    w.commit("two changes far apart");
+    w.push_pr();
+    let clone = w.clone_dir();
+    git(&clone, &["config", "diff.context", "10"]);
+    git(&clone, &["config", "diff.interHunkContext", "10"]);
+    let (_repo, capture) = Repo::pull_request(&clone, "#7", &w.cache(), &w.gh()).expect("opens");
+    let long = capture.files.iter().find(|f| f.path == "long.txt").expect("long.txt in the diff");
+    assert!(long.shows(Side::New, 5, 5) && long.shows(Side::New, 17, 23), "three lines of context");
+    assert!(!long.shows(Side::New, 6, 6) && !long.shows(Side::New, 10, 10), "no more, as on GitHub");
+}
