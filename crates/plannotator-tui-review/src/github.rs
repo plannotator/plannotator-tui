@@ -52,6 +52,19 @@ pub struct PrView {
     pub head_ref: String,
     pub base_sha: String,
     pub head_sha: String,
+    /// `OPEN`, `CLOSED` or `MERGED`; empty when gh did not say.
+    pub state: String,
+}
+
+impl PrView {
+    /// `closed` or `merged` when the PR is no longer open.
+    pub fn ended(&self) -> Option<&'static str> {
+        match self.state.as_str() {
+            "CLOSED" => Some("closed"),
+            "MERGED" => Some("merged"),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -66,9 +79,11 @@ struct ViewJson {
     head_ref_name: String,
     base_ref_oid: String,
     head_ref_oid: String,
+    #[serde(default)]
+    state: String,
 }
 
-const VIEW_FIELDS: &str = "number,url,title,baseRefName,headRefName,baseRefOid,headRefOid";
+const VIEW_FIELDS: &str = "number,url,title,baseRefName,headRefName,baseRefOid,headRefOid,state";
 
 impl PrSpec {
     /// A PR link, `#123` or `123`; `None` for anything else.
@@ -206,6 +221,7 @@ impl Gh {
             head_ref: json.head_ref_name,
             base_sha: json.base_ref_oid,
             head_sha: json.head_ref_oid,
+            state: json.state,
         })
     }
 }

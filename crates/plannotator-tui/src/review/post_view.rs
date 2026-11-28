@@ -53,6 +53,13 @@ impl Screen {
                 lines.push(Line::from(Span::styled(format!("Could not check the PR's head: {why}"), warn)));
             }
         }
+        if let Some(ended) = confirm.ended {
+            lines.push(Line::default());
+            lines.push(Line::from(Span::styled(
+                format!("The PR is {ended}. GitHub still takes a review on it."),
+                warn,
+            )));
+        }
         lines.push(Line::default());
         let mut choices = vec![Span::raw("verdict  ")];
         for event in Event::ALL {

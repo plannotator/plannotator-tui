@@ -346,3 +346,22 @@ fn an_inline_box_says_its_note_was_posted() {
     let rows = frame(&mut screen, 120, 40);
     assert!(row_with(&rows, "comment \u{b7} L5").contains("\u{b7} posted"), "{rows:#?}");
 }
+
+/// GitHub takes a review on a closed or merged PR (it did on a real one), so the summary says
+/// which before Enter.
+#[test]
+fn the_summary_says_when_the_pr_is_merged() {
+    let pull = Pull::new("post-merged");
+    pull.answer_created();
+    let mut screen = pull.open();
+    comment_on(&mut screen, Side::New, 5, "say hello properly");
+    let path = pull.dir.join("view.json");
+    let mut view: serde_json::Value = serde_json::from_str(&read(&path)).expect("JSON");
+    view["state"] = "MERGED".into();
+    std::fs::write(&path, view.to_string()).expect("view.json");
+    ctrl_g(&mut screen);
+    let rows = frame(&mut screen, 120, 40);
+    row_with(&rows, "The PR is merged. GitHub still takes a review on it.");
+    press(&mut screen, KeyCode::Enter);
+    assert_eq!(pull.requests().len(), 1, "it still posts");
+}

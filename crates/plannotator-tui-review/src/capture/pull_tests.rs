@@ -164,7 +164,10 @@ fn a_pr_number_is_fetched_into_the_clone_without_touching_its_branch() {
     assert!(!clone.join(".git/FETCH_HEAD").exists());
     assert!(!w.cache().exists(), "a clone needs no cache");
     let log = std::fs::read_to_string(w.dir.join("gh.log")).expect("gh ran");
-    assert_eq!(log.trim(), "pr view 7 --json number,url,title,baseRefName,headRefName,baseRefOid,headRefOid");
+    assert_eq!(
+        log.trim(),
+        "pr view 7 --json number,url,title,baseRefName,headRefName,baseRefOid,headRefOid,state"
+    );
 }
 
 #[test]

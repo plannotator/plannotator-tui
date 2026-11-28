@@ -28,6 +28,8 @@ pub(super) struct Confirm {
     pub(super) event: Event,
     /// What `gh pr view` says about the PR's head now.
     pub(super) head: Head,
+    /// `closed` or `merged` when the PR is no longer open; GitHub still takes a review.
+    pub(super) ended: Option<&'static str>,
     /// Why the last try posted nothing.
     pub(super) failed: Option<String>,
 }
@@ -74,12 +76,15 @@ impl Screen {
             Scope::PullRequest { url, number } => PrSpec::parse(url).unwrap_or(PrSpec::Number(*number)),
             _ => PrSpec::Number(pull.view.number),
         };
-        let head = match gh.view(&spec, self.repo.workdir()) {
-            Ok(view) if view.head_sha == pull.head => Head::Reviewed,
-            Ok(view) => Head::Moved { now: view.head_sha },
-            Err(err) => Head::Unknown(err.to_string()),
+        let (head, ended) = match gh.view(&spec, self.repo.workdir()) {
+            Ok(view) if view.head_sha == pull.head => (Head::Reviewed, view.ended()),
+            Ok(view) => {
+                let ended = view.ended();
+                (Head::Moved { now: view.head_sha }, ended)
+            }
+            Err(err) => (Head::Unknown(err.to_string()), None),
         };
-        self.mode = Mode::Post(Confirm { plan, event: Event::default(), head, failed: None });
+        self.mode = Mode::Post(Confirm { plan, event: Event::default(), head, ended, failed: None });
     }
 
     fn posting(&self, note: &CodeAnnotation) -> Posting {
