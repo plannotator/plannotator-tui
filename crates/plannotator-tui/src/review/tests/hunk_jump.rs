@@ -57,3 +57,18 @@ fn hunk_jumps_land_on_the_hunks_first_line_and_draw_the_cursor_bar_there() {
     keys(&mut screen, "]");
     assert_eq!(on(&screen), Some(("long.txt".into(), Side::New, 30)));
 }
+
+#[test]
+fn a_hunk_jump_with_no_hunk_that_way_moves_nothing_past_a_file_with_none() {
+    let fixture = Fixture::new("hunk-jump-none");
+    std::fs::write(fixture.repo().join("aa.bin"), [0u8, 1, 2, 255]).expect("binary");
+    let mut screen = fixture.open();
+    assert_eq!(screen.diff.paths(), ["aa.bin", "app.py"], "a file with no hunks first");
+    keys(&mut screen, "n");
+    let heading = screen.diff.cursor_row().expect("cursor");
+    assert_eq!((heading.path.as_str(), heading.kind), ("app.py", diffs_rs::engine::DiffRowKind::Header));
+    for n in 0..3 {
+        keys(&mut screen, "[");
+        assert_eq!(screen.diff.cursor_row().as_ref(), Some(&heading), "[ {n}: no hunk before app.py's");
+    }
+}

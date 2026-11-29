@@ -613,3 +613,23 @@ fn w_over_the_file_list_or_the_notes_hides_and_shows_whitespace_too() {
     }
     assert_eq!(remembered(&fixture).whitespace, Whitespace::Show, "back to the default");
 }
+
+#[test]
+fn hunk_jumps_stop_on_a_hunk_shown_as_its_heading_alone_the_last_row_included() {
+    let fixture = fixture("ws-jump");
+    let mut screen = fixture.open_configured();
+    keys(&mut screen, "W");
+    buffer(&mut screen);
+    reveal(&mut screen, Side::New, 6);
+    let heading = |screen: &Screen| {
+        let row = screen.diff.cursor_row().expect("cursor");
+        (row.path, row.kind)
+    };
+    let hunk = |index| ("ws.go".to_owned(), diffs_rs::engine::DiffRowKind::Hunk(index));
+    keys(&mut screen, "]");
+    assert_eq!(heading(&screen), hunk(1), "the trailing-space hunk, a heading alone");
+    keys(&mut screen, "]");
+    assert_eq!(heading(&screen), hunk(2), "the last hunk, the diff's last row");
+    keys(&mut screen, "]");
+    assert_eq!(heading(&screen), hunk(2), "nothing after it");
+}

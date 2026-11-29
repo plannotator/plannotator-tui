@@ -173,8 +173,11 @@ impl Diff {
         let jump = if forward { Command::NextHunk } else { Command::PreviousHunk };
         let before = self.cursor_row();
         self.run(jump)?;
+        let landed = self.cursor_row();
         self.onto_first_line()?;
-        if !forward && self.cursor_row() == before {
+        // The jump moved, onto a heading whose first line is where the cursor was: `[` on a
+        // hunk's first line found its own heading. A jump with no hunk that way moves nothing.
+        if !forward && landed != before && self.cursor_row() == before {
             self.run(Command::Up)?;
             self.run(jump)?;
             self.onto_first_line()?;
@@ -188,11 +191,14 @@ impl Diff {
             return Ok(());
         };
         self.run(Command::Down)?;
-        let on_its_line = self.cursor_row().is_some_and(|row| {
-            matches!(row.kind, DiffRowKind::Code | DiffRowKind::NoNewline)
-                && row.file == heading.file
-                && row.hunk == heading.hunk
-        });
+        let Some(below) = self.cursor_row() else { return Ok(()) };
+        // On the diff's last row nothing is below: the cursor stayed on the heading.
+        if below == heading {
+            return Ok(());
+        }
+        let on_its_line = matches!(below.kind, DiffRowKind::Code | DiffRowKind::NoNewline)
+            && below.file == heading.file
+            && below.hunk == heading.hunk;
         if !on_its_line {
             self.run(Command::Up)?;
         }
@@ -256,7 +262,7 @@ impl Diff {
 
 /// A hunk heading's first and last line on the old side and on the new one, from its
 /// `@@ -start,count +start,count @@`. A side with no lines has none.
-pub(super) fn spans(header: &str) -> Option<[Option<(u32, u32)>; 2]> {
+fn spans(header: &str) -> Option<[Option<(u32, u32)>; 2]> {
     let mut parts = header.strip_prefix("@@ ")?.split(' ');
     let side = |part: Option<&str>, sign: char| -> Option<Option<(u32, u32)>> {
         let range = part?.strip_prefix(sign)?;

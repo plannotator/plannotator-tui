@@ -5,7 +5,6 @@ use anyhow::Result;
 use diffs_rs::engine::{Command, DiffRowKind, Side};
 
 use super::Diff;
-use super::place::spans;
 
 impl Diff {
     /// In a split diff, the cursor on the empty side of a new or a deleted file goes over to
@@ -31,18 +30,13 @@ impl Diff {
         only.is_some_and(|only| only != super::engine_side(side))
     }
 
-    /// The one side file `file` has lines on: the new side of a new file, the old side of a
-    /// deleted one. `None` for a file with lines on both sides, or with none.
+    /// The one side file `file` has lines on, by its status in the patch: the new side of an
+    /// added file, the old side of a deleted one. `None` for any other: a changed file has
+    /// both sides, even when its hunks show lines on one only (`diff.context = 0`).
     fn only_side(&self, file: usize) -> Option<Side> {
-        let (mut old, mut new) = (false, false);
-        for hunk in &self.engine.file(file)?.hunks {
-            let [on_old, on_new] = spans(&hunk.header)?;
-            old |= on_old.is_some();
-            new |= on_new.is_some();
-        }
-        match (old, new) {
-            (false, true) => Some(Side::New),
-            (true, false) => Some(Side::Old),
+        match &*self.engine.file(file)?.status {
+            "Added" => Some(Side::New),
+            "Deleted" => Some(Side::Old),
             _ => None,
         }
     }

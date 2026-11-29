@@ -99,3 +99,56 @@ fn in_a_split_diff_the_cursor_stays_on_the_side_a_new_or_a_deleted_file_has_line
     let row = screen.diff.cursor_row().expect("cursor");
     assert_eq!((row.side, row.new_line), (diffs_rs::engine::Side::Old, Some(1)), "{row:?}");
 }
+
+#[test]
+fn a_changed_file_with_only_added_lines_is_not_taken_for_a_new_one() {
+    let fixture = Fixture::new("split-sides-added-only");
+    fixture.git(&["config", "diff.context", "0"]);
+    fixture.write("more.txt", "a\nb\n");
+    fixture.git(&["add", "more.txt"]);
+    fixture.git(&["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "more"]);
+    fixture.write("more.txt", "a\nx\nb\n");
+    let mut screen = fixture.open();
+    frame(&mut screen, 160, 40);
+    assert!(screen.diff.split());
+    // Its one hunk, `@@ -1,0 +2 @@`, has no old lines; the file still has an old side.
+    screen.diff.reveal("more.txt", Side::New, 2).expect("the added line");
+    keys(&mut screen, "h");
+    let row = screen.diff.cursor_row().expect("cursor");
+    assert_eq!(
+        (row.path.as_str(), row.side),
+        ("more.txt", diffs_rs::engine::Side::Old),
+        "{:?}",
+        screen.status
+    );
+}
+
+#[test]
+fn a_layout_change_or_a_resize_to_split_puts_the_cursor_on_a_new_files_side_before_any_move() {
+    let fixture = one_sided("split-sides-layout");
+    let mut screen = fixture.open();
+    let side = |screen: &Screen| {
+        let row = screen.diff.cursor_row().expect("cursor");
+        (screen.diff.paths()[row.file].clone(), row.kind, row.side)
+    };
+    let fresh = |side| ("fresh.txt".to_owned(), DiffRowKind::Header, side);
+    // Unified, from the old side of the changed file onto the new file's heading.
+    frame(&mut screen, 100, 40);
+    screen.diff.reveal("app.py", Side::Old, 1).expect("old line 1");
+    keys(&mut screen, "n");
+    assert_eq!(side(&screen), fresh(diffs_rs::engine::Side::Old), "unified keeps the side");
+    // Wide enough for split.
+    frame(&mut screen, 160, 40);
+    assert_eq!(side(&screen), fresh(diffs_rs::engine::Side::New), "resized to split");
+
+    // The same with `u`.
+    keys(&mut screen, "u");
+    frame(&mut screen, 160, 40);
+    assert!(!screen.diff.split());
+    screen.diff.reveal("app.py", Side::Old, 1).expect("old line 1");
+    keys(&mut screen, "n");
+    assert_eq!(side(&screen), fresh(diffs_rs::engine::Side::Old));
+    keys(&mut screen, "u");
+    frame(&mut screen, 160, 40);
+    assert_eq!(side(&screen), fresh(diffs_rs::engine::Side::New), "u to split");
+}
