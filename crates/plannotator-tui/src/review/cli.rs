@@ -205,7 +205,14 @@ fn event_loop(
             let mut drawn = Ok(());
             terminal.draw(|frame| drawn = screen.draw(frame))?;
             drawn?;
-            screen.after_draw();
+            if screen.after_draw() {
+                // Typed before the post summary showed: not an answer to it.
+                while let Ok(event) = events.try_recv() {
+                    if !matches!(event, Event::Key(_) | Event::Paste(_)) {
+                        screen.handle_event(event)?;
+                    }
+                }
+            }
             dirty = false;
         }
         let mut handled = false;

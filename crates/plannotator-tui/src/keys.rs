@@ -134,6 +134,8 @@ pub(crate) enum Action {
     /// Pick what the code review shows: uncommitted, unstaged or staged changes, the branch,
     /// or one of the recent commits.
     PickChanges,
+    /// Post the notes to the pull request on GitHub as one review, after a summary.
+    PostToGithub,
 }
 
 use Action::{
@@ -148,7 +150,7 @@ use Action::{
     PreviousHunk, PreviousMatch, PreviousUnviewed, Search, Suggest, ToggleFiles, ToggleLayout, ToggleViewed,
     ToggleWrap, WholeBase, WholeFile,
 };
-use Action::{DiffSettings, PickChanges, SplitLeft, SplitRight, ToggleWhitespace};
+use Action::{DiffSettings, PickChanges, PostToGithub, SplitLeft, SplitRight, ToggleWhitespace};
 use Action::{FilterFiles, FilterKinds, GoToDefinition, HideViewed, JumpBack, JumpForward};
 use Action::{NarrowColumn, NarrowFiles, NarrowNotes, ToggleNotes, WidenColumn, WidenFiles, WidenNotes};
 
@@ -234,6 +236,7 @@ pub(crate) const REVIEW_GLOBAL: &[Action] = &[
     FinishReview,
     UndoFinish,
     ChangeComment,
+    PostToGithub,
     Reload,
     PickTarget,
     Help,
@@ -309,8 +312,22 @@ pub(crate) const FILES: &[Action] = &[
 pub(crate) const KINDS: &[Action] = &[Down, Up, Confirm, Back, FilterKinds, Interrupt];
 /// The code review's notes rail.
 pub(crate) const NOTES: &[Action] = &[Down, Up, Confirm, Edit, Remove, Back];
-pub(crate) const REVIEW_MENU: &[Action] =
-    &[Down, Up, Confirm, Back, ReviewMenu, Interrupt, ChangeComment, ResendAll, FinishReview, UndoFinish];
+pub(crate) const REVIEW_MENU: &[Action] = &[
+    Down,
+    Up,
+    Confirm,
+    Back,
+    ReviewMenu,
+    Interrupt,
+    ChangeComment,
+    PostToGithub,
+    ResendAll,
+    FinishReview,
+    UndoFinish,
+];
+/// The summary before a post to GitHub: `left`/`right` choose the verdict, `confirm` posts,
+/// `back` cancels.
+pub(crate) const POST_REVIEW: &[Action] = &[Left, Right, Confirm, Back, Interrupt];
 /// The code review's diff settings: up and down pick a setting, left and right change it,
 /// Enter (and Space) moves it on; the settings key again closes the menu.
 pub(crate) const SETTINGS: &[Action] = &[Down, Up, Left, Right, Confirm, Back, DiffSettings, Interrupt];
@@ -339,6 +356,7 @@ const SHARED: &[&[&[Action]]] = &[
     &[REVIEW_GLOBAL, FILES],
     &[KINDS],
     &[REVIEW_MENU],
+    &[POST_REVIEW],
     &[SETTINGS],
     &[PICK_CHANGES],
     &[HELP],
@@ -542,14 +560,17 @@ const DEFAULTS: &[(Action, &[Key])] = &[
     (SplitLeft, &[ch('(')]),
     (SplitRight, &[ch(')')]),
     (PickChanges, &[ch('p')]),
+    // G for GitHub; free in every code review context.
+    (PostToGithub, &[ctrl('g')]),
 ];
 
 /// Actions added after configs were written: `approve` (live only in a gated review), `copy`
 /// (on a waiting selection), `word-end`, `visual-line`, the code review's own, the reading
-/// column's, `toggle-notes` and search. The newest come first (`pick-changes`, then
-/// `toggle-whitespace`, then `diff-settings`, `split-left` and `split-right`, then
-/// `copy-lines`), so they yield a key before an older action does.
+/// column's, `toggle-notes` and search. The newest come first (`post-to-github`, then
+/// `pick-changes`, then `toggle-whitespace`, then `diff-settings`, `split-left` and
+/// `split-right`, then `copy-lines`), so they yield a key before an older action does.
 const LATE: &[Action] = &[
+    PostToGithub,
     PickChanges,
     ToggleWhitespace,
     DiffSettings,
@@ -798,6 +819,7 @@ impl Action {
             Self::SplitLeft => "split-left",
             Self::SplitRight => "split-right",
             Self::PickChanges => "pick-changes",
+            Self::PostToGithub => "post-to-github",
         }
     }
 }

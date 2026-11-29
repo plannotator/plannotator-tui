@@ -1,15 +1,19 @@
 //! Pull requests on GitHub: reading a PR link or number, asking `gh` (the person's own login)
 //! for the PR's branches and commits, and finding the clone a PR belongs to.
 //!
-//! Nothing here writes to GitHub: the only `gh` call is `gh pr view`.
+//! Nothing here writes to GitHub: the only `gh` call is `gh pr view`. Posting a review is
+//! [`crate::post`]'s, and only after the person confirms it.
 
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use serde::Deserialize;
 
 use crate::error::{Error, Result};
+
+pub(crate) mod timed;
 
 /// Where `gh` is: the program name, looked up on `PATH` unless it is a path.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +55,19 @@ pub struct PrView {
     pub head_ref: String,
     pub base_sha: String,
     pub head_sha: String,
+    /// `OPEN`, `CLOSED` or `MERGED`; empty when gh did not say.
+    pub state: String,
+}
+
+impl PrView {
+    /// `closed` or `merged` when the PR is no longer open.
+    pub fn ended(&self) -> Option<&'static str> {
+        match self.state.as_str() {
+            "CLOSED" => Some("closed"),
+            "MERGED" => Some("merged"),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -65,9 +82,11 @@ struct ViewJson {
     head_ref_name: String,
     base_ref_oid: String,
     head_ref_oid: String,
+    #[serde(default)]
+    state: String,
 }
 
-const VIEW_FIELDS: &str = "number,url,title,baseRefName,headRefName,baseRefOid,headRefOid";
+const VIEW_FIELDS: &str = "number,url,title,baseRefName,headRefName,baseRefOid,headRefOid,state";
 
 impl PrSpec {
     /// A PR link, `#123` or `123`; `None` for anything else.
@@ -173,39 +192,63 @@ impl Gh {
     /// `gh pr view <spec> --json …`, run in `dir` so a bare number resolves against that
     /// folder's repository. Read-only.
     pub fn view(&self, spec: &PrSpec, dir: &Path) -> Result<PrView> {
-        let output = Command::new(&self.program)
-            .args(["pr", "view", &spec.arg(), "--json", VIEW_FIELDS])
-            .current_dir(dir)
-            .env("GH_PROMPT_DISABLED", "1")
-            .env("GH_NO_UPDATE_NOTIFIER", "1")
+        let output = self
+            .view_command(spec, dir)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .output()
-            .map_err(|source| {
-                if source.kind() == std::io::ErrorKind::NotFound {
-                    Error::GhMissing
-                } else {
-                    Error::Gh { detail: format!("could not run gh: {source}") }
-                }
-            })?;
-        if !output.status.success() {
-            return Err(gh_failure(spec, &String::from_utf8_lossy(&output.stderr)));
+            .map_err(|e| could_not_run(&e))?;
+        read_view(spec, &output)
+    }
+
+    /// [`Self::view`], killed after `timeout`: a check that must not hold the screen up.
+    pub fn view_within(&self, spec: &PrSpec, dir: &Path, timeout: Duration) -> Result<PrView> {
+        match timed::run(self.view_command(spec, dir), None, timeout).map_err(|e| could_not_run(&e))? {
+            timed::Ran::Done { output, .. } => read_view(spec, &output),
+            timed::Ran::TimedOut => {
+                Err(Error::Gh { detail: format!("gh pr view gave no answer in {} s", timeout.as_secs()) })
+            }
         }
-        let json: ViewJson = serde_json::from_slice(&output.stdout)
-            .map_err(|e| Error::Gh { detail: format!("gh pr view printed something unexpected: {e}") })?;
-        let (repo, _) = parse_url(&json.url)
-            .ok_or_else(|| Error::Gh { detail: format!("gh pr view gave no PR link ({})", json.url) })?;
-        Ok(PrView {
-            repo,
-            number: json.number,
-            url: json.url,
-            title: json.title,
-            base_ref: json.base_ref_name,
-            head_ref: json.head_ref_name,
-            base_sha: json.base_ref_oid,
-            head_sha: json.head_ref_oid,
-        })
+    }
+
+    fn view_command(&self, spec: &PrSpec, dir: &Path) -> Command {
+        let mut cmd = Command::new(&self.program);
+        cmd.args(["pr", "view", &spec.arg(), "--json", VIEW_FIELDS])
+            .current_dir(dir)
+            .env("GH_PROMPT_DISABLED", "1")
+            .env("GH_NO_UPDATE_NOTIFIER", "1");
+        cmd
+    }
+}
+
+/// What `gh pr view` printed, read.
+fn read_view(spec: &PrSpec, output: &std::process::Output) -> Result<PrView> {
+    if !output.status.success() {
+        return Err(gh_failure(spec, &String::from_utf8_lossy(&output.stderr)));
+    }
+    let json: ViewJson = serde_json::from_slice(&output.stdout)
+        .map_err(|e| Error::Gh { detail: format!("gh pr view printed something unexpected: {e}") })?;
+    let (repo, _) = parse_url(&json.url)
+        .ok_or_else(|| Error::Gh { detail: format!("gh pr view gave no PR link ({})", json.url) })?;
+    Ok(PrView {
+        repo,
+        number: json.number,
+        url: json.url,
+        title: json.title,
+        base_ref: json.base_ref_name,
+        head_ref: json.head_ref_name,
+        base_sha: json.base_ref_oid,
+        head_sha: json.head_ref_oid,
+        state: json.state,
+    })
+}
+
+fn could_not_run(source: &std::io::Error) -> Error {
+    if source.kind() == std::io::ErrorKind::NotFound {
+        Error::GhMissing
+    } else {
+        Error::Gh { detail: format!("could not run gh: {source}") }
     }
 }
 
