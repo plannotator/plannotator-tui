@@ -24,6 +24,7 @@ mod insets;
 mod place;
 mod sections;
 mod settings;
+mod sides;
 mod whitespace;
 
 pub(super) use insets::Slot;
@@ -255,7 +256,8 @@ impl Diff {
             Command::Up | Command::PageUp => Some(false),
             _ => None,
         };
-        self.keep_in_hunk(growing, step)
+        self.keep_in_hunk(growing, step)?;
+        self.keep_on_lines()
     }
 
     /// Mouse and resize events, which the engine handles itself. Keys never come here:
@@ -273,6 +275,7 @@ impl Diff {
         let acted = self.engine.handle_event(event, true)? != InputEffect::Ignored;
         if acted {
             self.keep_in_hunk(growing, step)?;
+            self.keep_on_lines()?;
         }
         Ok(acted)
     }

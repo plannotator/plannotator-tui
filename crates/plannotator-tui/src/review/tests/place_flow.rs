@@ -311,7 +311,7 @@ fn the_wheel_onto_a_heading_marks_notes_and_steps_from_that_file() {
 }
 
 #[test]
-fn a_click_on_the_sticky_heading_and_a_resize_onto_an_empty_side_keep_the_file() {
+fn a_click_on_the_sticky_heading_and_a_resize_from_an_added_line_keep_the_file() {
     let fixture = every_kind("place-sticky");
     let mut screen = fixture.open();
     let (cols, rows) = (170, 14);
@@ -327,12 +327,12 @@ fn a_click_on_the_sticky_heading_and_a_resize_onto_an_empty_side_keep_the_file()
     mouse(&mut screen, MouseEventKind::Up(MouseButton::Left), pane.x + 10, pane.y);
     assert_eq!(screen.diff.cursor_row(), before, "the viewer takes no click there");
     acts_on(&mut screen, cols, rows, "a click on the sticky heading");
-    // The old side of an added line: a split row's empty cell, then narrower, unified.
+    // A new file's line, where `h` finds no old side and stays, then narrower, unified.
     screen.diff.reveal("ee.txt", Side::New, 1).expect("ee.txt");
     press(&mut screen, KeyCode::Char('h'));
     let row = screen.diff.cursor_row().expect("cursor");
-    assert_eq!((row.side, row.old_line), (diffs_rs::engine::Side::Old, None), "{row:?}");
-    acts_on(&mut screen, cols, rows, "an empty side");
+    assert_eq!((row.side, row.new_line), (diffs_rs::engine::Side::New, Some(1)), "{row:?}");
+    acts_on(&mut screen, cols, rows, "an added line");
     screen.handle_event(Event::Resize(100, rows)).expect("resize");
     same_file(&screen, "resized, before the frame");
     acts_on(&mut screen, 100, rows, "resized");

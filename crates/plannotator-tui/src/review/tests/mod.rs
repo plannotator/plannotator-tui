@@ -42,6 +42,7 @@ mod save_keeps_view;
 mod send_flow;
 mod settings_flow;
 mod split_drag;
+mod split_sides;
 mod viewed_flow;
 mod whitespace_flow;
 mod whole_flow;
