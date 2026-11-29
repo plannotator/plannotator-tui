@@ -433,6 +433,12 @@ fn a_post_with_no_clear_answer_may_have_been_posted() {
     assert!(failed.ends_with(&format!("before you post again: {URL}/pull/7")), "{failed}");
     assert_eq!(screen.status.as_deref(), Some("may have been posted to GitHub: check the pull request"));
     assert_eq!(screen.store.posts(), []);
+    // An Enter typed while it was posting does not answer a message not yet drawn.
+    press(&mut screen, KeyCode::Enter);
+    assert_eq!(pull.requests().len(), 1, "the message was not on screen: no second post");
+    let _ = frame(&mut screen, 120, 40);
+    post_it(&mut screen);
+    assert_eq!(pull.requests().len(), 2, "read, then Enter: the person chose to post again");
 }
 
 /// A note longer than GitHub takes is named in the summary, before Enter, and nothing goes.

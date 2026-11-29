@@ -252,6 +252,7 @@ impl Screen {
             }
             Err(why) => {
                 confirm.posting = false;
+                confirm.shown = false;
                 confirm.failed = Some(format!("Nothing was posted: {why}."));
             }
         }
@@ -261,6 +262,8 @@ impl Screen {
     /// GitHub answered the post confirmed with `confirm`.
     fn finish_post(&mut self, mut confirm: Confirm, result: Result<PostedReview, PostError>) {
         confirm.posting = false;
+        // What a failure says is new on screen: a key typed before it is drawn does not answer it.
+        confirm.shown = false;
         match result {
             Ok(review) => {
                 let ids = confirm.plan.ids();
