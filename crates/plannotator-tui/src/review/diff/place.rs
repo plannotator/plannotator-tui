@@ -161,6 +161,47 @@ impl Diff {
                 break;
             }
         }
+        self.keep_on_lines()
+    }
+
+    /// `]`/`[`: onto the first line of the next or the previous hunk, its heading above it on
+    /// the top row. The viewer's own jump stops on the heading, a row that draws no cursor
+    /// bar, so the cursor goes on down to the hunk's first line; from there `[` goes to the
+    /// hunk before, not back to the same line. A hunk drawn as its heading alone (every
+    /// change in it is whitespace, hidden) keeps the cursor on its heading.
+    pub(in crate::review) fn step_hunk(&mut self, forward: bool) -> Result<()> {
+        let jump = if forward { Command::NextHunk } else { Command::PreviousHunk };
+        let before = self.cursor_row();
+        self.run(jump)?;
+        let landed = self.cursor_row();
+        self.onto_first_line()?;
+        // The jump moved, onto a heading whose first line is where the cursor was: `[` on a
+        // hunk's first line found its own heading. A jump with no hunk that way moves nothing.
+        if !forward && landed != before && self.cursor_row() == before {
+            self.run(Command::Up)?;
+            self.run(jump)?;
+            self.onto_first_line()?;
+        }
+        Ok(())
+    }
+
+    /// From a hunk's heading down to the hunk's first line, when it shows one.
+    fn onto_first_line(&mut self) -> Result<()> {
+        let Some(heading) = self.cursor_row().filter(|row| matches!(row.kind, DiffRowKind::Hunk(_))) else {
+            return Ok(());
+        };
+        self.run(Command::Down)?;
+        let Some(below) = self.cursor_row() else { return Ok(()) };
+        // On the diff's last row nothing is below: the cursor stayed on the heading.
+        if below == heading {
+            return Ok(());
+        }
+        let on_its_line = matches!(below.kind, DiffRowKind::Code | DiffRowKind::NoNewline)
+            && below.file == heading.file
+            && below.hunk == heading.hunk;
+        if !on_its_line {
+            self.run(Command::Up)?;
+        }
         Ok(())
     }
 

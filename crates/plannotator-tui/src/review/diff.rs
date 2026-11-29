@@ -24,6 +24,7 @@ mod insets;
 mod place;
 mod sections;
 mod settings;
+mod sides;
 mod whitespace;
 
 pub(super) use insets::Slot;
@@ -212,8 +213,11 @@ impl Diff {
     }
 
     pub(super) fn draw(&mut self, frame: &mut Frame, area: Rect) -> Result<()> {
-        self.engine.draw(frame, area)?;
+        // At the width it is drawn at: a resize, `u` or the settings can make the diff split
+        // with the cursor on the empty side of a new or a deleted file.
         self.area = area.intersection(frame.area());
+        self.keep_on_lines()?;
+        self.engine.draw(frame, area)?;
         Ok(())
     }
 
@@ -255,7 +259,8 @@ impl Diff {
             Command::Up | Command::PageUp => Some(false),
             _ => None,
         };
-        self.keep_in_hunk(growing, step)
+        self.keep_in_hunk(growing, step)?;
+        self.keep_on_lines()
     }
 
     /// Mouse and resize events, which the engine handles itself. Keys never come here:
@@ -273,6 +278,7 @@ impl Diff {
         let acted = self.engine.handle_event(event, true)? != InputEffect::Ignored;
         if acted {
             self.keep_in_hunk(growing, step)?;
+            self.keep_on_lines()?;
         }
         Ok(acted)
     }

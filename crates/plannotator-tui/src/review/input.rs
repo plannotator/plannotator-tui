@@ -345,8 +345,8 @@ impl Screen {
             Action::PageUp => Command::PageUp,
             Action::Top => Command::FirstSource,
             Action::Bottom => Command::LastSource,
-            Action::NextHunk => Command::NextHunk,
-            Action::PreviousHunk => Command::PreviousHunk,
+            Action::NextHunk => return self.diff.step_hunk(true),
+            Action::PreviousHunk => return self.diff.step_hunk(false),
             Action::NextFile => return self.step_file(true),
             Action::PreviousFile => return self.step_file(false),
             Action::ToggleLayout => {
@@ -377,8 +377,14 @@ impl Screen {
         self.diff.run(command)
     }
 
-    /// `h`/`l`: the old or the new side of the line under the cursor.
+    /// `h`/`l`: the old or the new side of the line under the cursor. A new file has no old
+    /// side and a deleted file no new one: the cursor stays, and the footer says so.
     fn go_to_side(&mut self, side: Side) -> Result<()> {
+        if self.diff.lacks_side(side) {
+            let name = if side == Side::Old { "old" } else { "new" };
+            self.status = Some(format!("this file has no {name} side"));
+            return Ok(());
+        }
         if self.diff.cursor_side()?.is_some_and(|now| now != side) {
             self.diff.run(Command::SwitchSide)?;
         }
