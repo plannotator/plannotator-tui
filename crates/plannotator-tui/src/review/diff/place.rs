@@ -164,6 +164,41 @@ impl Diff {
         Ok(())
     }
 
+    /// `]`/`[`: onto the first line of the next or the previous hunk, its heading above it on
+    /// the top row. The viewer's own jump stops on the heading, a row that draws no cursor
+    /// bar, so the cursor goes on down to the hunk's first line; from there `[` goes to the
+    /// hunk before, not back to the same line. A hunk drawn as its heading alone (every
+    /// change in it is whitespace, hidden) keeps the cursor on its heading.
+    pub(in crate::review) fn step_hunk(&mut self, forward: bool) -> Result<()> {
+        let jump = if forward { Command::NextHunk } else { Command::PreviousHunk };
+        let before = self.cursor_row();
+        self.run(jump)?;
+        self.onto_first_line()?;
+        if !forward && self.cursor_row() == before {
+            self.run(Command::Up)?;
+            self.run(jump)?;
+            self.onto_first_line()?;
+        }
+        Ok(())
+    }
+
+    /// From a hunk's heading down to the hunk's first line, when it shows one.
+    fn onto_first_line(&mut self) -> Result<()> {
+        let Some(heading) = self.cursor_row().filter(|row| matches!(row.kind, DiffRowKind::Hunk(_))) else {
+            return Ok(());
+        };
+        self.run(Command::Down)?;
+        let on_its_line = self.cursor_row().is_some_and(|row| {
+            matches!(row.kind, DiffRowKind::Code | DiffRowKind::NoNewline)
+                && row.file == heading.file
+                && row.hunk == heading.hunk
+        });
+        if !on_its_line {
+            self.run(Command::Up)?;
+        }
+        Ok(())
+    }
+
     /// The selection `v` is growing, if it is.
     pub(super) fn growing(&self) -> Option<SourceRange> {
         self.engine.selection().filter(|_| self.engine.selection_extending())

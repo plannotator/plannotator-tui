@@ -345,8 +345,8 @@ impl Screen {
             Action::PageUp => Command::PageUp,
             Action::Top => Command::FirstSource,
             Action::Bottom => Command::LastSource,
-            Action::NextHunk => Command::NextHunk,
-            Action::PreviousHunk => Command::PreviousHunk,
+            Action::NextHunk => return self.diff.step_hunk(true),
+            Action::PreviousHunk => return self.diff.step_hunk(false),
             Action::NextFile => return self.step_file(true),
             Action::PreviousFile => return self.step_file(false),
             Action::ToggleLayout => {

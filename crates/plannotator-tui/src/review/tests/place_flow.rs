@@ -412,11 +412,11 @@ fn v_then_a_jump_to_another_hunk_ends_the_growing_and_j_moves_on() {
     assert!(!screen.diff.selecting(), "the jump ended the growing");
     let lines = Lines { path: "nn.txt".into(), side: Side::New, first: 13, last: 14 };
     assert_eq!(screen.diff.selection(), Some(lines.clone()));
-    let heading = screen.diff.cursor_row().expect("cursor");
-    assert_eq!((heading.kind, heading.hunk), (DiffRowKind::Hunk(1), Some(1)));
+    let first = screen.diff.cursor_row().expect("cursor");
+    assert_eq!((first.kind, first.hunk, first.new_line), (DiffRowKind::Code, Some(1), Some(30)));
     keys(&mut screen, "j");
     let row = screen.diff.cursor_row().expect("cursor");
-    assert_eq!((row.hunk, row.new_line), (Some(1), Some(30)), "j went on into the next hunk");
+    assert_eq!((row.hunk, row.new_line), (Some(1), Some(31)), "j went on in the next hunk");
     assert_eq!(screen.diff.selection(), Some(lines), "the selection stayed");
 }
 
