@@ -1,14 +1,15 @@
-//! The items of a top-level list, quote or definition list, as blocks of their own
-//! ([`Blocks::Items`](super::Blocks::Items)).
+//! The items of a top-level list, quote or definition list, as blocks of their own when
+//! [`Blocks`] splits that kind.
 
 use std::ops::Range;
 
 use pulldown_cmark::Tag;
 
-use super::{Block, BlockKind, Opening, kind_of};
+use super::{Block, BlockKind, Blocks, Cut, Opening, kind_of};
 
 /// The items of the top-level block being walked, when it is a list, quote or definition
-/// list: each child of a list or quote, each definition list term with its definitions.
+/// list its [`Blocks`] splits: each child of a list or quote, each definition list term
+/// with its definitions.
 #[derive(Default)]
 pub(super) struct Items {
     /// The block's kind; any other kind has no items.
@@ -29,10 +30,16 @@ struct Item {
 }
 
 impl Items {
-    /// The items of the top-level block `tag` opens.
-    pub(super) fn of(tag: &Tag<'_>) -> Self {
+    /// The items of the top-level block `tag` opens, cut as `blocks` says.
+    pub(super) fn of(tag: &Tag<'_>, blocks: Blocks) -> Self {
         let kind = Some(kind_of(tag)).filter(|kind| {
-            matches!(kind, BlockKind::List | BlockKind::BlockQuote | BlockKind::DefinitionList)
+            let cut = match kind {
+                BlockKind::List => blocks.lists,
+                BlockKind::BlockQuote => blocks.quotes,
+                BlockKind::DefinitionList => blocks.definitions,
+                _ => Cut::Whole,
+            };
+            cut == Cut::Split
         });
         let number = match tag {
             Tag::List(start) => *start,

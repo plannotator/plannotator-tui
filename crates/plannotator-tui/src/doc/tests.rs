@@ -5,7 +5,7 @@ use super::*;
 #[test]
 fn splits_top_level_blocks_with_ranges() {
     let src = "# Title\n\nPara one\nstill one.\n\n- a\n- b\n\n```rs\nfn x() {}\n```\n\n---\n";
-    let doc = Document::parse_into(src.to_owned(), Blocks::Whole);
+    let doc = Document::parse_into(src.to_owned(), Blocks::WHOLE);
     let kinds: Vec<_> = doc.blocks.iter().map(|b| b.kind).collect();
     assert_eq!(
         kinds,
@@ -18,7 +18,7 @@ fn splits_top_level_blocks_with_ranges() {
 
 #[test]
 fn front_matter_is_dropped_and_a_whole_list_is_one_block() {
-    let doc = Document::parse_into("---\ntitle: X\n---\n\n- a\n  - nested\n- b\n".to_owned(), Blocks::Whole);
+    let doc = Document::parse_into("---\ntitle: X\n---\n\n- a\n  - nested\n- b\n".to_owned(), Blocks::WHOLE);
     assert_eq!(doc.blocks.len(), 1);
     assert_eq!(doc.blocks.first().map(|b| b.kind), Some(BlockKind::List));
 }
@@ -28,7 +28,7 @@ fn texts(doc: &Document) -> Vec<&str> {
 }
 
 fn items(source: &str) -> Document {
-    Document::parse_into(source.to_owned(), Blocks::Items)
+    Document::parse_into(source.to_owned(), Blocks::SPLIT)
 }
 
 #[test]
@@ -104,7 +104,7 @@ fn a_list_of_one_item_stays_as_it_is() {
 #[test]
 fn the_top_level_block_of_an_offset_is_the_same_cut_or_whole() {
     let source = "- a\n- b\n\n> c\n>\n> d\n\nPara";
-    let (cut, whole) = (items(source), Document::parse_into(source.to_owned(), Blocks::Whole));
+    let (cut, whole) = (items(source), Document::parse_into(source.to_owned(), Blocks::WHOLE));
     assert_eq!(cut.blocks.len(), 5);
     for offset in 0..source.len() {
         assert_eq!(cut.top_block_containing(offset), whole.top_block_containing(offset), "at {offset}");
@@ -178,4 +178,12 @@ fn an_agent_message_has_no_front_matter() {
     assert_eq!(texts(&Document::of(&message(Provenance::Stdin))), ["---", "title: X\n---", "Reply."]);
     let file = Document::of(&DocumentSource::file("a.md".into(), text.to_owned()));
     assert_eq!(texts(&file), ["Reply."]);
+}
+
+/// By default a document is cut as Plannotator cuts it: each item of a list and each term
+/// of a definition list is a block, a quote is one.
+#[test]
+fn by_default_lists_and_definitions_are_split_and_a_quote_is_whole() {
+    let doc = Document::parse("- a\n- b\n\n> one\n>\n> two\n\nTerm\n: one\n\nOther\n: two\n".to_owned());
+    assert_eq!(texts(&doc), ["- a", "- b", "> one\n>\n> two", "Term\n: one", "Other\n: two"]);
 }

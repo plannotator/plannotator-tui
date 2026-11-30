@@ -17,22 +17,44 @@ mod items;
 
 use items::Items;
 
-/// `[ui] blocks`: how much of a document one block is, for moving, commenting and clearing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// `[ui.blocks]`: how much of a document one block is, for moving, commenting and
+/// clearing, per kind of top-level block. The default cuts as Plannotator does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub(crate) struct Blocks {
+    /// Each item of a list is a block, and keeps the lists nested in it.
+    pub(crate) lists: Cut,
+    /// Each block inside a quote is a block.
+    pub(crate) quotes: Cut,
+    /// Each term of a definition list is a block, with its definitions.
+    pub(crate) definitions: Cut,
+}
+
+/// Whether a kind of top-level block is one block or is split into its items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub(crate) enum Blocks {
-    /// A top-level list, quote or definition list is one block.
+pub(crate) enum Cut {
     Whole,
-    /// Each item of a top-level list, each block inside a top-level quote, and each term of
-    /// a top-level definition list with its definitions, is a block. An item keeps the
-    /// lists nested in it.
-    #[default]
-    Items,
+    Split,
+}
+
+impl Blocks {
+    /// Every kind whole: a top-level block is always one block.
+    #[cfg(test)]
+    pub(crate) const WHOLE: Self = Self { lists: Cut::Whole, quotes: Cut::Whole, definitions: Cut::Whole };
+    /// Every kind split into its items.
+    pub(crate) const SPLIT: Self = Self { lists: Cut::Split, quotes: Cut::Split, definitions: Cut::Split };
+}
+
+impl Default for Blocks {
+    fn default() -> Self {
+        Self { quotes: Cut::Whole, ..Self::SPLIT }
+    }
 }
 
 static BLOCKS: OnceLock<Blocks> = OnceLock::new();
 
-/// Cut every document this process opens into `blocks`. The first call wins; tests and
+/// Cut every document this process opens as `blocks` says. The first call wins; tests and
 /// headless runs get the default.
 pub(crate) fn install(blocks: Blocks) {
     let _ = BLOCKS.set(blocks);
@@ -127,7 +149,7 @@ impl Document {
         Self::parse_into(source, installed())
     }
 
-    /// [`Document::parse`], cut into `blocks` whatever is installed.
+    /// [`Document::parse`], cut as `blocks` says whatever is installed.
     pub(crate) fn parse_into(source: String, blocks: Blocks) -> Self {
         let blocks = split_blocks(&source, true, blocks);
         Self { source, blocks }
@@ -211,7 +233,7 @@ fn split_blocks(source: &str, front_matter: bool, cut: Blocks) -> Vec<Block> {
             Event::Start(tag) => {
                 if depth == 0 {
                     open = Some((range.start, kind_of(&tag), opening_of(&tag)));
-                    items = Items::of(&tag);
+                    items = Items::of(&tag, cut);
                 } else if depth == 1 {
                     items.start(&tag, &range);
                 } else {
@@ -228,12 +250,9 @@ fn split_blocks(source: &str, front_matter: bool, cut: Blocks) -> Vec<Block> {
                     && let Some((start, kind, opening)) = open.take()
                 {
                     let whole = Block { range: start..range.end, kind, opening, top: tops, joined: false };
-                    match cut {
-                        Blocks::Items => match items.blocks(source, &whole) {
-                            Some(each) => blocks.extend(each),
-                            None => blocks.push(whole),
-                        },
-                        Blocks::Whole => blocks.push(whole),
+                    match items.blocks(source, &whole) {
+                        Some(each) => blocks.extend(each),
+                        None => blocks.push(whole),
                     }
                     tops += 1;
                 }

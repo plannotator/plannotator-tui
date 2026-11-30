@@ -9,7 +9,7 @@ use crate::doc::{Blocks, Document};
 use crate::layout::DocLayout;
 
 fn layout(source: &str, width: usize) -> (Document, DocLayout) {
-    let doc = Document::parse_into(source.to_owned(), Blocks::Whole);
+    let doc = Document::parse_into(source.to_owned(), Blocks::WHOLE);
     let layout = DocLayout::build(&doc, width);
     (doc, layout)
 }

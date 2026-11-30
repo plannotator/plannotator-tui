@@ -392,7 +392,7 @@ impl DocLayout {
     /// is recovered from the source: when consecutive rendered characters skip over
     /// whitespace in the source, one space is emitted (the DOM renders a soft break as a
     /// space). Code and tables keep their newlines. Items of one top-level block are read
-    /// as one, so the text is the same whatever [`Blocks`](crate::doc::Blocks) cut them.
+    /// as one, so the text is the same however [`Blocks`](crate::doc::Blocks) cuts them.
     pub(crate) fn rendered_in_range(&self, source: &str, range: &Range<usize>) -> String {
         let mut out = String::new();
         let mut last_offset: Option<usize> = None;

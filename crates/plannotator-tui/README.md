@@ -62,9 +62,9 @@ plannotator-tui --snapshot <file|folder> [cols rows scroll] [select-quote]   # o
 plannotator-tui herdr terminal [--lines N] --print     # the focused Herdr pane's recent output, as the review document
 ```
 
-These cut a document as `[ui] blocks = "items"` does, whatever the config says: each item of
-a list, quote or definition list is a block, so `--annotate-block` takes the index `--blocks`
-lists.
+These cut a document as the default `[ui.blocks]` does, whatever the config says: each item
+of a list and each term of a definition list is a block, a quote is one, so
+`--annotate-block` takes the index `--blocks` lists.
 
 ## Measured (Apple Silicon, release build)
 

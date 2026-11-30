@@ -61,8 +61,8 @@ pub(crate) struct UiConfig {
     /// How the notes rail starts: `when-notes`, `shown` or `hidden`. A choice made with
     /// `toggle-notes` (`z`) is remembered and wins over it; see `notes_rail`.
     pub(crate) notes_rail: RailStart,
-    /// How much of a document is one block: `items` makes each item of a list or quote one,
-    /// `whole` keeps the whole list or quote one.
+    /// `[ui.blocks]`: per kind, `split` makes each item of a list, quote or definition list
+    /// one block, `whole` keeps it one.
     pub(crate) blocks: Blocks,
 }
 
@@ -291,6 +291,7 @@ impl Config {
 #[allow(clippy::expect_used, reason = "tests assert by panicking")]
 mod tests {
     use super::*;
+    use crate::doc::Cut;
 
     #[test]
     fn empty_file_is_the_default_config() {
@@ -450,13 +451,17 @@ mod tests {
     }
 
     #[test]
-    fn blocks_are_items_unless_set_to_whole() {
-        assert_eq!(Config::default().ui.blocks, Blocks::Items);
-        for (text, blocks) in [("whole", Blocks::Whole), ("items", Blocks::Items)] {
-            let config = Config::parse(&format!("[ui]\nblocks = \"{text}\"\n")).expect("parses");
-            assert_eq!(config.ui.blocks, blocks);
-            assert_eq!(Config::parse(&config.to_toml().expect("serializes")).expect("parses"), config);
-        }
+    fn blocks_split_lists_and_definitions_but_not_quotes_unless_set() {
+        let default = Blocks { lists: Cut::Split, quotes: Cut::Whole, definitions: Cut::Split };
+        assert_eq!(Config::default().ui.blocks, default);
+        let config = Config::parse("[ui.blocks]\nlists = \"whole\"\nquotes = \"split\"\n").expect("parses");
+        assert_eq!(
+            config.ui.blocks,
+            Blocks { lists: Cut::Whole, quotes: Cut::Split, definitions: Cut::Split }
+        );
+        assert_eq!(Config::parse(&config.to_toml().expect("serializes")).expect("parses"), config);
+        let err = Config::parse("[ui.blocks]\nlists = \"items\"\n").expect_err("rejected");
+        assert!(err.to_string().contains("items"), "{err}");
     }
 
     #[test]

@@ -645,14 +645,17 @@ A rail you left open shows from the start in the code review, notes or not, and 
 note there never opens or closes it. In a document, with `when-notes`, a rail remembered
 open still waits for the first note before it takes any columns.
 
-A block is what `j`/`k` move between and `c`, `a`, `d` and `x` act on: a heading, a
-paragraph, a code block or a table, and each item of a list, quote or definition list. An
-item keeps the lists nested in it, and a tight list's items still sit row after row, as in
-the browser app. `blocks` makes a whole list, quote or definition list one block instead:
+A block is what `j`/`k` move between and `c`, `a`, `d` and `x` act on. As in the browser
+app, that is a heading, a paragraph, a code block, a quote or a table, each item of a list,
+and each term of a definition list with its definitions. An item keeps the lists nested in
+it, and a tight list's items still sit row after row. `[ui.blocks]` sets, per kind, whether
+it is `split` into its items or kept `whole`:
 
 ```toml
-[ui]
-blocks = "whole"   # or "items" (default)
+[ui.blocks]
+lists = "split"         # or "whole"
+quotes = "whole"        # or "split": each paragraph, list or code block in a quote
+definitions = "split"   # or "whole"
 ```
 
 A mouse selection is copied to the clipboard when you release the button, in a document and
