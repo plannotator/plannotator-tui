@@ -136,6 +136,9 @@ pub(crate) enum Action {
     PickChanges,
     /// Post the notes to the pull request on GitHub as one review, after a summary.
     PostToGithub,
+    /// Mark the commit under the change picker's cursor, or unmark it: Enter then reviews
+    /// the commits from the first mark to the last as one review.
+    MarkCommit,
 }
 
 use Action::{
@@ -150,7 +153,7 @@ use Action::{
     PreviousHunk, PreviousMatch, PreviousUnviewed, Search, Suggest, ToggleFiles, ToggleLayout, ToggleViewed,
     ToggleWrap, WholeBase, WholeFile,
 };
-use Action::{DiffSettings, PickChanges, PostToGithub, SplitLeft, SplitRight, ToggleWhitespace};
+use Action::{DiffSettings, MarkCommit, PickChanges, PostToGithub, SplitLeft, SplitRight, ToggleWhitespace};
 use Action::{FilterFiles, FilterKinds, GoToDefinition, HideViewed, JumpBack, JumpForward};
 use Action::{NarrowColumn, NarrowFiles, NarrowNotes, ToggleNotes, WidenColumn, WidenFiles, WidenNotes};
 
@@ -332,8 +335,22 @@ pub(crate) const POST_REVIEW: &[Action] = &[Left, Right, Confirm, Back, Interrup
 /// Enter (and Space) moves it on; the settings key again closes the menu.
 pub(crate) const SETTINGS: &[Action] = &[Down, Up, Left, Right, Confirm, Back, DiffSettings, Interrupt];
 /// The change picker (`pick-changes`, or `review --pick`): `pick-changes` again closes it.
-pub(crate) const PICK_CHANGES: &[Action] =
-    &[Down, Up, PageDown, PageUp, Top, Bottom, Confirm, Back, Reload, Help, PickChanges, Quit, Interrupt];
+pub(crate) const PICK_CHANGES: &[Action] = &[
+    Down,
+    Up,
+    PageDown,
+    PageUp,
+    Top,
+    Bottom,
+    Confirm,
+    Back,
+    Reload,
+    Help,
+    PickChanges,
+    MarkCommit,
+    Quit,
+    Interrupt,
+];
 /// The code review's key help: the motions scroll it when it does not fit; the rest close it.
 pub(crate) const HELP: &[Action] = &[Back, Help, Quit, Interrupt, Down, Up, PageDown, PageUp];
 
@@ -363,7 +380,7 @@ const SHARED: &[&[&[Action]]] = &[
 ];
 
 /// Named keys, spelled as the config file writes them.
-const NAMED: [(&str, KeyCode); 13] = [
+const NAMED: [(&str, KeyCode); 14] = [
     ("Up", KeyCode::Up),
     ("Down", KeyCode::Down),
     ("Left", KeyCode::Left),
@@ -377,6 +394,7 @@ const NAMED: [(&str, KeyCode); 13] = [
     ("Tab", KeyCode::Tab),
     ("Delete", KeyCode::Delete),
     ("Backspace", KeyCode::Backspace),
+    ("Space", KeyCode::Char(' ')),
 ];
 
 /// One binding: a character or a named key, optionally with Ctrl.
@@ -415,10 +433,10 @@ impl Key {
         self.code == code && if self.ctrl { key.modifiers == KeyModifiers::CONTROL } else { !held_ctrl }
     }
 
-    /// How the in-app hints spell the key: `j`, `G`, `enter`, `ctrl+d`.
+    /// How the in-app hints spell the key: `j`, `G`, `enter`, `space`, `ctrl+d`.
     fn hint(self) -> String {
         match self.code {
-            KeyCode::Char(_) => self.to_string(),
+            KeyCode::Char(c) if c != ' ' => self.to_string(),
             _ => self.to_string().to_lowercase(),
         }
     }
@@ -562,14 +580,17 @@ const DEFAULTS: &[(Action, &[Key])] = &[
     (PickChanges, &[ch('p')]),
     // G for GitHub; free in every code review context.
     (PostToGithub, &[ctrl('g')]),
+    (MarkCommit, &[ch(' ')]),
 ];
 
 /// Actions added after configs were written: `approve` (live only in a gated review), `copy`
 /// (on a waiting selection), `word-end`, `visual-line`, the code review's own, the reading
-/// column's, `toggle-notes` and search. The newest come first (`post-to-github`, then
-/// `pick-changes`, then `toggle-whitespace`, then `diff-settings`, `split-left` and
-/// `split-right`, then `copy-lines`), so they yield a key before an older action does.
+/// column's, `toggle-notes` and search. The newest come first (`mark-commit`, then
+/// `post-to-github`, then `pick-changes`, then `toggle-whitespace`, then `diff-settings`,
+/// `split-left` and `split-right`, then `copy-lines`), so they yield a key before an older
+/// action does.
 const LATE: &[Action] = &[
+    MarkCommit,
     PostToGithub,
     PickChanges,
     ToggleWhitespace,
@@ -820,6 +841,7 @@ impl Action {
             Self::SplitRight => "split-right",
             Self::PickChanges => "pick-changes",
             Self::PostToGithub => "post-to-github",
+            Self::MarkCommit => "mark-commit",
         }
     }
 }

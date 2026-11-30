@@ -40,7 +40,7 @@ impl Screen {
             let clone = pull.clone.as_ref().map(|root| root.display().to_string());
             return pull_agent_feedback(&pull.view, clone.as_deref(), notes);
         }
-        let diff = self.capture.scope.describe(self.capture.commit_subject.as_deref());
+        let diff = self.capture.describe();
         agent_feedback(&self.root().display().to_string(), &diff, notes)
     }
 
