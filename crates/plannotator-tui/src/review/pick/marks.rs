@@ -1,11 +1,18 @@
 //! Marked commits: `mark-commit` (Space) marks the commit under the cursor or unmarks it,
 //! and Enter then reviews every commit from the newest mark to the oldest, the rows between
 //! included, as one review ([`Scope::Range`]). One mark is that commit alone. Marks are kept
-//! by commit id, so they stay where they were through `r` and older pages.
+//! by commit id, so they stay where they were through `r` and older pages; a marked commit
+//! not listed (after `r` with new commits on top, or the ends of a range the picker opens
+//! over) has older pages listed until it is, at most [`REACH_PAGES`] of them, and is
+//! unmarked, with a word in the footer, when it is not found. The footer counts a range's
+//! commits as its review will (`git rev-list --count`, in the background), not the rows
+//! between the marks, which can differ across merges.
 
 use plannotator_tui_review::Scope;
 
 use super::rows::{Kind, Row};
+use super::source::Job;
+use super::{More, Picker, REACH_PAGES};
 
 #[derive(Debug, Default, Clone)]
 pub(super) struct Marks(Vec<String>);
@@ -42,9 +49,18 @@ impl Marks {
         sha(row).is_some_and(|sha| self.0.iter().any(|marked| marked == sha))
     }
 
-    /// Forget the marks on commits no longer listed: amended or rebased away before a reload.
-    pub(super) fn keep_listed(&mut self, rows: &[Row]) {
-        self.0.retain(|marked| rows.iter().any(|row| sha(row) == Some(marked.as_str())));
+    /// Mark exactly `shas`.
+    fn set(&mut self, shas: Vec<String>) {
+        self.0 = shas;
+    }
+
+    /// The marked commits no row lists.
+    fn missing(&self, rows: &[Row]) -> Vec<String> {
+        self.0
+            .iter()
+            .filter(|marked| !rows.iter().any(|row| sha(row) == Some(marked.as_str())))
+            .cloned()
+            .collect()
     }
 
     /// The rows from the newest mark to the oldest, as `(first, last)` indexes into `rows`
@@ -61,16 +77,73 @@ impl Marks {
     }
 
     /// The range Enter reviews when two or more commits are marked: from the oldest marked
-    /// (the last row) to the newest (the first), and how many commit rows that spans.
-    pub(super) fn range(&self, rows: &[Row]) -> Option<(Scope, usize)> {
+    /// (the last row) to the newest (the first).
+    pub(super) fn range(&self, rows: &[Row]) -> Option<Scope> {
         let (first, last) = self.span(rows)?;
         if first == last {
             return None;
         }
         let to = rows.get(first).and_then(sha)?.to_owned();
         let from = rows.get(last).and_then(sha)?.to_owned();
-        let count =
-            rows.get(first..=last).map_or(0, |span| span.iter().filter(|row| sha(row).is_some()).count());
-        Some((Scope::Range { from, to }, count))
+        Some(Scope::Range { from, to })
+    }
+}
+
+impl Picker {
+    /// Start on `scope`'s row: for a range, mark its two ends and start on the newest.
+    pub(super) fn aim(&mut self, scope: Scope) {
+        self.keep = Some(match scope {
+            Scope::Range { from, to } => {
+                self.marks.set(vec![to.clone(), from]);
+                Scope::Commit { sha: to }
+            }
+            scope => scope,
+        });
+    }
+
+    /// After a page is listed: list the next one while a marked commit is not listed yet,
+    /// up to [`REACH_PAGES`]; past that, or at the end of the history, unmark it and say so.
+    pub(super) fn reach_marks(&mut self) {
+        let missing = self.marks.missing(&self.rows);
+        if missing.is_empty() {
+            self.reached = 0;
+            return;
+        }
+        if self.more == More::Ready && self.reached < REACH_PAGES {
+            self.reached += 1;
+            self.list_more();
+            return;
+        }
+        self.reached = 0;
+        self.marks.0.retain(|marked| !missing.contains(marked));
+        let shorts: Vec<&str> = missing.iter().map(|sha| sha.get(..7).unwrap_or(sha)).collect();
+        self.status = Some(match shorts.as_slice() {
+            [one] => format!("commit {one} is not in the list, so it is not marked"),
+            many => format!("commits {} are not in the list, so they are not marked", many.join(", ")),
+        });
+    }
+
+    /// Count the commits of the marked range in the background, once per range.
+    pub(super) fn ask_count(&mut self) {
+        let Some(scope) = self.marks.range(&self.rows) else { return };
+        let busy = self.opening.is_some() || self.opened.is_some();
+        if busy || self.counting.as_ref() == Some(&scope) || self.count_of(&scope).is_some() {
+            return;
+        }
+        self.counting = Some(scope.clone());
+        self.ask(Job::Count { scope });
+    }
+
+    pub(super) fn take_count(&mut self, scope: Scope, count: Result<usize, String>) {
+        if self.counting.as_ref() == Some(&scope) {
+            self.counting = None;
+        }
+        self.counts.retain(|(known, _)| *known != scope);
+        self.counts.push((scope, count));
+    }
+
+    /// The commits `scope` holds, or why it cannot open, once counted.
+    pub(super) fn count_of(&self, scope: &Scope) -> Option<&Result<usize, String>> {
+        self.counts.iter().find(|(known, _)| known == scope).map(|(_, count)| count)
     }
 }

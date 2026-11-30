@@ -125,13 +125,14 @@ impl Picker {
     /// The hints the footer shows: what the keys do here, in the person's keymap.
     fn hint_list(&self) -> Vec<String> {
         let back = if self.over.is_some() { self.keys.labelled(Action::Back, "back") } else { None };
+        // `mark` last, so a narrow box cuts it before the keys and quit.
         [
             self.keys.labelled(Action::Confirm, "open"),
-            self.keys.labelled(Action::MarkCommit, "mark"),
             self.keys.labelled(Action::Reload, "reload"),
             back,
             self.keys.labelled(Action::Help, "keys"),
             self.keys.labelled(Action::Quit, "quit"),
+            self.keys.labelled(Action::MarkCommit, "mark"),
         ]
         .into_iter()
         .flatten()
@@ -154,14 +155,21 @@ impl Picker {
     }
 
     /// With commits marked, what Enter opens: `3 commits 1a2b3c4..9f8e7d6 · enter reviews them
-    /// as one · esc clears the marks`, or with one mark, that commit.
+    /// as one · esc clears the marks` (`Commits 1a2b3c4..9f8e7d6` until they are counted, and
+    /// why it cannot open when it cannot), or with one mark, that commit.
     fn marked_text(&self) -> Option<String> {
         let (first, _) = self.marks.span(&self.rows)?;
         let parts = match self.marks.range(&self.rows) {
-            Some((Scope::Range { from, to }, count)) => vec![
-                Some(format!("{count} commits {}..{}", short(&from), short(&to))),
-                self.keys.labelled(Action::Confirm, "reviews them as one"),
-            ],
+            Some(scope) => {
+                let what = match (self.count_of(&scope), &scope) {
+                    (Some(Ok(n)), Scope::Range { from, to }) => {
+                        format!("{n} commits {}..{}", short(from), short(to))
+                    }
+                    (Some(Err(error)), _) => format!("{}: {error}", scope.title()),
+                    _ => scope.title(),
+                };
+                vec![Some(what), self.keys.labelled(Action::Confirm, "reviews them as one")]
+            }
             _ => vec![
                 Some(format!("{} marked", self.rows.get(first).map(Row::name).unwrap_or_default())),
                 self.keys.labelled(Action::Confirm, "reviews it"),
@@ -384,7 +392,7 @@ impl Picker {
                 "review it, or the marked commits; on more\u{2026}, list older commits",
             ),
             (key(&[Action::MarkCommit]), "mark a commit or unmark it; two marks make a range"),
-            (key(&[Action::Back]), "clear the marks"),
+            (key(&[Action::Back]), "clear the marks, when commits are marked"),
             ("click".to_owned(), "review the row; the wheel scrolls"),
             (key(&[Action::Reload]), "list the commits and count the changes again"),
             // On the startup picker there is no review to go back to.

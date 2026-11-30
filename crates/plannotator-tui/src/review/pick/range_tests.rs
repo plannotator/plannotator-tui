@@ -70,7 +70,7 @@ fn space_marks_and_unmarks_a_commit_and_the_rows_between_two_marks_show_as_the_r
 
     keys(&mut shown, "jj"); // `app after`
     space(&mut shown);
-    let rows = draw(&mut shown, 120, 20);
+    let rows = settle(&mut shown, 120, 20); // the count comes from the background
     assert!(row_with(&rows, "change b").contains("● "), "{}", rows.join("\n"));
     assert!(row_with(&rows, "add b").contains("│ "), "the row between is in the range:\n{}", rows.join("\n"));
     assert!(row_with(&rows, "app after").contains("● "), "{}", rows.join("\n"));
@@ -157,13 +157,13 @@ fn enter_opens_the_cursor_row_with_no_mark_the_marked_commit_with_one_and_the_ra
     keys(&mut shown, "jj");
     space(&mut shown);
     let picker = shown.picker_mut().expect("picking");
-    assert_eq!(picker.marks.range(&picker.rows).map(|(scope, _)| scope), Some(range.clone()));
+    assert_eq!(picker.marks.range(&picker.rows).as_ref(), Some(&range));
     press(&mut shown, KeyCode::Esc);
     space(&mut shown); // `app after` first
     keys(&mut shown, "kk");
     space(&mut shown); // then `change b`
     let picker = shown.picker_mut().expect("picking");
-    assert_eq!(picker.marks.range(&picker.rows).map(|(scope, _)| scope), Some(range.clone()));
+    assert_eq!(picker.marks.range(&picker.rows).as_ref(), Some(&range));
     press(&mut shown, KeyCode::Enter);
     until_open(&mut shown);
     let screen = shown.screen_mut().expect("the range's review");
@@ -213,9 +213,12 @@ fn notes_on_a_range_come_back_when_it_is_reopened_or_reloaded_and_stay_off_its_c
         assert_eq!(screen.store.annotations().len(), 1);
     }
 
-    // The newest commit alone is a review of its own, without the range's note.
+    // The newest commit alone is a review of its own, without the range's note. The picker
+    // over the range starts with its ends marked; esc clears them.
     keys(&mut shown, "p");
     let rows = settle(&mut shown, 120, 30);
+    assert_eq!(marked(&mut shown), [short(&newest).to_owned(), short(&oldest).to_owned()]);
+    press(&mut shown, KeyCode::Esc);
     go_to(&mut shown, &rows, "change b");
     press(&mut shown, KeyCode::Enter);
     until_open(&mut shown);
@@ -231,7 +234,215 @@ fn notes_on_a_range_come_back_when_it_is_reopened_or_reloaded_and_stay_off_its_c
     let rows = settle(&mut shown, 120, 30);
     open_range(&mut shown, &rows);
     let screen = shown.screen().expect("the range again");
-    assert_eq!(screen.capture.scope, Scope::Range { from: oldest, to: newest });
+    assert_eq!(screen.capture.scope, Scope::Range { from: oldest.clone(), to: newest.clone() });
     let notes: Vec<Option<&str>> = screen.store.annotations().iter().map(|n| n.text.as_deref()).collect();
     assert_eq!(notes, [Some("one note for the range")]);
+
+    // Quitting from another review names the range, and "go to it" opens the picker with its
+    // ends marked.
+    keys(&mut shown, "p");
+    let rows = settle(&mut shown, 120, 30);
+    press(&mut shown, KeyCode::Esc);
+    go_to(&mut shown, &rows, "change b");
+    press(&mut shown, KeyCode::Enter);
+    until_open(&mut shown);
+    keys(&mut shown, "q");
+    let rows = draw(&mut shown, 160, 30);
+    let prompt = rows.last().expect("footer");
+    let named = format!("1 unsent note on 3 commits {}..{}", short(&oldest), short(&newest));
+    assert!(prompt.contains(&named) && prompt.contains("esc go to it"), "{prompt}");
+    press(&mut shown, KeyCode::Esc);
+    let rows = settle(&mut shown, 120, 30);
+    assert_eq!(
+        marked(&mut shown),
+        [short(&newest).to_owned(), short(&oldest).to_owned()],
+        "{}",
+        rows.join("\n")
+    );
+    assert!(row_with(&rows, "change b").contains("▸ ● "), "{}", rows.join("\n"));
+}
+
+/// `count` more commits on top of the fixture's, `change 0` the oldest.
+fn many_commits(tag: &str, count: usize) -> Fixture {
+    let fixture = Fixture::new(tag);
+    for n in 0..count {
+        fixture.write("notes.txt", &format!("{n}\n"));
+        commit(&fixture, &format!("change {n}"));
+    }
+    fixture
+}
+
+fn marked(shown: &mut Shown) -> Vec<String> {
+    let picker = shown.picker_mut().expect("picking");
+    picker
+        .rows
+        .iter()
+        .filter(|row| picker.marks.has(row))
+        .map(|row| row.title().0.unwrap_or_default())
+        .collect()
+}
+
+#[test]
+fn enter_on_more_lists_older_commits_with_a_mark_and_a_range_reaches_past_the_first_page() {
+    let fixture = many_commits("pick-range-more", 24);
+    let mut shown = picking(&fixture);
+    let rows = settle(&mut shown, 120, 40);
+    assert!(rows.iter().any(|r| r.contains("more…")) && !rows.iter().any(|r| r.contains("change 0 ")));
+    go_to(&mut shown, &rows, "change 23");
+    space(&mut shown);
+    keys(&mut shown, "G"); // more…
+    press(&mut shown, KeyCode::Enter);
+    let rows = settle(&mut shown, 120, 40);
+    assert!(shown.screen().is_none(), "nothing opened");
+    assert!(rows.iter().any(|r| r.contains("change 0 ")), "older commits listed:\n{}", rows.join("\n"));
+    assert!(row_with(&rows, "change 23").contains("● "), "the mark stayed:\n{}", rows.join("\n"));
+
+    go_to(&mut shown, &rows, "change 1 ");
+    space(&mut shown);
+    let rows = settle(&mut shown, 120, 40);
+    assert!(rows.iter().any(|r| r.contains("23 commits")), "{}", rows.join("\n"));
+    press(&mut shown, KeyCode::Enter);
+    until_open(&mut shown);
+    let screen = shown.screen().expect("the range's review");
+    assert!(matches!(screen.capture.scope, Scope::Range { .. }), "{:?}", screen.capture.scope);
+    assert_eq!(screen.capture.commits, Some(23));
+}
+
+#[test]
+fn the_picker_over_a_range_starts_with_its_ends_marked_even_past_the_first_page() {
+    let fixture = many_commits("pick-range-over", 24);
+    let mut shown = picking(&fixture);
+    let rows = settle(&mut shown, 120, 40);
+    go_to(&mut shown, &rows, "change 23");
+    space(&mut shown);
+    keys(&mut shown, "G");
+    press(&mut shown, KeyCode::Enter);
+    let rows = settle(&mut shown, 120, 40);
+    go_to(&mut shown, &rows, "change 1 ");
+    space(&mut shown);
+    press(&mut shown, KeyCode::Enter);
+    until_open(&mut shown);
+
+    // `p` over the range's review: only the first page is listed at first, and the older
+    // ones follow until the oldest end is found.
+    keys(&mut shown, "p");
+    let rows = settle(&mut shown, 120, 40);
+    let short_of = |subject: &str| {
+        let row = row_with(&rows, subject);
+        row.split_whitespace()
+            .find(|w| w.len() == 7 && w.chars().all(|c| c.is_ascii_hexdigit()))
+            .map(str::to_owned)
+    };
+    let ends = [short_of("change 23").expect("sha"), short_of("change 1 ").expect("sha")];
+    assert_eq!(marked(&mut shown), ends, "{}", rows.join("\n"));
+    assert!(row_with(&rows, "change 23").contains("▸ ● "), "the cursor on the newest:\n{}", rows.join("\n"));
+    assert!(rows.iter().any(|r| r.contains("23 commits")), "{}", rows.join("\n"));
+    // Enter there goes back to it, as the row of the open review does.
+    press(&mut shown, KeyCode::Enter);
+    assert!(shown.picker_mut().is_none(), "back on the range's review");
+
+    // On a narrow box the keys and quit keep their place; `space mark` gives way first.
+    let rows = settle(&mut shown, 72, 30);
+    assert!(!rows.iter().any(|r| r.contains("pick what to review")));
+    keys(&mut shown, "p");
+    press(&mut shown, KeyCode::Esc); // clear the marks
+    let rows = settle(&mut shown, 72, 30);
+    assert!(rows.iter().any(|r| r.contains("? keys · q quit")), "{}", rows.join("\n"));
+}
+
+#[test]
+fn r_finds_a_marked_commit_new_commits_pushed_down_and_says_when_one_left_the_branch() {
+    let fixture = many_commits("pick-range-reload", 19);
+    let mut shown = picking(&fixture);
+    let rows = settle(&mut shown, 120, 40);
+    go_to(&mut shown, &rows, "change 0");
+    space(&mut shown);
+    for n in 0..3 {
+        fixture.write("notes.txt", &format!("new {n}\n"));
+        commit(&fixture, &format!("new {n}"));
+    }
+    keys(&mut shown, "r");
+    let rows = settle(&mut shown, 120, 40);
+    assert!(row_with(&rows, "change 0").contains("● "), "still marked:\n{}", rows.join("\n"));
+    assert!(!rows.iter().any(|r| r.contains("not in the list")), "{}", rows.join("\n"));
+
+    // The newest commit, marked, then reset away: unmarked, and the footer says so.
+    go_to(&mut shown, &rows, "new 2");
+    space(&mut shown);
+    let sha = shown.picker_mut().expect("picking").rows.iter().find_map(|row| match row.title() {
+        (Some(sha), subject) if subject == "new 2" => Some(sha),
+        _ => None,
+    });
+    fixture.git(&["reset", "-q", "--hard", "HEAD~1"]);
+    keys(&mut shown, "r");
+    let rows = settle(&mut shown, 120, 40);
+    let said = format!("commit {} is not in the list, so it is not marked", sha.expect("sha"));
+    assert!(rows.iter().any(|r| r.contains(&said)), "{}", rows.join("\n"));
+    assert_eq!(marked(&mut shown).len(), 1, "change 0 is still marked");
+}
+
+/// Commit everything with a fixed date, so `git log` lists the commits in a known order.
+fn commit_at(fixture: &Fixture, message: &str, day: u32) {
+    fixture.git(&["add", "-A"]);
+    let date = format!("2030-01-{day:02}T12:00:00Z");
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(fixture.repo())
+        .args(["-c", "user.name=Ada", "-c", "user.email=a@example.com", "commit", "-qm", message])
+        .env("GIT_AUTHOR_DATE", &date)
+        .env("GIT_COMMITTER_DATE", &date)
+        .status()
+        .expect("git");
+    assert!(status.success());
+}
+
+#[test]
+fn across_a_merge_the_footer_counts_the_commits_the_review_will_not_the_rows_between() {
+    let fixture = Fixture::new("pick-range-merge");
+    commit_at(&fixture, "main one", 1);
+    fixture.git(&["checkout", "-q", "-b", "side"]);
+    fixture.write("side.txt", "side\n");
+    commit_at(&fixture, "side one", 2);
+    fixture.git(&["checkout", "-q", "main"]);
+    fixture.write("notes.txt", "main two\n");
+    commit_at(&fixture, "main two", 3);
+    let date = "2030-01-04T12:00:00Z";
+    let merged = std::process::Command::new("git")
+        .arg("-C")
+        .arg(fixture.repo())
+        .args(["-c", "user.name=Ada", "-c", "user.email=a@example.com", "merge", "-q", "--no-edit", "side"])
+        .env("GIT_AUTHOR_DATE", date)
+        .env("GIT_COMMITTER_DATE", date)
+        .status()
+        .expect("git");
+    assert!(merged.success());
+
+    let mut shown = picking(&fixture);
+    let rows = settle(&mut shown, 120, 20);
+    // Newest first by date: the merge, main two, side one, main one.
+    let order = ["main two", "side one", "main one"].map(|t| position(&rows, t));
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "{}", rows.join("\n"));
+
+    // main one .. main two: three rows, but side one is not in it.
+    go_to(&mut shown, &rows, "main two");
+    space(&mut shown);
+    go_to(&mut shown, &rows, "main one");
+    space(&mut shown);
+    let rows = settle(&mut shown, 120, 20);
+    assert!(row_with(&rows, "side one").contains("│ "), "{}", rows.join("\n"));
+    assert!(rows.iter().any(|r| r.contains("2 commits ")), "{}", rows.join("\n"));
+    press(&mut shown, KeyCode::Enter);
+    until_open(&mut shown);
+    assert_eq!(shown.screen().expect("opened").capture.commits, Some(2), "the header counts the same");
+
+    // side one .. main two are on different lines of history: the footer says so at once.
+    keys(&mut shown, "p");
+    let rows = settle(&mut shown, 120, 30);
+    press(&mut shown, KeyCode::Esc); // the open range's marks
+    go_to(&mut shown, &rows, "main two");
+    space(&mut shown);
+    go_to(&mut shown, &rows, "side one");
+    space(&mut shown);
+    let rows = settle(&mut shown, 120, 30);
+    assert!(rows.iter().any(|r| r.contains("does not come before")), "{}", rows.join("\n"));
 }

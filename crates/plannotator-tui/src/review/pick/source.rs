@@ -44,6 +44,8 @@ pub(crate) trait Source: Send + Sync {
     fn size(&self, scope: &Scope) -> Result<Size, String>;
     /// Capture `scope` exactly, with no fallback to another.
     fn capture(&self, scope: &Scope) -> Result<(Repo, Capture), String>;
+    /// How many commits a range of marked commits holds, as its review will count them.
+    fn count(&self, from: &str, to: &str) -> Result<usize, String>;
 }
 
 /// The repository itself.
@@ -84,14 +86,30 @@ impl Source for GitSource {
     fn capture(&self, scope: &Scope) -> Result<(Repo, Capture), String> {
         self.repo.capture(scope).map(|capture| (self.repo.clone(), capture)).map_err(|e| e.to_string())
     }
+
+    fn count(&self, from: &str, to: &str) -> Result<usize, String> {
+        self.repo.range_count(from, to).map_err(|e| e.to_string())
+    }
 }
 
 /// A question for the source.
 #[derive(Debug, Clone)]
 pub(super) enum Job {
-    List { skip: usize, count: usize },
-    Size { row: usize, scope: Scope },
-    Capture { scope: Scope },
+    List {
+        skip: usize,
+        count: usize,
+    },
+    Size {
+        row: usize,
+        scope: Scope,
+    },
+    Capture {
+        scope: Scope,
+    },
+    /// How many commits a range holds (`scope` is a [`Scope::Range`]).
+    Count {
+        scope: Scope,
+    },
 }
 
 /// Its answer, with the round of asking (`generation`) it belongs to.
@@ -99,6 +117,7 @@ pub(super) enum Done {
     List { generation: u64, skip: usize, listing: Result<Listing, String> },
     Size { generation: u64, row: usize, size: Result<Size, String> },
     Capture { generation: u64, scope: Scope, captured: Box<Result<(Repo, Capture), String>> },
+    Count { generation: u64, scope: Scope, count: Result<usize, String> },
 }
 
 /// Jobs running at once, whatever they are: each runs one git command at a time, so this is
@@ -190,6 +209,13 @@ impl Work {
                 Job::Capture { scope } => {
                     let captured = Box::new(source.capture(&scope));
                     Done::Capture { generation, scope, captured }
+                }
+                Job::Count { scope } => {
+                    let count = match &scope {
+                        Scope::Range { from, to } => source.count(from, to),
+                        _ => Err("not a range".to_owned()),
+                    };
+                    Done::Count { generation, scope, count }
                 }
             });
             // Ended before the answer, so the picker that wakes finds the room.

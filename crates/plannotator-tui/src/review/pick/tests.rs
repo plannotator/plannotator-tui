@@ -88,6 +88,7 @@ pub(super) fn settle(shown: &mut Shown, cols: u16, rows: u16) -> Vec<String> {
         let Some(picker) = shown.picker_mut() else { return drawn };
         let busy = !picker.listed
             || picker.opening.is_some()
+            || picker.counting.is_some()
             || picker.more == super::More::Loading
             || picker
                 .rows
@@ -352,6 +353,9 @@ impl Source for Gated {
             None => self.inner.capture(scope),
         }
     }
+    fn count(&self, from: &str, to: &str) -> Result<usize, String> {
+        self.inner.count(from, to)
+    }
 }
 
 fn gated(fixture: &Fixture, capture_error: Option<&str>) -> (Shown, Arc<(Mutex<bool>, Condvar)>) {
@@ -473,6 +477,9 @@ impl Source for Counting {
     }
     fn capture(&self, scope: &Scope) -> Result<(Repo, Capture), String> {
         self.call(|| self.inner.capture(scope))
+    }
+    fn count(&self, from: &str, to: &str) -> Result<usize, String> {
+        self.call(|| self.inner.count(from, to))
     }
 }
 

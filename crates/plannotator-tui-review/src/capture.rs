@@ -480,6 +480,14 @@ impl Repo {
         }
     }
 
+    /// How many commits the range from `from` to `to` holds, as its review's header counts
+    /// them, after the checks its capture makes ([`Self::range_base`]): what a picker shows
+    /// before the range is opened.
+    pub fn range_count(&self, from: &str, to: &str) -> Result<usize> {
+        self.range_base(from, to)?;
+        self.count_range(from, to)
+    }
+
     /// How many commits a range holds: `git rev-list --count <to> ^<from>^`, or every commit
     /// `to` reaches when `from` is a root commit.
     fn count_range(&self, from: &str, to: &str) -> Result<usize> {

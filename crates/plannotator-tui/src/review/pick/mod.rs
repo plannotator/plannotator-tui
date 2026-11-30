@@ -44,6 +44,9 @@ use source::{Done, Job, Listing, PAGE, Source, Work};
 /// What the footer says while the list is read again.
 const RELOADING: &str = "reloading\u{2026}";
 
+/// The most older pages listed on their own to reach a marked commit that is not listed yet.
+const REACH_PAGES: usize = 10;
+
 /// What a key or click asks of whoever shows the picker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Outcome {
@@ -95,6 +98,11 @@ pub(crate) struct Picker {
     keep: Option<Scope>,
     /// The commits marked for a range.
     marks: Marks,
+    /// The range whose commits are being counted, and the counts known.
+    counting: Option<Scope>,
+    counts: Vec<(Scope, Result<usize, String>)>,
+    /// Older pages listed on their own this round to reach a marked commit ([`REACH_PAGES`]).
+    reached: usize,
     keys: Keymap,
     geometry: Geometry,
 }
@@ -130,17 +138,24 @@ impl Picker {
             pinned: false,
             scroll: 0,
             status: None,
-            // Over a review, the cursor starts on the row it shows.
-            keep: over.clone(),
-            over,
+            keep: None,
+            over: over.clone(),
             help: false,
             generation: 0,
             opening: None,
             opened: None,
             marks: Marks::default(),
+            counting: None,
+            counts: Vec::new(),
+            reached: 0,
             keys,
             geometry: Geometry::default(),
         };
+        // Over a review, the cursor starts on the row it shows; over a range, its ends are
+        // marked.
+        if let Some(over) = over {
+            picker.aim(over);
+        }
         if let Some(listing) = listing {
             picker.take_listing(0, Ok(listing));
         } else {
@@ -167,6 +182,7 @@ impl Picker {
             self.status = Some("could not start a thread to ask git".into());
         }
         self.ask_sizes();
+        self.ask_count();
         self.settle_cursor();
         changed
     }
@@ -224,8 +240,11 @@ impl Picker {
                     }
                 }
             }
+            Done::Count { generation, scope, count } if generation == self.generation => {
+                self.take_count(scope, count);
+            }
             // An answer to the round before a reload.
-            Done::List { .. } | Done::Size { .. } | Done::Capture { .. } => {}
+            Done::List { .. } | Done::Size { .. } | Done::Capture { .. } | Done::Count { .. } => {}
         }
     }
 
@@ -258,28 +277,28 @@ impl Picker {
             self.rows.push(Row::new(Kind::More));
         }
         self.listed = true;
-        if skip == 0 {
-            self.marks.keep_listed(&self.rows);
-        }
+        self.reach_marks();
         self.keep_cursor(true);
         self.cursor = self.cursor.min(self.rows.len().saturating_sub(1));
     }
 
-    /// Put the cursor on the row of `scope` once it is listed, instead of the review's own.
+    /// Put the cursor on the row of `scope` once it is listed, instead of the review's own;
+    /// for a range, mark its ends.
     pub(crate) fn keep_at(&mut self, scope: Scope) {
-        self.keep = Some(scope);
+        self.aim(scope);
         self.keep_cursor(self.listed);
     }
 
     /// Put the cursor on the row it was asked to stay on ([`Self::keep`]), once that row is
-    /// listed; after the first page (`listed`), give up on one that is not.
+    /// listed; after the first page (`listed`), give up on one that is not, unless older
+    /// pages are being listed to reach a marked commit.
     fn keep_cursor(&mut self, listed: bool) {
         let Some(keep) = &self.keep else { return };
         if let Some(at) = self.rows.iter().position(|row| row.scope().as_ref() == Some(keep)) {
             self.cursor = at;
             self.pinned = true;
             self.keep = None;
-        } else if listed {
+        } else if listed && self.more != More::Loading {
             self.keep = None;
         }
     }
@@ -351,7 +370,10 @@ impl Picker {
             Some(Action::Top) => self.move_to(0),
             Some(Action::Bottom) => self.move_to(last),
             Some(Action::Confirm) => return self.confirm(),
-            Some(Action::MarkCommit) => self.mark(),
+            Some(Action::MarkCommit) => {
+                self.mark();
+                self.ask_count();
+            }
             Some(Action::Reload) => self.reload(),
             Some(Action::Help) => self.help = true,
             // Esc clears the marks first.
@@ -419,10 +441,13 @@ impl Picker {
         }
     }
 
-    /// Enter: with two or more commits marked, review them all as one; with one, that
-    /// commit; with none, the row under the cursor.
+    /// Enter: on `more…`, list older commits, marks or not; with two or more commits marked,
+    /// review them all as one; with one, that commit; with none, the row under the cursor.
     fn confirm(&mut self) -> Outcome {
-        if let Some((scope, _)) = self.marks.range(&self.rows) {
+        if self.rows.get(self.cursor).is_some_and(|row| row.kind == Kind::More) {
+            return self.choose(self.cursor);
+        }
+        if let Some(scope) = self.marks.range(&self.rows) {
             return self.capture(scope);
         }
         match self.marks.span(&self.rows) {
@@ -436,11 +461,7 @@ impl Picker {
     fn choose(&mut self, index: usize) -> Outcome {
         let Some(row) = self.rows.get(index) else { return Outcome::Stay };
         if row.kind == Kind::More {
-            if self.more == More::Ready {
-                self.more = More::Loading;
-                let skip = self.rows.iter().filter(|row| matches!(row.kind, Kind::Commit(_))).count();
-                self.ask(Job::List { skip, count: PAGE });
-            }
+            self.list_more();
             return Outcome::Stay;
         }
         if row.is_empty() && row.scope() != self.over {
@@ -449,6 +470,15 @@ impl Picker {
         }
         let Some(scope) = row.scope() else { return Outcome::Stay };
         self.capture(scope)
+    }
+
+    /// List the next page of older commits, where `more…` is.
+    fn list_more(&mut self) {
+        if self.more == More::Ready {
+            self.more = More::Loading;
+            let skip = self.rows.iter().filter(|row| matches!(row.kind, Kind::Commit(_))).count();
+            self.ask(Job::List { skip, count: PAGE });
+        }
     }
 
     /// Capture `scope` in the background, or go back to the review it was opened over when
@@ -460,9 +490,11 @@ impl Picker {
         if self.opening.as_ref() == Some(&scope) {
             return Outcome::Stay;
         }
-        // The capture takes the room the sizes had; they are asked again if it fails.
+        // The capture takes the room the sizes (and a count) had; they are asked again if it
+        // fails.
         self.work.stop_captures();
         self.work.stop_sizes();
+        self.counting = None;
         for row in &mut self.rows {
             if row.size == Sized::Asking {
                 row.size = Sized::Waiting;
@@ -481,6 +513,8 @@ impl Picker {
         self.generation += 1;
         self.work.stop_all();
         self.opening = None;
+        self.counting = None;
+        self.reached = 0;
         self.keep = self.rows.get(self.cursor).and_then(Row::scope).filter(|_| self.pinned);
         let count = self.rows.iter().filter(|row| matches!(row.kind, Kind::Commit(_))).count().max(PAGE);
         // The commits are listed again; until then only the working tree's rows show, so a

@@ -404,18 +404,26 @@ it.
 
 To review several commits as one, mark the first and the last with `space` (`mark-commit`)
 and press `enter`. The marked commits show `●`, the ones between them `│`, and the footer
-says what `enter` opens (`3 commits a1b2c3d..9f8e7d6 · enter reviews them as one`). Every
-commit from the oldest mark to the newest is in the range, so a third mark only moves an
-end; `space` on a marked commit unmarks it. With one mark, `enter` opens that commit. `esc`
-clears the marks before it does anything else, and `r` keeps them. Only commit rows can be
-marked. The review is one diff, from the oldest commit's parent (the empty tree for a root
-commit) to the newest, as `git diff <oldest>^ <newest>` shows it: a merge commit in the range
-counts as its net change. The header names it `3 commits a1b2c3d..9f8e7d6`, and so does the
-feedback sent to the agent. A range has notes of its own, kept apart from each of its commits
-and from the branch, and they come back when you mark the same two commits again or press `r`
-in the review. If a commit of the range is gone (rebased, say), the review does not open and
-says so. The oldest mark must come before the newest in the history: two commits from
-different merged branches are refused. A review you pick takes the delivery target, the agent `P` chose, the diff settings and
+says what `enter` opens (`3 commits a1b2c3d..9f8e7d6 · enter reviews them as one`). The count
+is the one the review will show, worked out in the background (`git rev-list`), so across a
+merge it can be smaller than the rows between the marks. Every commit from the oldest mark to
+the newest is in the range, so a third mark only moves an end; `space` on a marked commit
+unmarks it. With one mark, `enter` opens that commit; on `more…`, `enter` still lists older
+commits, and the marks stay, so a range can reach back past the first page. `esc` clears the
+marks before it does anything else. `r` keeps them: when new commits push a marked one down
+the list, older pages are listed until it shows again (up to 200 commits more); a marked
+commit no longer on the branch (amended or reset away) is unmarked, and the footer says so.
+Only commit rows can be marked. The review is one diff, from the oldest commit's parent (the
+empty tree for a root commit) to the newest, as `git diff <oldest>^ <newest>` shows it: a
+merge commit in the range counts as its net change. The header names it
+`3 commits a1b2c3d..9f8e7d6`, and so does the feedback sent to the agent. A range has notes of
+its own, kept apart from each of its commits and from the branch, and they come back when you
+mark the same two commits again or press `r` in the review. The picker opened over a range's
+review (`p`, or `esc` at the quit prompt) starts with its two ends marked. A range whose
+commits no longer exist in the repository does not open and says so; a commit rebased away
+usually still exists (until git prunes it), so its range still opens as it was. The oldest
+mark must come before the newest in the history: two commits from different merged branches
+are refused, and the footer says so before `enter`. A review you pick takes the delivery target, the agent `P` chose, the diff settings and
 the keys of the one before; notes you had not sent stay saved on their own review, and the
 footer says so (`2 unsent notes kept on Uncommitted`). Quitting asks first while notes are
 unsent on any review you opened this session, and names them apart from the review's own
