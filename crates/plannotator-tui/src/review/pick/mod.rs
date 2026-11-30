@@ -98,6 +98,9 @@ pub(crate) struct Picker {
     keep: Option<Scope>,
     /// The commits marked for a range.
     marks: Marks,
+    /// The range the picker marked on its own as it opened (the review it is over, or the one
+    /// "go to it" named): its marks only show it until Space makes them the person's own.
+    aimed: Option<Scope>,
     /// The range whose commits are being counted, and the counts known.
     counting: Option<Scope>,
     counts: Vec<(Scope, Result<usize, String>)>,
@@ -145,6 +148,7 @@ impl Picker {
             opening: None,
             opened: None,
             marks: Marks::default(),
+            aimed: None,
             counting: None,
             counts: Vec::new(),
             reached: 0,
@@ -192,10 +196,14 @@ impl Picker {
         self.opened.take()
     }
 
-    fn ask(&mut self, job: Job) {
-        if !self.work.ask(self.generation, job) {
+    /// Ask `job` in the background. False, with a word in the footer, when no thread could
+    /// be started for it.
+    fn ask(&mut self, job: Job) -> bool {
+        let asked = self.work.ask(self.generation, job);
+        if !asked {
             self.status = Some("could not start a thread to ask git".into());
         }
+        asked
     }
 
     fn take(&mut self, done: Done) {
@@ -286,6 +294,9 @@ impl Picker {
     /// for a range, mark its ends.
     pub(crate) fn keep_at(&mut self, scope: Scope) {
         self.aim(scope);
+        if self.listed {
+            self.reach_marks();
+        }
         self.keep_cursor(self.listed);
     }
 
@@ -376,9 +387,10 @@ impl Picker {
             }
             Some(Action::Reload) => self.reload(),
             Some(Action::Help) => self.help = true,
-            // Esc clears the marks first.
-            Some(Action::Back) if !self.marks.is_empty() => {
+            // Esc clears the person's marks first; the ones the picker placed are only shown.
+            Some(Action::Back) if !self.marks.is_empty() && self.aimed.is_none() => {
                 self.marks.clear();
+                self.forget_failed_counts();
                 self.status = None;
             }
             Some(Action::Back | Action::PickChanges) => {
@@ -432,8 +444,14 @@ impl Picker {
     }
 
     /// `mark-commit`: mark the commit under the cursor, or unmark it. Other rows say why not.
+    /// Marks the picker placed on its own become the person's first, so a range shown can be
+    /// widened or narrowed.
     fn mark(&mut self) {
         let Some(row) = self.rows.get(self.cursor) else { return };
+        if row.scope().is_some_and(|scope| matches!(scope, Scope::Commit { .. })) {
+            self.aimed = None;
+        }
+        self.counts.retain(|(_, count)| count.is_ok());
         if self.marks.toggle(row) {
             self.status = None;
         } else {
@@ -443,8 +461,19 @@ impl Picker {
 
     /// Enter: on `more…`, list older commits, marks or not; with two or more commits marked,
     /// review them all as one; with one, that commit; with none, the row under the cursor.
+    /// Marks the picker only shows ([`Self::aimed`]) count as none, except on the range's
+    /// newest commit, where the cursor started: there Enter is the range.
     fn confirm(&mut self) -> Outcome {
         if self.rows.get(self.cursor).is_some_and(|row| row.kind == Kind::More) {
+            return self.choose(self.cursor);
+        }
+        if let Some(aimed @ Scope::Range { to, .. }) = &self.aimed {
+            let on_newest =
+                self.rows.get(self.cursor).and_then(Row::scope) == Some(Scope::Commit { sha: to.clone() });
+            if on_newest {
+                let aimed = aimed.clone();
+                return self.capture(aimed);
+            }
             return self.choose(self.cursor);
         }
         if let Some(scope) = self.marks.range(&self.rows) {

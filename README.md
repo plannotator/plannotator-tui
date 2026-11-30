@@ -108,7 +108,7 @@ dimmed. The keys also work without opening the menu.
 | file/folder review | `E` send new · `m` review menu (`R` resend all · `F` finish review · `U` undo · `H` archive) |
 | folder review | `Ctrl+P` open a file by name, including in collapsed folders: type, `↑`/`↓` or click, `Enter`, `Esc` |
 | tree | `j`/`k`; `Enter` open; `.` show/hide dot-prefixed entries (`.agents/`, `.github/`); `E` sends new notes across all reviewed files, including collapsed folders |
-| change picker | `j`/`k` row; `enter` review the row, or the marked commits; `space` mark a commit, two marks make a range; `esc` clear the marks, then back to the review; `r` list again; `?` keys |
+| change picker | `j`/`k` row; `enter` review the row, or the marked commits; `space` mark a commit, two marks make a range; `esc` clear the marks you made, then back to the review; `r` list again; `?` keys |
 | code review | drag with the mouse or `v` select, `v` again to end; `c` comment; `y` copy the selected lines; `s` suggest code; `C` note on the file; `M` note on the whole change; `ctrl+g` post the notes to the pull request on GitHub, after a summary (pull request reviews); `o`/`O` whole file now/before; `d` go to definition, `ctrl+o`/`ctrl+i` back/forward; `]`/`[` hunk; `n`/`N` file; `x` viewed; `ctrl+n` next not viewed; `h`/`l` old/new side; `u` split/unified; `w` wrap; `W` hide or show whitespace-only changes; `(`/`)` move the line between the sides (or drag it); `,` diff settings; `f` the file list; `/` filter files by name; `t` filter by kind; `H` hide viewed files; `<`/`>` list width; `{`/`}` notes width (or drag the line between the panes); `z` hide or show the notes; `r` read the diff again (the footer says when it changed on disk); `?` keys |
 
 These are the defaults; every key can be rebound under `[keys]` (see [Keys](#keys)).
@@ -419,7 +419,12 @@ merge commit in the range counts as its net change. The header names it
 `3 commits a1b2c3d..9f8e7d6`, and so does the feedback sent to the agent. A range has notes of
 its own, kept apart from each of its commits and from the branch, and they come back when you
 mark the same two commits again or press `r` in the review. The picker opened over a range's
-review (`p`, or `esc` at the quit prompt) starts with its two ends marked. A range whose
+review (`p`), or on one from the quit prompt (`esc` there), shows its two ends marked, the
+cursor on the newest, and the footer says `open: 3 commits a1b2c3d..9f8e7d6 · space changes
+the range`. Those marks only show the range: `enter` on its newest commit means the range,
+`enter` on any other row opens that row, and `esc` leaves at once. The first `space` makes
+them your marks (so you can widen or narrow the range), and then the rules above apply. When
+the oldest end is too far back to list, no mark shows and the footer says so. A range whose
 commits no longer exist in the repository does not open and says so; a commit rebased away
 usually still exists (until git prunes it), so its range still opens as it was. The oldest
 mark must come before the newest in the history: two commits from different merged branches

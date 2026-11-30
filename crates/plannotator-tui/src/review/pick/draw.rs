@@ -156,28 +156,44 @@ impl Picker {
 
     /// With commits marked, what Enter opens: `3 commits 1a2b3c4..9f8e7d6 · enter reviews them
     /// as one · esc clears the marks` (`Commits 1a2b3c4..9f8e7d6` until they are counted, and
-    /// why it cannot open when it cannot), or with one mark, that commit.
+    /// why it cannot open when it cannot), or with one mark, that commit. A range the picker
+    /// only shows ([`Picker::aimed`]) is named as what is open, or what Enter on its newest
+    /// commit opens.
     fn marked_text(&self) -> Option<String> {
         let (first, _) = self.marks.span(&self.rows)?;
-        let parts = match self.marks.range(&self.rows) {
-            Some(scope) => {
-                let what = match (self.count_of(&scope), &scope) {
-                    (Some(Ok(n)), Scope::Range { from, to }) => {
-                        format!("{n} commits {}..{}", short(from), short(to))
-                    }
-                    (Some(Err(error)), _) => format!("{}: {error}", scope.title()),
-                    _ => scope.title(),
+        let range = self.marks.range(&self.rows);
+        let named = range.as_ref().map(|scope| match (self.count_of(scope), scope) {
+            (Some(Ok(n)), Scope::Range { from, to }) => format!("{n} commits {}..{}", short(from), short(to)),
+            (Some(Err(error)), _) => format!("{}: {error}", scope.title()),
+            _ => scope.title(),
+        });
+        let parts = match (&self.aimed, named) {
+            (Some(aimed @ Scope::Range { to, .. }), Some(named)) => {
+                let what = if self.over.as_ref() == Some(aimed) {
+                    Some(format!("open: {named}"))
+                } else {
+                    let enter = self.keys.hint(Action::Confirm);
+                    Some(if enter.is_empty() {
+                        named
+                    } else {
+                        format!("{named} \u{b7} {enter} on {} opens it", short(to))
+                    })
                 };
-                vec![Some(what), self.keys.labelled(Action::Confirm, "reviews them as one")]
+                vec![what, self.keys.labelled(Action::MarkCommit, "changes the range")]
             }
-            _ => vec![
+            (_, Some(named)) => vec![
+                Some(named),
+                self.keys.labelled(Action::Confirm, "reviews them as one"),
+                self.keys.labelled(Action::Back, "clears the marks"),
+            ],
+            (_, None) => vec![
                 Some(format!("{} marked", self.rows.get(first).map(Row::name).unwrap_or_default())),
                 self.keys.labelled(Action::Confirm, "reviews it"),
                 self.keys.labelled(Action::MarkCommit, "on another commit marks a range"),
+                self.keys.labelled(Action::Back, "clears the marks"),
             ],
         };
-        let esc = self.keys.labelled(Action::Back, "clears the marks");
-        Some(parts.into_iter().chain([esc]).flatten().collect::<Vec<_>>().join(" \u{b7} "))
+        Some(parts.into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} "))
     }
 
     fn draw_rows(&mut self, frame: &mut Frame, list: Rect) {
@@ -392,7 +408,7 @@ impl Picker {
                 "review it, or the marked commits; on more\u{2026}, list older commits",
             ),
             (key(&[Action::MarkCommit]), "mark a commit or unmark it; two marks make a range"),
-            (key(&[Action::Back]), "clear the marks, when commits are marked"),
+            (key(&[Action::Back]), "clear the marks you made, when there are any"),
             ("click".to_owned(), "review the row; the wheel scrolls"),
             (key(&[Action::Reload]), "list the commits and count the changes again"),
             // On the startup picker there is no review to go back to.

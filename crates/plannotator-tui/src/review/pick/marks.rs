@@ -90,11 +90,17 @@ impl Marks {
 }
 
 impl Picker {
-    /// Start on `scope`'s row: for a range, mark its two ends and start on the newest.
+    /// Start on `scope`'s row: for a range, show it marked (its marks are not the person's
+    /// until Space, see [`Picker::confirm`]) and start on its newest commit. Any other scope
+    /// takes away a range shown before.
     pub(super) fn aim(&mut self, scope: Scope) {
+        if self.aimed.take().is_some() {
+            self.marks.clear();
+        }
         self.keep = Some(match scope {
             Scope::Range { from, to } => {
-                self.marks.set(vec![to.clone(), from]);
+                self.marks.set(vec![to.clone(), from.clone()]);
+                self.aimed = Some(Scope::Range { from, to: to.clone() });
                 Scope::Commit { sha: to }
             }
             scope => scope,
@@ -115,7 +121,12 @@ impl Picker {
             return;
         }
         self.reached = 0;
-        self.marks.0.retain(|marked| !missing.contains(marked));
+        if self.aimed.is_some() {
+            // Half a range shown would read as one commit marked: show none.
+            self.marks.clear();
+        } else {
+            self.marks.0.retain(|marked| !missing.contains(marked));
+        }
         let shorts: Vec<&str> = missing.iter().map(|sha| sha.get(..7).unwrap_or(sha)).collect();
         self.status = Some(match shorts.as_slice() {
             [one] => format!("commit {one} is not in the list, so it is not marked"),
@@ -131,7 +142,15 @@ impl Picker {
             return;
         }
         self.counting = Some(scope.clone());
-        self.ask(Job::Count { scope });
+        if !self.ask(Job::Count { scope }) {
+            self.counting = None;
+        }
+    }
+
+    /// Forget the counts that failed, so a range is asked again once the marks come back to
+    /// it: what failed (a git that was stopped, say) may not fail twice.
+    pub(super) fn forget_failed_counts(&mut self) {
+        self.counts.retain(|(_, count)| count.is_ok());
     }
 
     pub(super) fn take_count(&mut self, scope: Scope, count: Result<usize, String>) {
