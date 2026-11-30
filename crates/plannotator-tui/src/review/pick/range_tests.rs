@@ -552,12 +552,23 @@ fn a_range_whose_oldest_end_is_past_the_page_limit_shows_no_marks_and_says_why()
             &format!("empty {n}"),
         ]);
     }
+    fixture.write("notes.txt", "last\n");
+    commit(&fixture, "last");
     let head = rev(&fixture, "HEAD");
     let mut shown = picking(&fixture);
     settle(&mut shown, 120, 30);
-    shown.picker_mut().expect("picking").keep_at(Scope::Range { from: root.clone(), to: head });
+    shown.picker_mut().expect("picking").keep_at(Scope::Range { from: root.clone(), to: head.clone() });
+    // While the older pages are listed, the footer names the range, not the one end listed.
+    let rows = draw(&mut shown, 120, 30);
+    let listing = format!("Commits {}..{} · listing older commits…", short(&root), short(&head));
+    assert!(footer_has(&rows, &listing), "{}", rows.join("\n"));
+    assert!(!footer_has(&rows, "reviews it"), "{}", rows.join("\n"));
     let rows = settle(&mut shown, 120, 30);
     assert!(marked(&mut shown).is_empty(), "not one mark of a range:\n{}", rows.join("\n"));
     let said = format!("commit {} is not in the list, so it is not marked", short(&root));
-    assert!(footer_has(&rows, &said), "{}", rows.join("\n"));
+    assert!(footer_has(&rows, &said), "{}", rows.join("\n")); // Enter opens the row under the cursor, the range's newest commit, not the range.
+    assert!(row_with(&rows, "last").starts_with("▸ "), "{}", rows.join("\n"));
+    press(&mut shown, KeyCode::Enter);
+    until_open(&mut shown);
+    assert_eq!(shown.screen().expect("review").capture.scope, Scope::Commit { sha: head });
 }

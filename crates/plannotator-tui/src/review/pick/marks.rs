@@ -121,8 +121,9 @@ impl Picker {
             return;
         }
         self.reached = 0;
-        if self.aimed.is_some() {
-            // Half a range shown would read as one commit marked: show none.
+        if self.aimed.take().is_some() {
+            // Half a range shown would read as one commit marked: show none, and Enter opens
+            // the row under the cursor.
             self.marks.clear();
         } else {
             self.marks.0.retain(|marked| !missing.contains(marked));

@@ -186,7 +186,15 @@ impl Picker {
                 self.keys.labelled(Action::Confirm, "reviews them as one"),
                 self.keys.labelled(Action::Back, "clears the marks"),
             ],
-            (_, None) => vec![
+            // A range shown whose oldest end is still being listed.
+            (Some(aimed), None) => {
+                let open = if self.over.as_ref() == Some(aimed) { "open: " } else { "" };
+                vec![
+                    Some(format!("{open}{}", aimed.title())),
+                    Some("listing older commits\u{2026}".to_owned()),
+                ]
+            }
+            (None, None) => vec![
                 Some(format!("{} marked", self.rows.get(first).map(Row::name).unwrap_or_default())),
                 self.keys.labelled(Action::Confirm, "reviews it"),
                 self.keys.labelled(Action::MarkCommit, "on another commit marks a range"),
