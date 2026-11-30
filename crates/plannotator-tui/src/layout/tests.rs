@@ -67,6 +67,74 @@ fn items_of_a_tight_list_sit_row_after_row_and_keep_their_numbers() {
     assert_eq!(screen(&layout), ["1. a", "2. b", "3. c", "", "∙ d", "", "∙ e"]);
 }
 
+const TABLE: &str = "Before.\n\n| Item | Status of the work |\n|---|---|\n| a | done and shipped |\n\
+| | |\n| b long name | waiting on review from the team |\n\nAfter.\n";
+
+fn table_rows() -> crate::doc::Blocks {
+    crate::doc::Blocks { tables: crate::doc::Cut::Split, ..crate::doc::Blocks::default() }
+}
+
+/// Split into rows, a table draws as it does whole, at any width and after a reflow: the
+/// columns are fitted to the whole table and the header keeps its rules.
+#[test]
+fn a_table_cut_into_rows_draws_as_it_does_whole() {
+    let split = Document::parse_into(TABLE.to_owned(), table_rows());
+    let whole = Document::parse_into(TABLE.to_owned(), crate::doc::Blocks::default());
+    assert_eq!(split.blocks.len(), 6);
+    let mut reflowed = DocLayout::build(&split, 80);
+    for width in [80, 30, 20, 8] {
+        let (cut, one) = (DocLayout::build(&split, width), DocLayout::build(&whole, width));
+        assert_eq!(screen(&cut), screen(&one), "at {width}");
+        reflowed.reflow(width);
+        assert_eq!(screen(&reflowed), screen(&one), "reflowed to {width}");
+        let all = 0..TABLE.len();
+        assert_eq!(cut.rendered_in_range(&split.source, &all), one.rendered_in_range(&whole.source, &all));
+    }
+    let layout = DocLayout::build(&split, 30);
+    let header = rows(&layout, 1);
+    assert!(header.first().is_some_and(|r| r.starts_with('┌')), "{header:?}");
+    assert!(header.last().is_some_and(|r| r.starts_with('├')), "{header:?}");
+    let last = rows(&layout, 4);
+    assert!(last.last().is_some_and(|r| r.starts_with('└')), "{last:?}");
+    let wide = DocLayout::build(&split, 80);
+    assert_eq!(rows(&wide, 3).len(), 1, "a row of empty cells still has its row");
+}
+
+/// Rows in odd shapes still draw as the whole table: an empty last cell, a missing cell,
+/// an escaped pipe, wide characters, outer pipes left out.
+#[test]
+fn odd_tables_cut_into_rows_draw_as_they_do_whole() {
+    for source in [
+        "| a | b |\n|---|---|\n| x | y |\n| c | |\n",
+        "| a | b | c |\n|---|---|---|\n| x |\n| 1 | 2 | 3 | 4 |\n",
+        "| a | b |\n|---|---|\n| `x \\| y` | 漢字の長いセル |\nno | pipes\n",
+        "a | b\n---|---\nx | y\nz | w\n",
+    ] {
+        let split = Document::parse_into(source.to_owned(), table_rows());
+        let whole = Document::parse_into(source.to_owned(), crate::doc::Blocks::default());
+        assert!(split.blocks.len() > 1, "{source:?}");
+        for width in 8..=40 {
+            let (cut, one) = (DocLayout::build(&split, width), DocLayout::build(&whole, width));
+            assert_eq!(screen(&cut), screen(&one), "{source:?} at {width}");
+        }
+    }
+}
+
+/// The first screens never stop inside a table split into rows: its rows are laid out together.
+#[test]
+fn a_long_table_cut_into_rows_lays_out_as_one_across_the_first_screens() {
+    let mut source = "| n | word |\n|---|---|\n".to_owned();
+    for n in 0..FIRST_ROWS + 100 {
+        source.push_str(&["| ", &n.to_string(), " | ", &"w".repeat(n % 7 + 1), " |\n"].concat());
+    }
+    let split = Document::parse_into(source.clone(), table_rows());
+    let mut started = DocLayout::start(&split, 12);
+    started.finish();
+    assert_eq!(started.blocks.len(), FIRST_ROWS + 101);
+    let whole = DocLayout::build(&Document::parse_into(source, crate::doc::Blocks::default()), 12);
+    assert_eq!(screen(&started), screen(&whole));
+}
+
 const RUST: &str = "Intro.\n\n```rust\nfn main() {\n    let n = 42; // answer\n}\n```\n\nAfter.\n";
 
 #[test]

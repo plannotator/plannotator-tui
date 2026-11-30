@@ -1,14 +1,16 @@
 //! Laying out many blocks at once: across the machine's cores, and on a thread of its own
-//! for the part of a long document below the first screen. Blocks are independent, so the
-//! work splits by block and the results join back in document order.
+//! for the part of a long document below the first screen. Blocks are independent, save
+//! the rows of one table, so the work splits by block or table and the results join back
+//! in document order.
 
 use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
-use super::RenderedBlock;
 use super::worker_panic::{as_layout_thread, carry_on};
+use super::{RenderedBlock, table_rows};
+use crate::doc::BlockKind;
 use crate::doc::Document;
 
 /// Fewest blocks worth a thread of their own; below this, starting one costs more.
@@ -51,9 +53,36 @@ pub(super) fn each_in_parallel<T: Send>(items: &mut [T], work: impl Fn(&mut T) +
 
 /// Render and wrap blocks `range` of `doc` for `width`, in document order.
 pub(super) fn lay_out(doc: &Document, range: Range<usize>, width: usize) -> Vec<RenderedBlock> {
-    let mut slots: Vec<(usize, Option<RenderedBlock>)> = range.map(|index| (index, None)).collect();
-    each_in_parallel(&mut slots, |(index, block)| *block = Some(RenderedBlock::new(doc, *index, width)));
-    slots.into_iter().filter_map(|(_, block)| block).collect()
+    let mut slots: Vec<(Range<usize>, Vec<RenderedBlock>)> =
+        units(doc, range).into_iter().map(|unit| (unit, Vec::new())).collect();
+    each_in_parallel(&mut slots, |(unit, blocks)| *blocks = lay_out_unit(doc, unit.clone(), width));
+    slots.into_iter().flat_map(|(_, blocks)| blocks).collect()
+}
+
+/// Blocks `range` of `doc` in the runs they are laid out in: one block, or all the rows of
+/// a table cut into them, which share the columns the whole table is fitted to.
+pub(super) fn units(doc: &Document, range: Range<usize>) -> Vec<Range<usize>> {
+    let row_of =
+        |index: usize| doc.blocks.get(index).filter(|block| block.kind == BlockKind::Table).map(|b| b.top);
+    let mut units: Vec<Range<usize>> = Vec::new();
+    for index in range {
+        match units.last_mut() {
+            Some(unit) if row_of(index).is_some() && row_of(unit.start) == row_of(index) => {
+                unit.end = index + 1;
+            }
+            _ => units.push(index..index + 1),
+        }
+    }
+    units
+}
+
+/// Render and wrap the blocks of `unit`, one of [`units`], for `width`.
+pub(super) fn lay_out_unit(doc: &Document, unit: Range<usize>, width: usize) -> Vec<RenderedBlock> {
+    if unit.len() > 1 {
+        table_rows(doc, unit, width)
+    } else {
+        unit.map(|index| RenderedBlock::new(doc, index, width)).collect()
+    }
 }
 
 /// Blocks `first..` of a document, being laid out for `width` on a background thread.

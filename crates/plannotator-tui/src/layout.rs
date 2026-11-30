@@ -26,14 +26,14 @@ use crate::decorate::{self, Decorated, RULE, Syntax};
 use crate::doc::{BlockKind, Document, Opening};
 use crate::srcmap::{LineOffsets, align};
 use crate::theme::palette;
-use crate::wrap::{Hang, Row, clip_line, rule_row, wrap_line, wrap_line_hanging, wrap_table};
+use crate::wrap::{Hang, Row, Table, clip_line, rule_row, wrap_line, wrap_line_hanging, wrap_table};
 use code::Code;
 use nested::Nested;
 
 mod background;
 mod worker_panic;
 
-use background::{Rest, each_in_parallel, lay_out};
+use background::{Rest, each_in_parallel, lay_out, lay_out_unit, units};
 pub(crate) use worker_panic::keep_hook_off_layout_threads;
 
 /// Rows of vertical space between blocks.
@@ -98,6 +98,8 @@ pub(crate) struct RenderedBlock {
     code: Option<Code>,
     /// Fenced code inside a list or quote.
     nested: Vec<Nested>,
+    /// A table's columns, the same in every row of a table cut into rows.
+    table: Option<Table>,
     /// Rows for the current width.
     pub(crate) rows: Vec<Row>,
     /// First screen row of this block in document coordinates.
@@ -131,8 +133,8 @@ impl RenderedBlock {
             vec![rule_row(RULE, Style::new().fg(palette().idle_fg), offset, width)]
         } else if let Some(code) = &self.code {
             code.rows(&self.text.lines, &self.offsets, width)
-        } else if self.kind == BlockKind::Table {
-            wrap_table(&self.text.lines, &self.offsets, width)
+        } else if let Some(table) = &self.table {
+            wrap_table(&self.text.lines, &self.offsets, table, width)
         } else if self.kind.preserves_columns() {
             lines().map(|(l, o)| clip_line(l, o, width)).collect()
         } else if self.hangs.is_empty() {
@@ -146,15 +148,20 @@ impl RenderedBlock {
     }
 }
 
+/// `source`, the text of a block of `kind`, through the Markdown renderer.
+fn markdown(source: &str, kind: BlockKind) -> Text<'static> {
+    let protected = protect(source);
+    let styles = Styles { fences: kind != BlockKind::CodeBlock };
+    let text = own(tui_markdown::from_str_with_options(&protected, &Options::new(styles)));
+    if matches!(protected, Cow::Owned(_)) { strip_marks(text) } else { text }
+}
+
 fn render_block(doc: &Document, index: usize) -> RenderedBlock {
     let source = doc.block_text(index);
     let kind = doc.blocks.get(index).map_or(BlockKind::Other, |b| b.kind);
     let base = doc.blocks.get(index).map_or(0, |b| b.range.start);
     let opening = doc.blocks.get(index).map(|b| &b.opening);
-    let protected = protect(source);
-    let styles = Styles { fences: kind != BlockKind::CodeBlock };
-    let text = own(tui_markdown::from_str_with_options(&protected, &Options::new(styles)));
-    let text = if matches!(protected, Cow::Owned(_)) { strip_marks(text) } else { text };
+    let text = markdown(source, kind);
     let plain: Vec<String> = text.lines.iter().map(ToString::to_string).collect();
     let block = |Decorated { text, offsets, hangs }, nested| RenderedBlock {
         text,
@@ -170,6 +177,7 @@ fn render_block(doc: &Document, index: usize) -> RenderedBlock {
             _ => None,
         },
         nested,
+        table: None,
         joined: doc.blocks.get(index).is_some_and(|b| b.joined),
         top: doc.blocks.get(index).map_or(0, |b| b.top),
         rows: Vec::new(),
@@ -198,9 +206,65 @@ fn render_block(doc: &Document, index: usize) -> RenderedBlock {
         }
         _ => {
             let offsets = align(&plain, source, base);
-            block(Decorated { text, offsets, hangs: Vec::new() }, Vec::new())
+            let mut rendered = block(Decorated { text, offsets, hangs: Vec::new() }, Vec::new());
+            if kind == BlockKind::Table {
+                rendered.table = Some(Table::of(&rendered.text.lines, &rendered.offsets));
+            }
+            rendered
         }
     }
+}
+
+/// The rows of a table cut into them, `parts` of `doc`, laid out `width` columns wide. The
+/// whole table is rendered once and its lines dealt out in order, a border going with the
+/// row above it and the top border with the header, so the parts draw the whole table.
+fn table_rows(doc: &Document, parts: Range<usize>, width: usize) -> Vec<RenderedBlock> {
+    let parts = doc.blocks.get(parts).unwrap_or_default();
+    let (Some(first), Some(last)) = (parts.first(), parts.last()) else { return Vec::new() };
+    let base = first.range.start;
+    let source = doc.source.get(base..last.range.end).unwrap_or_default();
+    let text = markdown(source, BlockKind::Table);
+    let plain: Vec<String> = text.lines.iter().map(ToString::to_string).collect();
+    let offsets = align(&plain, source, base);
+    let table = Table::of(&text.lines, &offsets);
+    let mut dealt: Vec<(Vec<Line<'static>>, Vec<LineOffsets>)> =
+        parts.iter().map(|_| Default::default()).collect();
+    let mut part = None;
+    for ((line, offsets), plain) in text.lines.into_iter().zip(offsets).zip(&plain) {
+        if !plain.starts_with(['┌', '├', '└']) {
+            part = Some(part.map_or(0, |part: usize| (part + 1).min(parts.len() - 1)));
+        }
+        if let Some((lines, map)) = dealt.get_mut(part.unwrap_or(0)) {
+            lines.push(line);
+            map.push(offsets);
+        }
+    }
+    let style = text.style;
+    parts
+        .iter()
+        .zip(dealt)
+        .enumerate()
+        .map(|(index, (block, (lines, offsets)))| {
+            let mut table = table.clone();
+            table.continues = index + 1 < parts.len();
+            let mut rendered = RenderedBlock {
+                text: Text::from(lines).style(style),
+                offsets,
+                kind: BlockKind::Table,
+                hangs: Vec::new(),
+                heading: None,
+                joined: block.joined,
+                top: block.top,
+                code: None,
+                nested: Vec::new(),
+                table: Some(table),
+                rows: Vec::new(),
+                first_row: 0,
+            };
+            rendered.wrap(width);
+            rendered
+        })
+        .collect()
 }
 
 /// Languages a reader meets first: the info string and code of the first few code blocks
@@ -249,19 +313,21 @@ impl DocLayout {
 
     /// Lay out the first screens of `doc` now and the rest on a background thread, so a
     /// long document shows without waiting for its last block. Rows already laid out never
-    /// move when the rest arrives: each block's rows depend on that block alone.
+    /// move when the rest arrives: each block's rows depend on that block alone, or on the
+    /// table it is a row of, which is laid out in one go.
     pub(crate) fn start(doc: &Document, width: usize) -> Self {
         crate::highlight::warm_up(first_code(doc));
         let width = width.max(1);
         let mut blocks = Vec::new();
         let mut rows = 0;
-        for index in 0..doc.blocks.len() {
+        for unit in units(doc, 0..doc.blocks.len()) {
             if rows >= FIRST_ROWS {
                 break;
             }
-            let block = RenderedBlock::new(doc, index, width);
-            rows += block.rows.len() + BLOCK_GAP;
-            blocks.push(block);
+            for block in lay_out_unit(doc, unit, width) {
+                rows += block.rows.len() + BLOCK_GAP;
+                blocks.push(block);
+            }
         }
         let rest = (blocks.len() < doc.blocks.len()).then(|| Rest::spawn(doc, blocks.len(), width));
         let mut layout = Self { width, blocks, total_rows: 0, rest };

@@ -2,7 +2,7 @@
 //!
 //! The parser is `pulldown-cmark`; this module only walks its event stream and records where
 //! each top-level block starts and ends, and, as [`Blocks`] asks, where the items of a
-//! top-level list, quote or definition list do. Everything downstream (rendering,
+//! top-level list, quote or definition list, or the rows of a top-level table, do. Everything downstream (rendering,
 //! anchoring, hit-testing) is keyed by block index and byte range. Nothing here knows what
 //! a heading or a list *is*.
 
@@ -28,9 +28,11 @@ pub(crate) struct Blocks {
     pub(crate) quotes: Cut,
     /// Each term of a definition list is a block, with its definitions.
     pub(crate) definitions: Cut,
+    /// The header of a table is a block, and each row below it.
+    pub(crate) tables: Cut,
 }
 
-/// Whether a kind of top-level block is one block or is split into its items.
+/// Whether a kind of top-level block is one block or is split into its items or rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum Cut {
@@ -41,14 +43,16 @@ pub(crate) enum Cut {
 impl Blocks {
     /// Every kind whole: a top-level block is always one block.
     #[cfg(test)]
-    pub(crate) const WHOLE: Self = Self { lists: Cut::Whole, quotes: Cut::Whole, definitions: Cut::Whole };
+    pub(crate) const WHOLE: Self =
+        Self { lists: Cut::Whole, quotes: Cut::Whole, definitions: Cut::Whole, tables: Cut::Whole };
     /// Every kind split into its items.
-    pub(crate) const SPLIT: Self = Self { lists: Cut::Split, quotes: Cut::Split, definitions: Cut::Split };
+    pub(crate) const SPLIT: Self =
+        Self { lists: Cut::Split, quotes: Cut::Split, definitions: Cut::Split, tables: Cut::Split };
 }
 
 impl Default for Blocks {
     fn default() -> Self {
-        Self { quotes: Cut::Whole, ..Self::SPLIT }
+        Self { quotes: Cut::Whole, tables: Cut::Whole, ..Self::SPLIT }
     }
 }
 
@@ -88,14 +92,14 @@ impl BlockKind {
 #[derive(Debug, Clone)]
 pub(crate) struct Block {
     pub(crate) range: Range<usize>,
-    /// An item's kind is its container's: a list item is a `List` block.
+    /// An item's kind is its container's: a list item is a `List` block, a row a `Table`.
     pub(crate) kind: BlockKind,
     pub(crate) opening: Opening,
-    /// Index of the top-level Markdown block this one is, or is an item of. Annotations
-    /// keep it as their block hint, so the hint doesn't depend on [`Blocks`].
+    /// Index of the top-level Markdown block this one is, or is an item or row of.
+    /// Annotations keep it as their block hint, so the hint doesn't depend on [`Blocks`].
     pub(crate) top: usize,
     /// Whether the block is drawn right under the one before it, with no row between: an
-    /// item of a tight list after the first.
+    /// item of a tight list after the first, or a table row after the header.
     pub(crate) joined: bool,
 }
 
@@ -213,7 +217,8 @@ fn front_matter_len(source: &str) -> usize {
 }
 
 /// Walk the event stream and cut the source at depth-zero block boundaries, and at the
-/// items of a top-level list, quote or definition list when `cut` asks. Front matter, when
+/// items of a top-level list, quote or definition list, or the rows of a top-level table,
+/// when `cut` asks. Front matter, when
 /// `front_matter` allows it, is never a block; every later `---` is Markdown.
 fn split_blocks(source: &str, front_matter: bool, cut: Blocks) -> Vec<Block> {
     let mut blocks = Vec::new();

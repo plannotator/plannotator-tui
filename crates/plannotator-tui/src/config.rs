@@ -61,8 +61,8 @@ pub(crate) struct UiConfig {
     /// How the notes rail starts: `when-notes`, `shown` or `hidden`. A choice made with
     /// `toggle-notes` (`z`) is remembered and wins over it; see `notes_rail`.
     pub(crate) notes_rail: RailStart,
-    /// `[ui.blocks]`: per kind, `split` makes each item of a list, quote or definition list
-    /// one block, `whole` keeps it one.
+    /// `[ui.blocks]`: per kind, `split` makes each item of a list, quote or definition list,
+    /// or each row of a table, one block, `whole` keeps it one.
     pub(crate) blocks: Blocks,
 }
 
@@ -452,12 +452,13 @@ mod tests {
 
     #[test]
     fn blocks_split_lists_and_definitions_but_not_quotes_unless_set() {
-        let default = Blocks { lists: Cut::Split, quotes: Cut::Whole, definitions: Cut::Split };
+        let default =
+            Blocks { lists: Cut::Split, quotes: Cut::Whole, definitions: Cut::Split, tables: Cut::Whole };
         assert_eq!(Config::default().ui.blocks, default);
         let config = Config::parse("[ui.blocks]\nlists = \"whole\"\nquotes = \"split\"\n").expect("parses");
         assert_eq!(
             config.ui.blocks,
-            Blocks { lists: Cut::Whole, quotes: Cut::Split, definitions: Cut::Split }
+            Blocks { lists: Cut::Whole, quotes: Cut::Split, definitions: Cut::Split, tables: Cut::Whole }
         );
         assert_eq!(Config::parse(&config.to_toml().expect("serializes")).expect("parses"), config);
         let err = Config::parse("[ui.blocks]\nlists = \"items\"\n").expect_err("rejected");

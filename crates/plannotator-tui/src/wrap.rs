@@ -17,7 +17,7 @@ use unicode_width::UnicodeWidthChar;
 use breaks::token_len;
 
 pub(crate) use hang::{Hang, wrap_line_hanging};
-pub(crate) use table::wrap_table;
+pub(crate) use table::{Table, wrap_table};
 
 /// One screen row: styled text plus, per column, the source byte it came from.
 #[derive(Debug)]

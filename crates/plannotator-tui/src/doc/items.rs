@@ -1,5 +1,5 @@
-//! The items of a top-level list, quote or definition list, as blocks of their own when
-//! [`Blocks`] splits that kind.
+//! The items of a top-level list, quote or definition list, or the rows of a top-level
+//! table, as blocks of their own when [`Blocks`] splits that kind.
 
 use std::ops::Range;
 
@@ -7,9 +7,9 @@ use pulldown_cmark::Tag;
 
 use super::{Block, BlockKind, Blocks, Cut, Opening, kind_of};
 
-/// The items of the top-level block being walked, when it is a list, quote or definition
-/// list its [`Blocks`] splits: each child of a list or quote, each definition list term
-/// with its definitions.
+/// The items of the top-level block being walked, when it is a list, quote, definition
+/// list or table its [`Blocks`] splits: each child of a list or quote, each definition list
+/// term with its definitions, a table's header and each of its rows.
 #[derive(Default)]
 pub(super) struct Items {
     /// The block's kind; any other kind has no items.
@@ -37,6 +37,7 @@ impl Items {
                 BlockKind::List => blocks.lists,
                 BlockKind::BlockQuote => blocks.quotes,
                 BlockKind::DefinitionList => blocks.definitions,
+                BlockKind::Table => blocks.tables,
                 _ => Cut::Whole,
             };
             cut == Cut::Split
@@ -59,7 +60,8 @@ impl Items {
                 None => Opening::Plain,
             },
             (Some(BlockKind::BlockQuote), _)
-            | (Some(BlockKind::DefinitionList), Tag::DefinitionListTitle) => Opening::Plain,
+            | (Some(BlockKind::DefinitionList), Tag::DefinitionListTitle)
+            | (Some(BlockKind::Table), Tag::TableHead | Tag::TableRow) => Opening::Plain,
             // A term's definitions belong to the term.
             _ => {
                 self.inside(Some(tag), range);
@@ -135,7 +137,11 @@ impl Items {
             .skip(1)
             .zip(&ends)
             .any(|(&next, &end)| source.get(end..next).is_some_and(|gap| gap.matches('\n').count() > 1));
-        let tight = self.kind == Some(BlockKind::List) && !self.paragraphs && !blank_between;
+        let tight = match self.kind {
+            Some(BlockKind::List) => !self.paragraphs && !blank_between,
+            Some(BlockKind::Table) => true,
+            _ => false,
+        };
         let blocks = self.children.iter().zip(starts.iter().zip(&ends)).enumerate().map(
             |(index, (item, (&start, &end)))| Block {
                 range: start..end,

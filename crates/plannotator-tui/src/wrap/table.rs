@@ -33,50 +33,81 @@ enum TableLine {
     Other,
 }
 
-/// Reflow a rendered Unicode table to fit `width`, preserving cell boundaries and source offsets.
-pub(crate) fn wrap_table(lines: &[Line<'_>], offsets: &[Vec<Option<usize>>], width: usize) -> Vec<Row> {
-    let parsed: Vec<TableLine> =
-        lines.iter().zip(offsets).map(|(line, map)| parse_table_line(line, map)).collect();
-    let Some(TableLine::Border(original_widths, _, border_style)) = parsed.first() else {
+/// What every part of a rendered table shares, read once from the whole box: the columns,
+/// the room each one's words ask for, and whether more rows of the table follow the part.
+#[derive(Debug, Clone)]
+pub(crate) struct Table {
+    /// `None` when the box cannot be read confidently; the table is then clipped.
+    columns: Option<Columns>,
+    /// Whether rows of the table follow in a later part, drawn right below this one.
+    pub(crate) continues: bool,
+}
+
+#[derive(Debug, Clone)]
+struct Columns {
+    /// The column widths the top border draws.
+    widths: Vec<usize>,
+    /// Per column, its longest word.
+    longest_word: Vec<usize>,
+    /// Per column, its widest cell: a column narrower than this wraps.
+    widest: Vec<usize>,
+    /// The style of the top border's box chars.
+    border_style: Style,
+}
+
+impl Table {
+    /// The table `lines` render, all of it.
+    pub(crate) fn of(lines: &[Line<'_>], offsets: &[Vec<Option<usize>>]) -> Self {
+        Self { columns: Columns::of(lines, offsets), continues: false }
+    }
+}
+
+impl Columns {
+    fn of(lines: &[Line<'_>], offsets: &[Vec<Option<usize>>]) -> Option<Self> {
+        let parsed: Vec<TableLine> =
+            lines.iter().zip(offsets).map(|(line, map)| parse_table_line(line, map)).collect();
+        let Some(TableLine::Border(widths, _, border_style)) = parsed.first() else {
+            return None;
+        };
+        let mut longest_word = vec![0usize; widths.len()];
+        let mut widest = vec![0usize; widths.len()];
+        for line in &parsed {
+            let TableLine::Content(columns, _) = line else { continue };
+            // A `│` in cell text splits that line into more columns than the border has, and
+            // the surplus would be dropped. One unreadable line disqualifies the whole table.
+            if columns.len() != widths.len() {
+                return None;
+            }
+            for ((column, longest), wide) in columns.iter().zip(&mut longest_word).zip(&mut widest) {
+                *longest = (*longest).max(longest_word_width(column));
+                *wide = (*wide).max(cells_width(column));
+            }
+        }
+        Some(Self { widths: widths.clone(), longest_word, widest, border_style: *border_style })
+    }
+}
+
+/// Reflow `lines`, a rendered Unicode table or a part of one, to fit `width`, preserving
+/// cell boundaries and source offsets. Every part of `table` reflows the same, so its parts
+/// drawn one under the other show the whole table.
+pub(crate) fn wrap_table(
+    lines: &[Line<'_>],
+    offsets: &[Vec<Option<usize>>],
+    table: &Table,
+    width: usize,
+) -> Vec<Row> {
+    let Some(Columns { widths: original_widths, longest_word, widest, border_style }) = &table.columns else {
         return clip_table(lines, offsets, width);
     };
-    let (original_widths, border_style) = (original_widths.clone(), *border_style);
-
     // Below four cells per column the box itself is wider than the window; reflowing would
     // only draw a border the window cannot show. Clip, as the table was before it could reflow.
     if width < original_widths.len().saturating_mul(4).saturating_add(1) {
         return clip_table(lines, offsets, width);
     }
-
-    // A `│` in cell text splits that line into more columns than the border has, and the
-    // surplus would be dropped. One unreadable line disqualifies the whole block.
-    let ragged = parsed.iter().any(|line| match line {
-        TableLine::Content(columns, _) => columns.len() != original_widths.len(),
-        _ => false,
-    });
-    if ragged {
-        return clip_table(lines, offsets, width);
-    }
-
-    let mut longest_word = vec![0usize; original_widths.len()];
-    for line in &parsed {
-        if let TableLine::Content(columns, _) = line {
-            for (column, longest) in columns.iter().zip(longest_word.iter_mut()) {
-                *longest = (*longest).max(longest_word_width(column));
-            }
-        }
-    }
-    let column_widths = fit_table_columns(&original_widths, &longest_word, width.max(1));
-    // Wrap every cell exactly once; rendering and the "does anything wrap" question both
-    // read these pieces.
-    let wrapped: Vec<Option<Vec<Vec<Vec<Cell>>>>> = parsed
-        .iter()
-        .map(|line| match line {
-            TableLine::Content(columns, _) => Some(wrap_columns(columns, &column_widths)),
-            _ => None,
-        })
-        .collect();
-    let table_wraps = wrapped.iter().flatten().any(|columns| columns.iter().any(|pieces| pieces.len() > 1));
+    let parsed: Vec<TableLine> =
+        lines.iter().zip(offsets).map(|(line, map)| parse_table_line(line, map)).collect();
+    let column_widths = fit_table_columns(original_widths, longest_word, width.max(1));
+    let table_wraps = widest.iter().zip(&column_widths).any(|(wide, fitted)| wide > fitted);
 
     let mut out = Vec::new();
     for (index, parsed_line) in parsed.iter().enumerate() {
@@ -84,16 +115,19 @@ pub(crate) fn wrap_table(lines: &[Line<'_>], offsets: &[Vec<Option<usize>>], wid
             TableLine::Border(_, kind, style) => {
                 // A border the renderer left unstyled borrows the top border's style, so the
                 // box is drawn in one colour.
-                let style = if *style == Style::default() { border_style } else { *style };
+                let style = if *style == Style::default() { *border_style } else { *style };
                 out.push(render_table_border(&column_widths, *kind, style));
             }
-            TableLine::Content(_, line_border_style) => {
-                let columns = wrapped.get(index).and_then(Option::as_deref).unwrap_or(&[]);
-                out.extend(render_table_content(columns, &column_widths, *line_border_style, border_style));
+            TableLine::Content(columns, line_border_style) => {
+                let columns = wrap_columns(columns, &column_widths);
+                out.extend(render_table_content(&columns, &column_widths, *line_border_style, *border_style));
                 // Wrapped rows run together without a rule between them.
-                let next_is_content = matches!(parsed.get(index + 1), Some(TableLine::Content(..)));
+                let next_is_content = match parsed.get(index + 1) {
+                    Some(next) => matches!(next, TableLine::Content(..)),
+                    None => table.continues,
+                };
                 if table_wraps && next_is_content {
-                    out.push(render_table_border(&column_widths, TableBorder::Middle, border_style));
+                    out.push(render_table_border(&column_widths, TableBorder::Middle, *border_style));
                 }
             }
             TableLine::Other => {
@@ -317,6 +351,10 @@ mod tests {
     use super::*;
     use unicode_width::UnicodeWidthChar;
 
+    fn wrap_whole(lines: &[Line<'_>], offsets: &[Vec<Option<usize>>], width: usize) -> Vec<Row> {
+        wrap_table(lines, offsets, &Table::of(lines, offsets), width)
+    }
+
     fn plain(rows: &[Row]) -> Vec<String> {
         rows.iter().map(|r| r.line.to_string()).collect()
     }
@@ -369,14 +407,14 @@ mod tests {
         let offsets: Vec<Vec<Option<usize>>> =
             lines.iter().map(|line| (0..line.to_string().chars().count()).map(Some).collect()).collect();
         for width in 5..=16 {
-            let rows = wrap_table(&lines, &offsets, width);
+            let rows = wrap_whole(&lines, &offsets, width);
             assert_eq!(rows.len(), lines.len(), "width {width}: clipped, one row per line");
             assert!(
                 rows.iter().all(|row| row.cells.len() <= width),
                 "width {width}: no row wider than the window"
             );
         }
-        let rows = wrap_table(&lines, &offsets, 17);
+        let rows = wrap_whole(&lines, &offsets, 17);
         assert!(rows.iter().all(|row| row.cells.len() <= 17), "at four cells per column the box fits");
     }
 
@@ -420,7 +458,7 @@ mod tests {
             Line::from("└──────────────────────────────────┴──────────┴────────┘"),
         ];
         let (_, offsets) = unique_offsets(&lines);
-        let rendered = plain(&wrap_table(&lines, &offsets, 40)).join("\n");
+        let rendered = plain(&wrap_whole(&lines, &offsets, 40)).join("\n");
         for word in ["Owner", "platform", "medium", "Risk"] {
             assert!(rendered.contains(word), "{word} was split: {rendered}");
         }
@@ -438,7 +476,7 @@ mod tests {
             Line::from("└────────────┴──────────────┘"),
         ];
         let (_, offsets) = unique_offsets(&lines);
-        let rows = wrap_table(&lines, &offsets, 24);
+        let rows = wrap_whole(&lines, &offsets, 24);
         let rendered = plain(&rows).join("\n");
 
         assert!(rows.iter().all(|row| row.cells.len() <= 24));
@@ -459,7 +497,7 @@ mod tests {
             Line::from("└──────────────┴──────────────┴──────────────┘"),
         ];
         let (_, offsets) = unique_offsets(&lines);
-        let rows = wrap_table(&lines, &offsets, 13);
+        let rows = wrap_whole(&lines, &offsets, 13);
         let widths: Vec<usize> = rows.iter().map(|row| row.cells.len()).collect();
         assert!(widths.iter().all(|w| *w == widths[0]), "ragged table: {:?}", plain(&rows));
     }
@@ -476,7 +514,7 @@ mod tests {
             Line::from("└────────────┴──────────────┘"),
         ];
         let (_, offsets) = unique_offsets(&lines);
-        let rendered = plain(&wrap_table(&lines, &offsets, 60)).join("\n");
+        let rendered = plain(&wrap_whole(&lines, &offsets, 60)).join("\n");
         assert!(rendered.contains("│ a │ b      │ pipe inside  │"), "cell text was lost: {rendered}");
     }
 
@@ -492,7 +530,7 @@ mod tests {
             Line::from("└────────────┴──────────────┘"),
         ];
         let (_, offsets) = unique_offsets(&lines);
-        let rows = wrap_table(&lines, &offsets, 24);
+        let rows = wrap_whole(&lines, &offsets, 24);
         let clipped: Vec<String> = plain(&rows).into_iter().filter(|row| row.contains("CLIPME")).collect();
         assert_eq!(clipped.len(), 1, "the unreadable row was wrapped: {clipped:?}");
         let row = clipped.first().expect("one row");
@@ -513,7 +551,7 @@ mod tests {
             Line::from("└──────────────────────┴──────────────────────┘"),
         ];
         let (source, offsets) = unique_offsets(&lines);
-        let rows = wrap_table(&lines, &offsets, 30);
+        let rows = wrap_whole(&lines, &offsets, 30);
         assert!(rows.len() > lines.len(), "the fixture must actually wrap: {}", rows.len());
         assert_cells_name_their_char(&rows, &source);
     }
