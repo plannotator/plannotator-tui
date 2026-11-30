@@ -90,6 +90,10 @@ pub(crate) struct RenderedBlock {
     hangs: Vec<Hang>,
     /// A heading's level.
     heading: Option<u8>,
+    /// Drawn right under the block before it, with no gap row: an item of a tight list.
+    joined: bool,
+    /// The top-level Markdown block it is, or is an item of.
+    top: usize,
     /// A top-level code block's language and colours.
     code: Option<Code>,
     /// Fenced code inside a list or quote.
@@ -166,12 +170,17 @@ fn render_block(doc: &Document, index: usize) -> RenderedBlock {
             _ => None,
         },
         nested,
+        joined: doc.blocks.get(index).is_some_and(|b| b.joined),
+        top: doc.blocks.get(index).map_or(0, |b| b.top),
         rows: Vec::new(),
         first_row: 0,
     };
     match kind {
         BlockKind::List | BlockKind::BlockQuote => {
-            let syntax = Syntax::parse(source, base);
+            let mut syntax = Syntax::parse(source, base);
+            if let Some(&Opening::Number(number)) = opening {
+                syntax.number_first_item(number);
+            }
             let offsets = align(&plain, &syntax.aligned_source(source, base), base);
             let decorated = decorate::decorate(&syntax, source, base, text, offsets);
             let nested = nested::find(source, base);
@@ -302,17 +311,21 @@ impl DocLayout {
         self.place();
     }
 
-    /// Give each block its first row: one gap row apart, and more above a section heading.
+    /// Give each block its first row: one gap row apart unless joined to the one before, and
+    /// more above a section heading.
     fn place(&mut self) {
         let mut row = 0usize;
         for (index, block) in self.blocks.iter_mut().enumerate() {
+            if index > 0 && !block.joined {
+                row += BLOCK_GAP;
+            }
             if index > 0 && block.heading.is_some_and(|level| level <= 2) {
                 row += SECTION_GAP;
             }
             block.first_row = row;
-            row += block.rows.len() + BLOCK_GAP;
+            row += block.rows.len();
         }
-        self.total_rows = row.saturating_sub(BLOCK_GAP);
+        self.total_rows = row;
     }
 
     /// Which block owns a document row (gap rows belong to nobody).
@@ -372,17 +385,24 @@ impl DocLayout {
     }
 
     /// The rendered text under a source range, in the web client's form: rendered
-    /// characters whose source offset falls in `range`, blocks joined with no separator.
+    /// characters whose source offset falls in `range`, top-level blocks joined with no
+    /// separator.
     ///
     /// The renderer maps a soft line break to nothing, so a break inside a wrapping block
     /// is recovered from the source: when consecutive rendered characters skip over
     /// whitespace in the source, one space is emitted (the DOM renders a soft break as a
-    /// space). Code and tables keep their newlines.
+    /// space). Code and tables keep their newlines. Items of one top-level block are read
+    /// as one, so the text is the same whatever [`Blocks`](crate::doc::Blocks) cut them.
     pub(crate) fn rendered_in_range(&self, source: &str, range: &Range<usize>) -> String {
         let mut out = String::new();
+        let mut last_offset: Option<usize> = None;
+        let mut top = None;
         for block in &self.blocks {
             let break_char = if block.kind.preserves_columns() { '\n' } else { ' ' };
-            let mut last_offset: Option<usize> = None;
+            if top != Some(block.top) {
+                last_offset = None;
+                top = Some(block.top);
+            }
             let chars = block.text.lines.iter().zip(&block.offsets).flat_map(|(line, offsets)| {
                 line.spans.iter().flat_map(|s| s.content.chars()).zip(offsets.iter())
             });

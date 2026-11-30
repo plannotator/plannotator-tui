@@ -5,11 +5,11 @@
 use unicode_width::UnicodeWidthChar as _;
 
 use super::{BULLETS, QUOTE_BAR, RULE, TASK_DONE, TASK_OPEN};
-use crate::doc::Document;
+use crate::doc::{Blocks, Document};
 use crate::layout::DocLayout;
 
 fn layout(source: &str, width: usize) -> (Document, DocLayout) {
-    let doc = Document::parse(source.to_owned());
+    let doc = Document::parse_into(source.to_owned(), Blocks::Whole);
     let layout = DocLayout::build(&doc, width);
     (doc, layout)
 }

@@ -62,6 +62,10 @@ plannotator-tui --snapshot <file|folder> [cols rows scroll] [select-quote]   # o
 plannotator-tui herdr terminal [--lines N] --print     # the focused Herdr pane's recent output, as the review document
 ```
 
+These cut a document as `[ui] blocks = "items"` does, whatever the config says: each item of
+a list, quote or definition list is a block, so `--annotate-block` takes the index `--blocks`
+lists.
+
 ## Measured (Apple Silicon, release build)
 
 | corpus | blocks | rows | render + align | reflow on resize | row lookup |

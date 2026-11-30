@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) mod review;
 
+use crate::doc::Blocks;
 use crate::keys::Keymap;
 use crate::notes_rail::RailStart;
 use crate::theme::{Colors, ThemeSetting};
@@ -60,6 +61,9 @@ pub(crate) struct UiConfig {
     /// How the notes rail starts: `when-notes`, `shown` or `hidden`. A choice made with
     /// `toggle-notes` (`z`) is remembered and wins over it; see `notes_rail`.
     pub(crate) notes_rail: RailStart,
+    /// How much of a document is one block: `items` makes each item of a list or quote one,
+    /// `whole` keeps the whole list or quote one.
+    pub(crate) blocks: Blocks,
 }
 
 impl Default for UiConfig {
@@ -72,6 +76,7 @@ impl Default for UiConfig {
             copy_on_select: true,
             comment_width: 48,
             notes_rail: RailStart::default(),
+            blocks: Blocks::default(),
         }
     }
 }
@@ -442,6 +447,16 @@ mod tests {
         }
         let err = Config::parse("[ui]\nnotes_rail = \"off\"\n").expect_err("rejected");
         assert!(err.to_string().contains("off"), "{err}");
+    }
+
+    #[test]
+    fn blocks_are_items_unless_set_to_whole() {
+        assert_eq!(Config::default().ui.blocks, Blocks::Items);
+        for (text, blocks) in [("whole", Blocks::Whole), ("items", Blocks::Items)] {
+            let config = Config::parse(&format!("[ui]\nblocks = \"{text}\"\n")).expect("parses");
+            assert_eq!(config.ui.blocks, blocks);
+            assert_eq!(Config::parse(&config.to_toml().expect("serializes")).expect("parses"), config);
+        }
     }
 
     #[test]

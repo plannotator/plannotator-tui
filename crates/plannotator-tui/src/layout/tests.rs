@@ -52,6 +52,21 @@ fn rows(layout: &DocLayout, block: usize) -> Vec<String> {
     layout.blocks[block].rows.iter().map(|r| r.line.to_string()).collect()
 }
 
+/// Every document row as drawn, gap rows empty.
+fn screen(layout: &DocLayout) -> Vec<String> {
+    (0..layout.total_rows).map(|r| layout.row(r).map_or(String::new(), |row| row.line.to_string())).collect()
+}
+
+/// A tight list's items read as one list, each its own block; a list written `1.` on every
+/// item still counts up.
+#[test]
+fn items_of_a_tight_list_sit_row_after_row_and_keep_their_numbers() {
+    let doc = Document::parse_into("1. a\n1. b\n1. c\n\n- d\n\n- e\n".to_owned(), crate::doc::Blocks::Items);
+    let layout = DocLayout::build(&doc, 40);
+    assert_eq!(layout.blocks.len(), 5);
+    assert_eq!(screen(&layout), ["1. a", "2. b", "3. c", "", "∙ d", "", "∙ e"]);
+}
+
 const RUST: &str = "Intro.\n\n```rust\nfn main() {\n    let n = 42; // answer\n}\n```\n\nAfter.\n";
 
 #[test]
@@ -166,8 +181,9 @@ fn a_title_has_a_rule_under_it_and_sections_get_room_above() {
 
 #[test]
 fn a_definition_list_indents_its_definitions_under_their_terms() {
-    let doc = Document::parse(
+    let doc = Document::parse_into(
         "Term\n: A definition long enough to wrap onto a second row.\n\nOther\n: Short.\n".to_owned(),
+        crate::doc::Blocks::Whole,
     );
     assert_eq!(doc.blocks[0].kind, BlockKind::DefinitionList);
     let layout = DocLayout::build(&doc, 30);
@@ -266,7 +282,7 @@ const NESTED: &str = "- Step one:\n\n  ```rust\n  let n = 42; // answer\n  ```\n
 /// indent or the quote bar, colours when drawn, and its cells still map to the code.
 #[test]
 fn code_inside_a_list_or_quote_gets_the_bar_and_colours_without_fences() {
-    let doc = Document::parse(NESTED.to_owned());
+    let doc = Document::parse_into(NESTED.to_owned(), crate::doc::Blocks::Whole);
     let layout = DocLayout::build(&doc, 40);
     assert_eq!(
         rows(&layout, 0),

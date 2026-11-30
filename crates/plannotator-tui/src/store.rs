@@ -214,7 +214,7 @@ impl Store {
         kind: Kind,
         body: String,
     ) -> Result<()> {
-        let block = doc.block_containing(range.start);
+        let block = doc.top_block_containing(range.start);
         let source_range = plannotator_tui_schema::SourceRange {
             start: range.start,
             end: range.end,
@@ -293,7 +293,7 @@ impl Store {
         self.resolved = self
             .annotations
             .iter()
-            .map(|a| resolve(&a.anchor, &doc.source, |o| doc.block_containing(o)))
+            .map(|a| resolve(&a.anchor, &doc.source, |o| doc.top_block_containing(o)))
             .collect();
     }
 

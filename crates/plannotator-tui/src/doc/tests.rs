@@ -1,0 +1,181 @@
+#![allow(clippy::expect_used, clippy::indexing_slicing, reason = "tests assert by panicking")]
+
+use super::*;
+
+#[test]
+fn splits_top_level_blocks_with_ranges() {
+    let src = "# Title\n\nPara one\nstill one.\n\n- a\n- b\n\n```rs\nfn x() {}\n```\n\n---\n";
+    let doc = Document::parse_into(src.to_owned(), Blocks::Whole);
+    let kinds: Vec<_> = doc.blocks.iter().map(|b| b.kind).collect();
+    assert_eq!(
+        kinds,
+        [BlockKind::Heading, BlockKind::Paragraph, BlockKind::List, BlockKind::CodeBlock, BlockKind::Rule]
+    );
+    assert_eq!(doc.block_text(0), "# Title");
+    assert_eq!(doc.block_text(1), "Para one\nstill one.");
+    assert_eq!(doc.block_text(3), "```rs\nfn x() {}\n```");
+}
+
+#[test]
+fn front_matter_is_dropped_and_a_whole_list_is_one_block() {
+    let doc = Document::parse_into("---\ntitle: X\n---\n\n- a\n  - nested\n- b\n".to_owned(), Blocks::Whole);
+    assert_eq!(doc.blocks.len(), 1);
+    assert_eq!(doc.blocks.first().map(|b| b.kind), Some(BlockKind::List));
+}
+
+fn texts(doc: &Document) -> Vec<&str> {
+    (0..doc.blocks.len()).map(|i| doc.block_text(i)).collect()
+}
+
+fn items(source: &str) -> Document {
+    Document::parse_into(source.to_owned(), Blocks::Items)
+}
+
+#[test]
+fn each_item_of_a_top_level_list_is_a_block_and_keeps_its_nested_list() {
+    let doc = items("Intro.\n\n- a\n  - nested\n- b\n\n1. x\n1. y\n\n- loose\n\n- items\n");
+    assert_eq!(texts(&doc), ["Intro.", "- a\n  - nested", "- b", "1. x", "1. y", "- loose", "- items"]);
+    let kinds: Vec<_> = doc.blocks.iter().map(|b| b.kind).collect();
+    assert_eq!(kinds[1..], [BlockKind::List; 6]);
+    let joined: Vec<_> = doc.blocks.iter().map(|b| b.joined).collect();
+    assert_eq!(joined, [false, false, true, false, true, false, false]);
+    let tops: Vec<_> = doc.blocks.iter().map(|b| b.top).collect();
+    assert_eq!(tops, [0, 1, 1, 2, 2, 3, 3]);
+    let numbers: Vec<_> = doc.blocks[3..5].iter().map(|b| b.opening.clone()).collect();
+    assert_eq!(numbers, [Opening::Number(1), Opening::Number(2)]);
+}
+
+#[test]
+fn a_quote_splits_into_its_blocks_and_a_definition_list_into_its_terms() {
+    let doc = items("> one\n> two\n>\n> - a\n> - b\n\nTerm\n: one\n: two\n\nOther\n: three\n");
+    assert_eq!(texts(&doc), ["> one\n> two", "> - a\n> - b", "Term\n: one\n: two", "Other\n: three"]);
+    let kinds: Vec<_> = doc.blocks.iter().map(|b| b.kind).collect();
+    assert_eq!(
+        kinds,
+        [BlockKind::BlockQuote, BlockKind::BlockQuote, BlockKind::DefinitionList, BlockKind::DefinitionList]
+    );
+    assert!(doc.blocks.iter().all(|b| !b.joined), "a blank line sets each apart");
+}
+
+/// An item ends where the next begins, without the blank `>` lines between them.
+#[test]
+fn a_list_in_a_quote_ends_before_the_blank_line_after_it() {
+    let doc = items("> - a\n> - b\n>\n> para\n\n> 1. a\n> 2. b\n>\n> > q\n");
+    assert_eq!(texts(&doc), ["> - a\n> - b", "> para", "> 1. a\n> 2. b", "> > q"]);
+    let ends: Vec<_> = doc.blocks.windows(2).map(|w| w[0].range.end <= w[1].range.start).collect();
+    assert_eq!(ends, [true; 3], "blocks never overlap");
+}
+
+/// A line of only `>` that is code stays in its item.
+#[test]
+fn an_item_keeps_code_that_ends_in_a_line_of_only_a_quote_mark() {
+    assert_eq!(texts(&items("- a\n\n      code\n      >\n- b\n")), ["- a\n\n      code\n      >", "- b"]);
+    assert_eq!(texts(&items("- ```\n  >\n- b\n")), ["- ```\n  >", "- b"]);
+    assert_eq!(texts(&items(">     code\n>     >\n>\n> para\n")), [">     code\n>     >", "> para"]);
+}
+
+/// Only a tight list's items sit row after row; whole, a quote or a loose list keeps a
+/// row between its blocks even where the source has no blank line.
+#[test]
+fn only_the_items_of_a_tight_list_are_joined() {
+    let loose = items("- a\n\n  ```\n  x\n  ```\n- b\n");
+    assert_eq!(texts(&loose), ["- a\n\n  ```\n  x\n  ```", "- b"]);
+    assert!(loose.blocks.iter().all(|b| !b.joined));
+    let quote = items("> # H\n> text\n");
+    assert_eq!(texts(&quote), ["> # H", "> text"]);
+    assert!(quote.blocks.iter().all(|b| !b.joined));
+    for loose in ["- # A\n\n- # B\n", "- ```\n  x\n  ```\n\n- ```\n  y\n  ```\n"] {
+        assert!(items(loose).blocks.iter().all(|b| !b.joined), "{loose:?}");
+    }
+    let tight = items("- a\n  more\n- b\n");
+    let joined: Vec<_> = tight.blocks.iter().map(|b| b.joined).collect();
+    assert_eq!(joined, [false, true]);
+}
+
+#[test]
+fn a_list_of_one_item_stays_as_it_is() {
+    let source = "- only\n  more\n";
+    let doc = items(source);
+    assert_eq!(texts(&doc), ["- only\n  more"]);
+    assert_eq!(doc.blocks[0].opening, Opening::Plain);
+}
+
+/// Annotations keep the top-level block as their hint, so the setting never moves it.
+#[test]
+fn the_top_level_block_of_an_offset_is_the_same_cut_or_whole() {
+    let source = "- a\n- b\n\n> c\n>\n> d\n\nPara";
+    let (cut, whole) = (items(source), Document::parse_into(source.to_owned(), Blocks::Whole));
+    assert_eq!(cut.blocks.len(), 5);
+    for offset in 0..source.len() {
+        assert_eq!(cut.top_block_containing(offset), whole.top_block_containing(offset), "at {offset}");
+    }
+    assert_eq!(cut.top_block_containing(source.find('b').expect("b")), Some(0));
+    assert_eq!(cut.top_block_containing(source.find("\n>\n").expect("gap") + 1), Some(1));
+    assert_eq!(cut.top_block_containing(source.find("Para").expect("para")), Some(2));
+    assert_eq!(cut.top_block_containing(source.find("\n\n").expect("blank")), None);
+}
+
+/// Issue #162: a pair of rules mid-document is two rules, not front matter.
+#[test]
+fn rule_pair_mid_document_keeps_the_text_between() {
+    let src = "# Title\n\nIntro paragraph.\n\n---\n**Draft**\n\nThis paragraph is not shown.\n\n- neither is this list\n\n---\n\nClosing paragraph.\n";
+    let doc = Document::parse(src.to_owned());
+    assert_eq!(
+        texts(&doc),
+        [
+            "# Title",
+            "Intro paragraph.",
+            "---",
+            "**Draft**",
+            "This paragraph is not shown.",
+            "- neither is this list",
+            "---",
+            "Closing paragraph."
+        ]
+    );
+}
+
+#[test]
+fn front_matter_at_the_top_is_dropped_and_later_rules_stay() {
+    let src = "---\ntitle: X\n---\n# Heading\n\n---\nkept: yes\n---\n";
+    let doc = Document::parse(src.to_owned());
+    assert_eq!(texts(&doc), ["# Heading", "---", "kept: yes\n---"]);
+    let kinds: Vec<_> = doc.blocks.iter().map(|b| b.kind).collect();
+    assert_eq!(kinds, [BlockKind::Heading, BlockKind::Rule, BlockKind::Heading]);
+    // Ranges index the whole source, front matter included.
+    assert_eq!(doc.blocks.first().map(|b| b.range.clone()), Some(17..26));
+    assert_eq!(src.find("# Heading"), Some(17));
+    assert_eq!(doc.block_containing(3), None);
+}
+
+#[test]
+fn unclosed_rule_at_the_top_is_content() {
+    let doc = Document::parse("---\ntitle: X\n\nBody.\n".to_owned());
+    assert_eq!(texts(&doc), ["---", "title: X", "Body."]);
+    // A blank second line is not front matter either, and does not move it further down.
+    let doc = Document::parse("---\n\nBody.\n\n---\nmiddle\n---\n".to_owned());
+    assert_eq!(texts(&doc), ["---", "Body.", "---", "middle\n---"]);
+}
+
+#[test]
+fn rule_under_a_paragraph_is_a_setext_heading() {
+    let doc = Document::parse("Intro\n---\nbody\n\nMore\n---\n".to_owned());
+    assert_eq!(texts(&doc), ["Intro\n---", "body", "More\n---"]);
+    let kinds: Vec<_> = doc.blocks.iter().map(|b| b.kind).collect();
+    assert_eq!(kinds, [BlockKind::Heading, BlockKind::Paragraph, BlockKind::Heading]);
+}
+
+#[test]
+fn an_agent_message_has_no_front_matter() {
+    let text = "---\ntitle: X\n---\nReply.\n";
+    let message = |provenance| DocumentSource::new(text.to_owned(), "m", true, provenance);
+    let reply = Document::of(&message(Provenance::AgentMessage {
+        host: "claude-code".into(),
+        session: None,
+        message_id: None,
+    }));
+    assert_eq!(texts(&reply), ["---", "title: X\n---", "Reply."]);
+    assert_eq!(texts(&Document::of(&message(Provenance::Stdin))), ["---", "title: X\n---", "Reply."]);
+    let file = Document::of(&DocumentSource::file("a.md".into(), text.to_owned()));
+    assert_eq!(texts(&file), ["Reply."]);
+}
