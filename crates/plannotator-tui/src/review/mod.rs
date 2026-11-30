@@ -647,6 +647,9 @@ pub(crate) fn nothing_to_review(repo: &Repo, capture: &Capture) -> Option<String
         Scope::Unstaged => "unstaged changes".to_owned(),
         Scope::Branch { base } => format!("changes since {base}"),
         Scope::Commit { sha } => format!("changes in commit {}", sha.get(..7).unwrap_or(sha)),
+        Scope::Range { from, to } => {
+            format!("changes in commits {}..{}", from.get(..7).unwrap_or(from), to.get(..7).unwrap_or(to))
+        }
         Scope::PullRequest { url, .. } => return Some(format!("No changes in {url}")),
     };
     Some(format!("No {what} in {name}"))

@@ -91,14 +91,14 @@ impl Source for GitSource {
 pub(super) enum Job {
     List { skip: usize, count: usize },
     Size { row: usize, scope: Scope },
-    Capture { row: usize, scope: Scope },
+    Capture { scope: Scope },
 }
 
 /// Its answer, with the round of asking (`generation`) it belongs to.
 pub(super) enum Done {
     List { generation: u64, skip: usize, listing: Result<Listing, String> },
     Size { generation: u64, row: usize, size: Result<Size, String> },
-    Capture { generation: u64, row: usize, captured: Box<Result<(Repo, Capture), String>> },
+    Capture { generation: u64, scope: Scope, captured: Box<Result<(Repo, Capture), String>> },
 }
 
 /// Jobs running at once, whatever they are: each runs one git command at a time, so this is
@@ -187,8 +187,9 @@ impl Work {
                     Done::List { generation, skip, listing: source.list(skip, count) }
                 }
                 Job::Size { row, scope } => Done::Size { generation, row, size: source.size(&scope) },
-                Job::Capture { row, scope } => {
-                    Done::Capture { generation, row, captured: Box::new(source.capture(&scope)) }
+                Job::Capture { scope } => {
+                    let captured = Box::new(source.capture(&scope));
+                    Done::Capture { generation, scope, captured }
                 }
             });
             // Ended before the answer, so the picker that wakes finds the room.

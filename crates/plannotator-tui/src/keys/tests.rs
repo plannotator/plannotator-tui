@@ -393,3 +393,24 @@ fn post_to_github_is_ctrl_g_in_the_code_review_and_yields_to_an_older_config_tha
     let keymap = parse("send = [\"ctrl+g\"]\n").expect("loads");
     assert_eq!(keymap.action(&ctrl_g, REVIEW_GLOBAL), Some(Send), "the user's meaning stays");
 }
+
+#[test]
+fn mark_commit_is_space_in_the_change_picker_only_and_yields_to_an_older_config_that_gave_it_away() {
+    let space = press(KeyCode::Char(' '), KeyModifiers::NONE);
+    let keymap = Keymap::default();
+    assert_eq!(keymap.action(&space, PICK_CHANGES), Some(MarkCommit));
+    assert_eq!(keymap.hint(MarkCommit), "space");
+    assert_eq!(keymap.action(&space, REVIEW_GLOBAL), None, "nowhere else");
+    // (config, `mark-commit`)
+    let table = [
+        ("", "space"),
+        ("confirm = [\"Enter\", \"Space\"]\n", ""),
+        ("mark-commit = [\"m\"]\n", "m"),
+        ("mark-commit = []\n", ""),
+    ];
+    for (config, key) in table {
+        let keymap = parse(config).unwrap_or_else(|err| panic!("{config:?} loads: {err}"));
+        assert_eq!(keymap.check(), Ok(()), "{config:?}");
+        assert_eq!(keymap.hint(MarkCommit), key, "mark-commit in {config:?}");
+    }
+}

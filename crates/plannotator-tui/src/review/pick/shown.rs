@@ -272,7 +272,7 @@ impl Screen {
         let (project, owner) = self.capture.record_owner();
         let title = match &self.capture.pull {
             Some(pull) => format!("PR #{}", pull.view.number),
-            None => self.capture.scope.title(),
+            None => self.capture.title(),
         };
         Left { scope: self.capture.scope.clone(), title, project, owner }
     }

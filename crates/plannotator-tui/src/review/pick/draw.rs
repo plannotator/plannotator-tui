@@ -1,8 +1,10 @@
 //! Drawing the picker: the whole screen when it opens on its own, a box over the review
 //! otherwise. Each row is its title, then its size, age, author and badges in columns that
 //! line up down the list; a narrow terminal drops the author first, then the age, then the
-//! file count, then the badges, and the title is cut with `…` last.
+//! file count, then the badges, and the title is cut with `…` last. Once a commit is marked,
+//! a column before the titles shows the marks (`●`) and the rows between them (`│`).
 
+use plannotator_tui_review::Scope;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Style, Stylize as _};
@@ -23,6 +25,9 @@ const BOX_MAX_WIDTH: u16 = 110;
 const TITLE_MIN: usize = 24;
 /// The widest an author's name is shown.
 const AUTHOR_MAX: usize = 16;
+/// The cursor's column before each row's title, and the marks' after it once there are any.
+const CURSOR: usize = 2;
+const MARK: usize = 2;
 const GAP: usize = 2;
 
 /// Which of a row's columns are drawn, and how wide each is.
@@ -122,6 +127,7 @@ impl Picker {
         let back = if self.over.is_some() { self.keys.labelled(Action::Back, "back") } else { None };
         [
             self.keys.labelled(Action::Confirm, "open"),
+            self.keys.labelled(Action::MarkCommit, "mark"),
             self.keys.labelled(Action::Reload, "reload"),
             back,
             self.keys.labelled(Action::Help, "keys"),
@@ -132,10 +138,11 @@ impl Picker {
         .collect()
     }
 
-    /// What happened, else what the picker knows about the repository as a whole: a clean
-    /// tree points at the commits, and only a repository with none says there is nothing.
+    /// What happened, else what Enter opens once commits are marked, else what the picker
+    /// knows about the repository as a whole: a clean tree points at the commits, and only a
+    /// repository with none says there is nothing.
     fn footer_text(&self) -> Option<String> {
-        self.status.clone().or_else(|| {
+        self.status.clone().or_else(|| self.marked_text()).or_else(|| {
             self.nothing_to_review().then(|| {
                 if self.has_commits() {
                     "No uncommitted changes \u{b7} pick a commit below".to_owned()
@@ -144,6 +151,25 @@ impl Picker {
                 }
             })
         })
+    }
+
+    /// With commits marked, what Enter opens: `3 commits 1a2b3c4..9f8e7d6 · enter reviews them
+    /// as one · esc clears the marks`, or with one mark, that commit.
+    fn marked_text(&self) -> Option<String> {
+        let (first, _) = self.marks.span(&self.rows)?;
+        let parts = match self.marks.range(&self.rows) {
+            Some((Scope::Range { from, to }, count)) => vec![
+                Some(format!("{count} commits {}..{}", short(&from), short(&to))),
+                self.keys.labelled(Action::Confirm, "reviews them as one"),
+            ],
+            _ => vec![
+                Some(format!("{} marked", self.rows.get(first).map(Row::name).unwrap_or_default())),
+                self.keys.labelled(Action::Confirm, "reviews it"),
+                self.keys.labelled(Action::MarkCommit, "on another commit marks a range"),
+            ],
+        };
+        let esc = self.keys.labelled(Action::Back, "clears the marks");
+        Some(parts.into_iter().chain([esc]).flatten().collect::<Vec<_>>().join(" \u{b7} "))
     }
 
     fn draw_rows(&mut self, frame: &mut Frame, list: Rect) {
@@ -204,7 +230,7 @@ impl Picker {
             Some(stat @ Stat::Files { .. }) => stat.text(false).width(),
             _ => 0,
         }));
-        let title_room = |c: Columns| width.saturating_sub(2 + c.width());
+        let title_room = |c: Columns| width.saturating_sub(self.prefix_width() + c.width());
         let steps = [
             full,
             Columns { author: 0, ..full },
@@ -218,6 +244,11 @@ impl Picker {
             (None, title) => title.width(),
         });
         Columns { title: titles.min(title_room(chosen)), ..chosen }
+    }
+
+    /// The cells before a row's title: the cursor's, and the marks' once there are any.
+    fn prefix_width(&self) -> usize {
+        if self.marks.is_empty() { CURSOR } else { CURSOR + MARK }
     }
 
     /// `open` on the row the review shows, `2 unsent` where notes wait to be sent.
@@ -245,6 +276,16 @@ impl Picker {
         let quiet = |style: Style| if empty && !selected { style.dim() } else { style };
         let mut spans: Vec<(String, Style)> =
             vec![(if selected { "\u{25b8} " } else { "  " }.to_owned(), Style::new())];
+        if !self.marks.is_empty() {
+            let mark = if self.marks.has(row) {
+                "\u{25cf} "
+            } else if self.marks.covers(&self.rows, index) {
+                "\u{2502} "
+            } else {
+                "  "
+            };
+            spans.push((mark.to_owned(), Style::new().fg(p.accent).bold()));
+        }
         let title_width = c.title;
         let (sha, title) = row.title();
         let title_style = match row.kind {
@@ -338,7 +379,12 @@ impl Picker {
             (key(&[Action::Down, Action::Up]), "next / previous row"),
             (key(&[Action::Top, Action::Bottom]), "first / last row"),
             (key(&[Action::PageDown, Action::PageUp]), "a page down / up"),
-            (key(&[Action::Confirm]), "review it; on more\u{2026}, list older commits"),
+            (
+                key(&[Action::Confirm]),
+                "review it, or the marked commits; on more\u{2026}, list older commits",
+            ),
+            (key(&[Action::MarkCommit]), "mark a commit or unmark it; two marks make a range"),
+            (key(&[Action::Back]), "clear the marks"),
             ("click".to_owned(), "review the row; the wheel scrolls"),
             (key(&[Action::Reload]), "list the commits and count the changes again"),
             // On the startup picker there is no review to go back to.
@@ -377,6 +423,11 @@ impl Picker {
         frame.render_widget(boxed, rect);
         frame.render_widget(Paragraph::new(lines), inner);
     }
+}
+
+/// A commit's short id.
+fn short(sha: &str) -> &str {
+    sha.get(..7).unwrap_or(sha)
 }
 
 /// The present, in seconds since the epoch.

@@ -7,11 +7,13 @@
 //! | Unstaged | index vs working tree, untracked included | `git diff` on a temp index |
 //! | Branch | merge-base(base, HEAD) vs working tree, untracked included | `git diff <merge-base>` on a temp index |
 //! | Commit | first parent vs commit | `git diff <sha>^ <sha>` |
+//! | Range | first parent of the oldest vs the newest | `git diff <from>^ <to>` |
 //! | Pull request | merge-base(base, head) vs head | `gh pr view`, `git fetch`, `git diff <merge-base> <head>` |
 //!
 //! Untracked files are marked intent-to-add in a temporary copy of the index
 //! (`GIT_INDEX_FILE`); the real index is never written. With no HEAD yet (a new repo) the
-//! empty tree stands in for it, as for a root commit's parent.
+//! empty tree stands in for it, as for a root commit's parent (a commit's, or a range's
+//! oldest).
 //!
 //! A pull request ([`Repo::pull_request`]) is looked up with `gh pr view` and its head
 //! fetched with `git fetch <remote> refs/pull/<n>/head` into a private ref,
@@ -156,6 +158,9 @@ pub struct Capture {
     pub new: SideSource,
     /// A commit review's subject line, for the feedback's `**Diff:**` line.
     pub commit_subject: Option<String>,
+    /// A range review's number of commits: those its newest reaches and its oldest's parent
+    /// does not.
+    pub commits: Option<usize>,
     /// A pull request review's PR.
     pub pull: Option<PullRequest>,
 }
@@ -266,6 +271,7 @@ impl Repo {
             old: SideSource::Rev(merge_base.clone()),
             new: SideSource::Rev(head.clone()),
             commit_subject: None,
+            commits: None,
             pull: Some(PullRequest { view, head, merge_base, clone }),
         })
     }
@@ -348,6 +354,10 @@ impl Repo {
             Scope::Commit { sha } => Some(self.subject(sha)?),
             _ => None,
         };
+        let commits = match scope {
+            Scope::Range { from, to } => Some(self.count_range(from, to)?),
+            _ => None,
+        };
         let files = patch::parse(&String::from_utf8_lossy(&patch));
         Ok(Capture {
             scope: scope.clone(),
@@ -358,6 +368,7 @@ impl Repo {
             old,
             new,
             commit_subject,
+            commits,
             pull: None,
         })
     }
@@ -404,6 +415,11 @@ impl Repo {
                 let patch = Self::diff(git::command(&self.root), extra, &[&parent, sha], limit)?;
                 (SideSource::Rev(parent), SideSource::Rev(sha.clone()), patch)
             }
+            Scope::Range { from, to } => {
+                let base = self.range_base(from, to)?;
+                let patch = Self::diff(git::command(&self.root), extra, &[&base, to], limit)?;
+                (SideSource::Rev(base), SideSource::Rev(to.clone()), patch)
+            }
             Scope::PullRequest { url, .. } => return Err(Error::NotAPull { text: url.clone() }),
         })
     }
@@ -438,6 +454,46 @@ impl Repo {
         let mut cmd = git::command(&self.root);
         cmd.args(["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")]);
         git::run_text(cmd, "rev-parse --verify")
+    }
+
+    /// The side a range's diff starts from: the first parent of `from`, or the empty tree when
+    /// `from` is a root commit. Both ends must still be here (not rebased or pruned away), and
+    /// `from` must come before `to` on one line of history.
+    fn range_base(&self, from: &str, to: &str) -> Result<String> {
+        for sha in [from, to] {
+            self.commit(sha).map_err(|_| Error::Git {
+                command: "rev-parse".into(),
+                detail: format!("commit {} is no longer in this repository", short(sha)),
+            })?;
+        }
+        let mut cmd = git::command(&self.root);
+        cmd.args(["merge-base", "--is-ancestor", from, to]);
+        if !git::succeeds(cmd)? {
+            return Err(Error::Git {
+                command: "merge-base --is-ancestor".into(),
+                detail: format!("{} does not come before {} in the history", short(from), short(to)),
+            });
+        }
+        match self.commit(&format!("{from}^")) {
+            Ok(parent) => Ok(parent),
+            Err(_) => self.empty_tree(),
+        }
+    }
+
+    /// How many commits a range holds: `git rev-list --count <to> ^<from>^`, or every commit
+    /// `to` reaches when `from` is a root commit.
+    fn count_range(&self, from: &str, to: &str) -> Result<usize> {
+        let mut cmd = git::command(&self.root);
+        cmd.args(["rev-list", "--count", "--end-of-options", to]);
+        if let Ok(parent) = self.commit(&format!("{from}^")) {
+            cmd.arg(format!("^{parent}"));
+        }
+        cmd.arg("--");
+        let count = git::run_text(cmd, "rev-list --count")?;
+        count.parse().map_err(|_| Error::Git {
+            command: "rev-list --count".into(),
+            detail: format!("not a count: {count}"),
+        })
     }
 
     fn head_or_empty_tree(&self) -> Result<String> {
@@ -483,6 +539,25 @@ impl Capture {
 
     pub fn is_empty(&self) -> bool {
         self.patch.is_empty()
+    }
+
+    /// The header's name for what is reviewed: the scope's ([`Scope::title`]), or for a range
+    /// its count and both ends, `3 commits 1a2b3c4..9f8e7d6`.
+    pub fn title(&self) -> String {
+        match (&self.scope, self.commits) {
+            (Scope::Range { from, to }, Some(n)) => {
+                format!("{} {}..{}", crate::scope::commit_count(n), short(from), short(to))
+            }
+            _ => self.scope.title(),
+        }
+    }
+
+    /// The feedback's `**Diff:**` line ([`Scope::describe`]), with a range's count.
+    pub fn describe(&self) -> String {
+        match &self.scope {
+            Scope::Range { from, to } => crate::scope::describe_range(from, to, self.commits),
+            scope => scope.describe(self.commit_subject.as_deref()),
+        }
     }
 
     pub fn patch_bytes(&self) -> usize {

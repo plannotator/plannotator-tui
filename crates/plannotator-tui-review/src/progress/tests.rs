@@ -350,6 +350,7 @@ fn pull_request_marks_live_in_this_apps_own_folder() {
         old: crate::SideSource::Rev("a".into()),
         new: crate::SideSource::Rev("b".into()),
         commit_subject: None,
+        commits: None,
         pull: None,
     };
     let progress = Progress::open(&capture, &data, true);
