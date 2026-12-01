@@ -177,10 +177,12 @@ impl Shown {
         Ok(())
     }
 
-    pub(crate) fn after_draw(&mut self) {
+    /// True when the keys already waiting should be dropped ([`Screen::after_draw`]).
+    pub(crate) fn after_draw(&mut self) -> bool {
         if let Some(screen) = &mut self.screen {
-            screen.after_draw();
+            return screen.after_draw();
         }
+        false
     }
 
     pub(crate) fn held_at_edge(&self) -> bool {
@@ -270,7 +272,7 @@ impl Screen {
         let (project, owner) = self.capture.record_owner();
         let title = match &self.capture.pull {
             Some(pull) => format!("PR #{}", pull.view.number),
-            None => self.capture.scope.title(),
+            None => self.capture.title(),
         };
         Left { scope: self.capture.scope.clone(), title, project, owner }
     }

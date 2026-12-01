@@ -18,8 +18,11 @@ pub(super) enum Kind {
     Item {
         /// The `-`, `*`, `+` or `12.` that opens the item.
         marker: Range<usize>,
-        /// The item's number in an ordered list.
+        /// The item's number in an ordered list, as the renderer writes it.
         number: Option<u64>,
+        /// The number drawn for it: its number, unless the block is an item cut out of a
+        /// longer list.
+        shown: Option<u64>,
         /// The `[ ]` box and whether it is checked.
         task: Option<(Range<usize>, bool)>,
         /// Lists open around the item, counting its own.
@@ -72,10 +75,15 @@ impl Syntax {
                         *next += 1;
                         *next - 1
                     });
-                    let marker = marker_len(source, local, number.is_some());
+                    // An item after a blank line in an indented list starts at its line, before
+                    // the spaces in front of its marker, or at the blank line, before a tab.
+                    let rest = source.get(local..).unwrap_or_default();
+                    let indent = rest.len() - rest.trim_start_matches([' ', '\t', '\n', '\r']).len();
+                    let marker = range.start + indent;
                     Kind::Item {
-                        marker: range.start..range.start + marker,
+                        marker: marker..marker + marker_len(source, local + indent, number.is_some()),
                         number,
+                        shown: number,
                         task: None,
                         depth: lists.len(),
                     }
@@ -116,6 +124,18 @@ impl Syntax {
             syntax.containers.push(Container { range, kind, parent });
         }
         syntax
+    }
+
+    /// Draw `number` for the block's first item, an item of an ordered list on its own: its
+    /// marker alone may say otherwise (`1.` on every item).
+    pub(crate) fn number_first_item(&mut self, number: u64) {
+        let first = self.containers.iter_mut().find_map(|container| match &mut container.kind {
+            Kind::Item { shown: Some(shown), depth: 1, .. } => Some(shown),
+            _ => None,
+        });
+        if let Some(shown) = first {
+            *shown = number;
+        }
     }
 
     /// Whether `offset` is inside text, code, HTML or math.

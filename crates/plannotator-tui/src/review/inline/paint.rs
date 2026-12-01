@@ -15,10 +15,11 @@ use crate::keys::Action;
 use crate::review::Screen;
 use crate::theme::palette;
 
-/// How a box looks: its note sent or not, the cursor on it or not.
+/// How a box looks: its note sent or not, posted to GitHub or not, the cursor on it or not.
 #[derive(Debug, Clone, Copy)]
 struct Look {
     sent: bool,
+    posted: bool,
     cursor: bool,
 }
 
@@ -51,7 +52,7 @@ impl Screen {
                     rect,
                     area.clipped_top,
                     card,
-                    Look { sent: false, cursor: area.cursor },
+                    Look { sent: false, posted: false, cursor: area.cursor },
                     Some(&again),
                 );
                 self.geometry.boxes.push((rect, area.id));
@@ -67,7 +68,11 @@ impl Screen {
             if editing == Some(note.id.as_str()) {
                 blank(frame.buffer_mut(), rect);
             } else {
-                let look = Look { sent: !self.store.is_pending(note), cursor: area.cursor };
+                let look = Look {
+                    sent: !self.store.is_pending(note),
+                    posted: self.store.is_posted(note),
+                    cursor: area.cursor,
+                };
                 let card = self.inline.card(area.id, note, width);
                 let bottom = card.more.then_some(more.as_str());
                 paint(frame.buffer_mut(), rect, area.clipped_top, card, look, bottom);
@@ -103,6 +108,9 @@ fn paint(buf: &mut Buffer, rect: Rect, clipped_top: u16, card: &Card, look: Look
     }
     if look.sent {
         title.push(Span::styled(" \u{b7} sent", Style::new().fg(Color::DarkGray)));
+    }
+    if look.posted {
+        title.push(Span::styled(" \u{b7} posted", Style::new().fg(colour)));
     }
     title.push(Span::raw(" "));
     let mut block = Block::new()

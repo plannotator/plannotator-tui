@@ -103,12 +103,16 @@ impl App {
             }
             (None, line) => {
                 let at = line.and_then(|line| line_start(source, line)).unwrap_or(0);
-                let block = self
-                    .open
-                    .doc
+                let doc = &self.open.doc;
+                // A line between two items is in their list: the note goes on its first item.
+                let block = doc
                     .block_containing(at)
-                    .or_else(|| (!self.open.doc.blocks.is_empty()).then_some(0));
-                match block.and_then(|block| self.open.doc.blocks.get(block)) {
+                    .or_else(|| {
+                        doc.top_block_containing(at)
+                            .and_then(|top| doc.blocks.iter().position(|b| b.top == top))
+                    })
+                    .or_else(|| (!doc.blocks.is_empty()).then_some(0));
+                match block.and_then(|block| doc.blocks.get(block)) {
                     Some(block) => block.range.clone(),
                     None => return link::error("quote_not_found", "the document is empty"),
                 }

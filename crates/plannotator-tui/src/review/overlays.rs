@@ -13,6 +13,9 @@ use crate::keys::Action;
 use crate::theme::palette;
 use crate::ui::hints;
 
+/// The key help's row for `M` and `ctrl+g`.
+const CHANGE_AND_POST: &str = "comment on the whole change / post the notes to the PR on GitHub";
+
 impl Screen {
     pub(super) fn draw_menu(&mut self, frame: &mut Frame, cursor: usize) {
         let area = frame.area();
@@ -22,6 +25,7 @@ impl Screen {
             .map(|row| {
                 let label = match row {
                     MenuRow::ChangeComment => "Comment on the whole change".to_owned(),
+                    MenuRow::PostToGithub => self.post_menu_label(),
                     MenuRow::ResendAll => {
                         format!("Resend all \u{b7} {} notes", self.store.annotations().len())
                     }
@@ -82,10 +86,10 @@ impl Screen {
                     (key(&[Action::ToggleNotes]), "hide the notes, or show them again"),
                     (key(&[Action::Send]), "send new and edited notes"),
                     (key(&[Action::SendAndClose]), "send and close"),
-                    (key(&[Action::ChangeComment]), "comment on the whole change"),
+                    (key(&[Action::ChangeComment, Action::PostToGithub]), CHANGE_AND_POST),
                     (
                         key(&[Action::ReviewMenu, Action::UndoFinish]),
-                        "review menu: comment, resend, finish / undo a finish or a removal",
+                        "review menu: comment, post, resend, finish / undo a finish or a removal",
                     ),
                     (key(&[Action::PickTarget]), "choose the agent Send goes to"),
                     (

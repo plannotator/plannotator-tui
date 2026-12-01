@@ -22,12 +22,15 @@
 //! - [`pick`]: the change picker (`p`, `review --pick`): what to review, and switching to it.
 //! - [`watch`]: noticing that the diff changed on disk, for the footer.
 //! - [`whole`]: the whole-file view (`o`, `O`), a second diffs-rs engine.
+//! - [`post`]: posting the notes to the pull request on GitHub, after a summary
+//!   ([`post_view`] draws it).
 //! - [`cli`]: `plannotator-tui review [--staged | --unstaged | --base REF | --commit SHA | PR |
 //!   --pick] [DIR]`.
 //!
 //! A pull request review (`PR` is a GitHub link, `N` or `#N`) fetches the PR with the
 //! person's `gh` login into their clone or a cache repository ([`capture`]), and sends to the
-//! agent as any review does. Nothing is posted to GitHub.
+//! agent as any review does. It can also post the notes to the PR as one GitHub review
+//! ([`post`]), only after the person confirms a summary of what it posts.
 
 mod ask;
 pub(crate) mod cli;
@@ -49,6 +52,8 @@ mod notes;
 mod overlays;
 mod pi;
 pub(crate) mod pick;
+mod post;
+mod post_view;
 mod rail;
 pub(crate) mod scope;
 mod send;
@@ -115,6 +120,8 @@ enum Mode {
     Kinds(usize),
     /// The diff settings menu, with its highlighted row.
     Settings(usize),
+    /// The summary before a post to GitHub.
+    Post(post::Confirm),
 }
 
 /// Which pane keys go to.
@@ -245,6 +252,8 @@ pub(crate) struct Screen {
     ask: ask::Ask,
     /// The other reviews this session showed, for the notes left unsent on them.
     switched: pick::shown::Switched,
+    /// A `gh` call for the post summary under way: the PR check, or the post.
+    post_job: Option<post::Job>,
     quit: bool,
 }
 
@@ -338,6 +347,7 @@ impl Screen {
             pick_request: false,
             ask: ask::Ask::default(),
             switched: pick::shown::Switched::default(),
+            post_job: None,
             quit: false,
         };
         screen.notes_rail.settle(!screen.store.annotations().is_empty());
@@ -447,6 +457,7 @@ impl Screen {
         changed |= self.take_attributes()?;
         changed |= self.poll_pi();
         changed |= self.poll_search()?;
+        changed |= self.poll_post();
         let typing = matches!(self.mode, Mode::Compose(_))
             || self.last_key.is_some_and(|at| at.elapsed() < watch::QUIET_AFTER_KEY);
         changed |= self.watch.poll(&self.repo, &self.capture.scope, !typing);
@@ -463,11 +474,14 @@ impl Screen {
         Ok(changed || self.diff.needs_draw() || whole_draw)
     }
 
-    pub(crate) fn after_draw(&mut self) {
+    /// After a frame. True when the keys already waiting should be dropped: the post
+    /// summary just came on screen, and they were typed before it.
+    pub(crate) fn after_draw(&mut self) -> bool {
         self.diff.after_draw();
         if let Some(whole) = &mut self.whole {
             whole.after_draw();
         }
+        self.post_shown()
     }
 
     /// Stop the viewer's workers. Call it once the loop ends, so their errors are reported.
@@ -640,6 +654,9 @@ pub(crate) fn nothing_to_review(repo: &Repo, capture: &Capture) -> Option<String
         Scope::Unstaged => "unstaged changes".to_owned(),
         Scope::Branch { base } => format!("changes since {base}"),
         Scope::Commit { sha } => format!("changes in commit {}", sha.get(..7).unwrap_or(sha)),
+        Scope::Range { from, to } => {
+            format!("changes in commits {}..{}", from.get(..7).unwrap_or(from), to.get(..7).unwrap_or(to))
+        }
         Scope::PullRequest { url, .. } => return Some(format!("No changes in {url}")),
     };
     Some(format!("No {what} in {name}"))

@@ -18,18 +18,20 @@ use crate::ui::compose::{self, ComposeAction};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum MenuRow {
     ChangeComment,
+    PostToGithub,
     ResendAll,
     Finish,
     Undo,
 }
 
-pub(super) const MENU: [MenuRow; 4] =
-    [MenuRow::ChangeComment, MenuRow::ResendAll, MenuRow::Finish, MenuRow::Undo];
+pub(super) const MENU: [MenuRow; 5] =
+    [MenuRow::ChangeComment, MenuRow::PostToGithub, MenuRow::ResendAll, MenuRow::Finish, MenuRow::Undo];
 
 impl MenuRow {
     pub(super) fn binding(self) -> Action {
         match self {
             Self::ChangeComment => Action::ChangeComment,
+            Self::PostToGithub => Action::PostToGithub,
             Self::ResendAll => Action::ResendAll,
             Self::Finish => Action::FinishReview,
             Self::Undo => Action::UndoFinish,
@@ -191,6 +193,10 @@ impl Screen {
             Mode::Pick(pick) => self.pick_key(key, pick),
             Mode::FilterFiles => self.filter_key(key),
             Mode::Kinds(cursor) => self.kinds_key(key, cursor),
+            Mode::Post(confirm) => {
+                self.post_key(key, confirm);
+                Ok(())
+            }
             Mode::Help => {
                 let room = self.help_room.get();
                 match self.keys.action(&key, keys::HELP) {
@@ -240,6 +246,7 @@ impl Screen {
             Some(Action::FinishReview) => return self.run_menu(MenuRow::Finish),
             Some(Action::UndoFinish) => return self.run_menu(MenuRow::Undo),
             Some(Action::ChangeComment) => return self.run_menu(MenuRow::ChangeComment),
+            Some(Action::PostToGithub) => return self.run_menu(MenuRow::PostToGithub),
             Some(Action::Reload) => return self.reload(),
             Some(Action::PickTarget) => {
                 self.picker = AgentPicker::open(&self.reach, &self.real_root());
@@ -345,8 +352,8 @@ impl Screen {
             Action::PageUp => Command::PageUp,
             Action::Top => Command::FirstSource,
             Action::Bottom => Command::LastSource,
-            Action::NextHunk => Command::NextHunk,
-            Action::PreviousHunk => Command::PreviousHunk,
+            Action::NextHunk => return self.diff.step_hunk(true),
+            Action::PreviousHunk => return self.diff.step_hunk(false),
             Action::NextFile => return self.step_file(true),
             Action::PreviousFile => return self.step_file(false),
             Action::ToggleLayout => {
@@ -377,8 +384,14 @@ impl Screen {
         self.diff.run(command)
     }
 
-    /// `h`/`l`: the old or the new side of the line under the cursor.
+    /// `h`/`l`: the old or the new side of the line under the cursor. A new file has no old
+    /// side and a deleted file no new one: the cursor stays, and the footer says so.
     fn go_to_side(&mut self, side: Side) -> Result<()> {
+        if self.diff.lacks_side(side) {
+            let name = if side == Side::Old { "old" } else { "new" };
+            self.status = Some(format!("this file has no {name} side"));
+            return Ok(());
+        }
         if self.diff.cursor_side()?.is_some_and(|now| now != side) {
             self.diff.run(Command::SwitchSide)?;
         }
@@ -425,6 +438,7 @@ impl Screen {
         self.mode = Mode::Browse;
         match row {
             MenuRow::ChangeComment => self.start_change_comment(),
+            MenuRow::PostToGithub => self.open_post(),
             MenuRow::ResendAll => self.send(true),
             MenuRow::Finish => self.finish(),
             MenuRow::Undo => return self.undo_finish(),

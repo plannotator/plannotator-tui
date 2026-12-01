@@ -7,7 +7,7 @@
 use plannotator_tui_schema::Kind;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent};
 
-use super::review_test_support::{draw, file_app, folder_app, press};
+use super::review_test_support::{draw, file_app, folder_app, press, whole_list_note_app};
 use super::{App, Focus};
 use crate::notes_rail::{NotesRail, RailStart};
 
@@ -200,5 +200,70 @@ fn a_rail_left_open_still_waits_for_a_documents_first_note() {
     let noted = draw(&mut app, 120, 20);
     assert!(noted.contains("the first note"), "the rail comes with the first note:\n{noted}");
     assert_eq!(app.geometry.doc.width, 120 - 2 - 1 - rail(120));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The border colour of the one note bubble, drawn with block `block` selected.
+fn border(app: &mut App, block: usize) -> ratatui::style::Color {
+    app.select_block(block);
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 20)).expect("terminal");
+    terminal.draw(|frame| app.draw(frame)).expect("draw");
+    let [(rect, _)] = app.geometry.bubbles.as_slice() else { panic!("one bubble") };
+    terminal.backend().buffer().cell((rect.x, rect.y)).expect("corner").fg
+}
+
+/// A note made on a whole list is on each of its items: its bubble lights up from any of
+/// them, and `x` on any of them clears it.
+#[test]
+fn a_note_on_a_whole_list_is_lit_and_cleared_from_any_item() {
+    let (root, mut app) = whole_list_note_app("rail-whole-list");
+    let lit = border(&mut app, 1);
+    assert_ne!(lit, ratatui::style::Color::DarkGray, "lit from the first item");
+    assert_eq!(border(&mut app, 0), ratatui::style::Color::DarkGray, "not from the paragraph before");
+    assert_eq!(border(&mut app, 4), ratatui::style::Color::DarkGray, "not from the paragraph after");
+    for block in [2, 3] {
+        assert_eq!(border(&mut app, block), lit, "lit from {:?}", app.open.doc.block_text(block));
+    }
+
+    app.select_block(2);
+    press(&mut app, 'x');
+    assert_eq!(app.status.as_deref(), Some("removed 1 annotation(s) on block"));
+    assert!(app.open.store.placed().is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// With `tables = "split"`, a note made on the whole table is on each of its rows: its
+/// bubble lights up from any of them, the image key finds it, and `x` clears it.
+#[test]
+fn a_note_on_a_whole_table_is_on_each_row_when_tables_are_split() {
+    let (root, mut app, _) = file_app("rail-whole-table");
+    let table = "| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |";
+    std::fs::write(root.join("docs/a.md"), format!("Intro\n\n{table}\n\nAfter\n")).expect("document");
+    super::review_test_support::reopen(&mut app);
+    app.add_quote_annotation(table, Kind::Comment, "on the table".to_owned()).expect("note");
+    // Cut the same file into rows, as `[ui.blocks] tables = "split"` opens it.
+    let rows = crate::doc::Blocks { tables: crate::doc::Cut::Split, ..crate::doc::Blocks::default() };
+    app.open.doc = crate::doc::Document::parse_into(app.open.doc.source.clone(), rows);
+    app.open.layout = crate::layout::DocLayout::build(&app.open.doc, 100);
+    app.open.store.resolve_all(&app.open.doc);
+    let texts: Vec<_> = (0..app.open.doc.blocks.len()).map(|b| app.open.doc.block_text(b)).collect();
+    assert_eq!(texts, ["Intro", "| a | b |", "| 1 | 2 |", "| 3 | 4 |", "After"]);
+    let id = app.open.store.placed().first().map(|p| p.annotation.id.clone()).expect("the note");
+
+    let lit = border(&mut app, 1);
+    assert_ne!(lit, ratatui::style::Color::DarkGray, "lit from the header");
+    assert_eq!(border(&mut app, 0), ratatui::style::Color::DarkGray, "not from the paragraph before");
+    assert_eq!(border(&mut app, 4), ratatui::style::Color::DarkGray, "not from the paragraph after");
+    for block in [2, 3] {
+        assert_eq!(border(&mut app, block), lit, "lit from {:?}", app.open.doc.block_text(block));
+        press(&mut app, 'I');
+        assert_eq!(app.mode, super::Mode::AttachImage(id.clone()), "image key from row {block}");
+        app.handle_event(&Event::Key(KeyEvent::from(KeyCode::Esc))).expect("esc");
+    }
+
+    app.select_block(3);
+    press(&mut app, 'x');
+    assert_eq!(app.status.as_deref(), Some("removed 1 annotation(s) on block"));
+    assert!(app.open.store.placed().is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }

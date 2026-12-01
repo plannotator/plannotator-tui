@@ -637,6 +637,7 @@ pub(crate) fn with_terminal<T>(
         crate::theme::resolve(|key| std::env::var(key).ok(), config.ui.theme, crate::theme::detect)?,
         &config.colors,
     );
+    crate::doc::install(config.ui.blocks);
     let mut terminal = ratatui::init();
     // From here a code review's git runs in the background, off the terminal.
     plannotator_tui_review::children::screen_taken(true);

@@ -42,7 +42,7 @@ fn repo(fixture: &Fixture) -> Repo {
 }
 
 /// The picker on its own, as `review --pick` opens it.
-fn picking(fixture: &Fixture) -> Shown {
+pub(super) fn picking(fixture: &Fixture) -> Shown {
     Shown::start(Start::Pick(repo(fixture)), opener(fixture)).expect("picker")
 }
 
@@ -57,7 +57,7 @@ fn reviewing(fixture: &Fixture) -> Shown {
     shown
 }
 
-fn draw(shown: &mut Shown, cols: u16, rows: u16) -> Vec<String> {
+pub(super) fn draw(shown: &mut Shown, cols: u16, rows: u16) -> Vec<String> {
     let mut terminal = Terminal::new(TestBackend::new(cols, rows)).expect("terminal");
     let mut drawn = Ok(());
     terminal.draw(|f| drawn = shown.draw(f)).expect("draw");
@@ -69,18 +69,18 @@ fn draw(shown: &mut Shown, cols: u16, rows: u16) -> Vec<String> {
         .collect()
 }
 
-fn press(shown: &mut Shown, code: KeyCode) {
+pub(super) fn press(shown: &mut Shown, code: KeyCode) {
     shown.handle_event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE))).expect("key");
 }
 
-fn keys(shown: &mut Shown, text: &str) {
+pub(super) fn keys(shown: &mut Shown, text: &str) {
     for c in text.chars() {
         press(shown, KeyCode::Char(c));
     }
 }
 
 /// Tick and draw until every row's size is known and nothing is being opened.
-fn settle(shown: &mut Shown, cols: u16, rows: u16) -> Vec<String> {
+pub(super) fn settle(shown: &mut Shown, cols: u16, rows: u16) -> Vec<String> {
     let started = Instant::now();
     loop {
         shown.tick().expect("tick");
@@ -88,6 +88,7 @@ fn settle(shown: &mut Shown, cols: u16, rows: u16) -> Vec<String> {
         let Some(picker) = shown.picker_mut() else { return drawn };
         let busy = !picker.listed
             || picker.opening.is_some()
+            || picker.counting.is_some()
             || picker.more == super::More::Loading
             || picker
                 .rows
@@ -106,7 +107,7 @@ fn settle(shown: &mut Shown, cols: u16, rows: u16) -> Vec<String> {
 }
 
 /// Tick until the picker has closed (a review opened) or `give_up` passes.
-fn until_open(shown: &mut Shown) {
+pub(super) fn until_open(shown: &mut Shown) {
     let started = Instant::now();
     while shown.picker_mut().is_some_and(|p| p.opening.is_some()) {
         shown.tick().expect("tick");
@@ -116,17 +117,17 @@ fn until_open(shown: &mut Shown) {
     shown.tick().expect("tick");
 }
 
-fn row_with<'a>(rows: &'a [String], needle: &str) -> &'a str {
+pub(super) fn row_with<'a>(rows: &'a [String], needle: &str) -> &'a str {
     crate::review::tests::row_with(rows, needle)
 }
 
-fn position(rows: &[String], needle: &str) -> usize {
+pub(super) fn position(rows: &[String], needle: &str) -> usize {
     rows.iter()
         .position(|r| r.contains(needle))
         .unwrap_or_else(|| panic!("no {needle:?}:\n{}", rows.join("\n")))
 }
 
-fn commit(fixture: &Fixture, message: &str) {
+pub(super) fn commit(fixture: &Fixture, message: &str) {
     fixture.git(&["add", "-A"]);
     fixture.git(&["-c", "user.name=Ada", "-c", "user.email=a@example.com", "commit", "-qm", message]);
 }
@@ -352,6 +353,9 @@ impl Source for Gated {
             None => self.inner.capture(scope),
         }
     }
+    fn count(&self, from: &str, to: &str) -> Result<usize, String> {
+        self.inner.count(from, to)
+    }
 }
 
 fn gated(fixture: &Fixture, capture_error: Option<&str>) -> (Shown, Arc<(Mutex<bool>, Condvar)>) {
@@ -473,6 +477,9 @@ impl Source for Counting {
     }
     fn capture(&self, scope: &Scope) -> Result<(Repo, Capture), String> {
         self.call(|| self.inner.capture(scope))
+    }
+    fn count(&self, from: &str, to: &str) -> Result<usize, String> {
+        self.call(|| self.inner.count(from, to))
     }
 }
 

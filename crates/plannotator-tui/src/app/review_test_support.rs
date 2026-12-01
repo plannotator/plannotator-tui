@@ -131,6 +131,22 @@ pub(super) fn draw(app: &mut App, width: u16, height: u16) -> String {
         .join("\n")
 }
 
+/// `file_app` with a list between two paragraphs (blocks `Intro`, `- alpha`, `- beta`,
+/// `- gamma`, `After`) and a note on the whole list, as 0.14.0 made them before each item
+/// was a block.
+pub(super) fn whole_list_note_app(tag: &str) -> (PathBuf, App) {
+    let (root, mut app, _) = file_app(tag);
+    std::fs::write(root.join("docs/a.md"), "Intro\n\n- alpha\n- beta\n- gamma\n\nAfter\n").expect("document");
+    reopen(&mut app);
+    app.add_quote_annotation(
+        "- alpha\n- beta\n- gamma",
+        plannotator_tui_schema::Kind::Comment,
+        "on the list".into(),
+    )
+    .expect("note");
+    (root, app)
+}
+
 pub(super) fn reopen(app: &mut App) {
     let Provenance::File { path } = &app.open.source.provenance else { return };
     app.open = Open::new(read_file(path).expect("read"), 100, &app.data_dir, &app.project).expect("reopen");

@@ -134,6 +134,11 @@ pub(crate) enum Action {
     /// Pick what the code review shows: uncommitted, unstaged or staged changes, the branch,
     /// or one of the recent commits.
     PickChanges,
+    /// Post the notes to the pull request on GitHub as one review, after a summary.
+    PostToGithub,
+    /// Mark the commit under the change picker's cursor, or unmark it: Enter then reviews
+    /// the commits from the first mark to the last as one review.
+    MarkCommit,
     /// Ask the agent about the selected lines: the question goes to it as Send goes, and its
     /// answer shows in a box under the lines.
     Ask,
@@ -146,7 +151,9 @@ use Action::{
     Reload, Remove, RemoveImage, ResendAll, ReviewMenu, Right, Send, SendAndClose, ToggleHidden, ToggleTree,
     Top, UndoFinish, Up, Visual, VisualLine, WordBack, WordEnd, WordForward, Yes,
 };
-use Action::{Ask, DiffSettings, PickChanges, SplitLeft, SplitRight, ToggleWhitespace};
+use Action::{
+    Ask, DiffSettings, MarkCommit, PickChanges, PostToGithub, SplitLeft, SplitRight, ToggleWhitespace,
+};
 use Action::{
     ChangeComment, FileComment, Help, NextFile, NextHunk, NextMatch, NextUnviewed, PreviousFile,
     PreviousHunk, PreviousMatch, PreviousUnviewed, Search, Suggest, ToggleFiles, ToggleLayout, ToggleViewed,
@@ -237,6 +244,7 @@ pub(crate) const REVIEW_GLOBAL: &[Action] = &[
     FinishReview,
     UndoFinish,
     ChangeComment,
+    PostToGithub,
     Reload,
     PickTarget,
     Help,
@@ -313,14 +321,42 @@ pub(crate) const FILES: &[Action] = &[
 pub(crate) const KINDS: &[Action] = &[Down, Up, Confirm, Back, FilterKinds, Interrupt];
 /// The code review's notes rail.
 pub(crate) const NOTES: &[Action] = &[Down, Up, Confirm, Edit, Remove, Back];
-pub(crate) const REVIEW_MENU: &[Action] =
-    &[Down, Up, Confirm, Back, ReviewMenu, Interrupt, ChangeComment, ResendAll, FinishReview, UndoFinish];
+pub(crate) const REVIEW_MENU: &[Action] = &[
+    Down,
+    Up,
+    Confirm,
+    Back,
+    ReviewMenu,
+    Interrupt,
+    ChangeComment,
+    PostToGithub,
+    ResendAll,
+    FinishReview,
+    UndoFinish,
+];
+/// The summary before a post to GitHub: `left`/`right` choose the verdict, `confirm` posts,
+/// `back` cancels.
+pub(crate) const POST_REVIEW: &[Action] = &[Left, Right, Confirm, Back, Interrupt];
 /// The code review's diff settings: up and down pick a setting, left and right change it,
 /// Enter (and Space) moves it on; the settings key again closes the menu.
 pub(crate) const SETTINGS: &[Action] = &[Down, Up, Left, Right, Confirm, Back, DiffSettings, Interrupt];
 /// The change picker (`pick-changes`, or `review --pick`): `pick-changes` again closes it.
-pub(crate) const PICK_CHANGES: &[Action] =
-    &[Down, Up, PageDown, PageUp, Top, Bottom, Confirm, Back, Reload, Help, PickChanges, Quit, Interrupt];
+pub(crate) const PICK_CHANGES: &[Action] = &[
+    Down,
+    Up,
+    PageDown,
+    PageUp,
+    Top,
+    Bottom,
+    Confirm,
+    Back,
+    Reload,
+    Help,
+    PickChanges,
+    MarkCommit,
+    Quit,
+    Interrupt,
+];
 /// The code review's key help: the motions scroll it when it does not fit; the rest close it.
 pub(crate) const HELP: &[Action] = &[Back, Help, Quit, Interrupt, Down, Up, PageDown, PageUp];
 
@@ -343,13 +379,14 @@ const SHARED: &[&[&[Action]]] = &[
     &[REVIEW_GLOBAL, FILES],
     &[KINDS],
     &[REVIEW_MENU],
+    &[POST_REVIEW],
     &[SETTINGS],
     &[PICK_CHANGES],
     &[HELP],
 ];
 
 /// Named keys, spelled as the config file writes them.
-const NAMED: [(&str, KeyCode); 13] = [
+const NAMED: [(&str, KeyCode); 14] = [
     ("Up", KeyCode::Up),
     ("Down", KeyCode::Down),
     ("Left", KeyCode::Left),
@@ -363,6 +400,7 @@ const NAMED: [(&str, KeyCode); 13] = [
     ("Tab", KeyCode::Tab),
     ("Delete", KeyCode::Delete),
     ("Backspace", KeyCode::Backspace),
+    ("Space", KeyCode::Char(' ')),
 ];
 
 /// One binding: a character or a named key, optionally with Ctrl.
@@ -401,10 +439,10 @@ impl Key {
         self.code == code && if self.ctrl { key.modifiers == KeyModifiers::CONTROL } else { !held_ctrl }
     }
 
-    /// How the in-app hints spell the key: `j`, `G`, `enter`, `ctrl+d`.
+    /// How the in-app hints spell the key: `j`, `G`, `enter`, `space`, `ctrl+d`.
     fn hint(self) -> String {
         match self.code {
-            KeyCode::Char(_) => self.to_string(),
+            KeyCode::Char(c) if c != ' ' => self.to_string(),
             _ => self.to_string().to_lowercase(),
         }
     }
@@ -546,16 +584,22 @@ const DEFAULTS: &[(Action, &[Key])] = &[
     (SplitLeft, &[ch('(')]),
     (SplitRight, &[ch(')')]),
     (PickChanges, &[ch('p')]),
+    // G for GitHub; free in every code review context.
+    (PostToGithub, &[ctrl('g')]),
+    (MarkCommit, &[ch(' ')]),
     (Ask, &[ch('a')]),
 ];
 
 /// Actions added after configs were written: `approve` (live only in a gated review), `copy`
 /// (on a waiting selection), `word-end`, `visual-line`, the code review's own, the reading
-/// column's, `toggle-notes` and search. The newest come first (`ask`, then
-/// `pick-changes`, then `toggle-whitespace`, then `diff-settings`, `split-left` and
-/// `split-right`, then `copy-lines`), so they yield a key before an older action does.
+/// column's, `toggle-notes` and search. The newest come first (`ask`, then `mark-commit`, then
+/// `post-to-github`, then `pick-changes`, then `toggle-whitespace`, then `diff-settings`,
+/// `split-left` and `split-right`, then `copy-lines`), so they yield a key before an older
+/// action does.
 const LATE: &[Action] = &[
     Ask,
+    MarkCommit,
+    PostToGithub,
     PickChanges,
     ToggleWhitespace,
     DiffSettings,
@@ -804,6 +848,8 @@ impl Action {
             Self::SplitLeft => "split-left",
             Self::SplitRight => "split-right",
             Self::PickChanges => "pick-changes",
+            Self::PostToGithub => "post-to-github",
+            Self::MarkCommit => "mark-commit",
             Self::Ask => "ask",
         }
     }

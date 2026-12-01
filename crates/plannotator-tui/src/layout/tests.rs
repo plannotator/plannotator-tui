@@ -52,6 +52,242 @@ fn rows(layout: &DocLayout, block: usize) -> Vec<String> {
     layout.blocks[block].rows.iter().map(|r| r.line.to_string()).collect()
 }
 
+/// Every document row as drawn, gap rows empty.
+fn screen(layout: &DocLayout) -> Vec<String> {
+    (0..layout.total_rows).map(|r| layout.row(r).map_or(String::new(), |row| row.line.to_string())).collect()
+}
+
+/// A list's items read as one list, each its own block, tight or loose: the whole list
+/// draws no row between items either. A list written `1.` on every item still counts up.
+#[test]
+fn items_of_a_list_sit_row_after_row_and_keep_their_numbers() {
+    let doc = Document::parse_into("1. a\n1. b\n1. c\n\n- d\n\n- e\n".to_owned(), crate::doc::Blocks::SPLIT);
+    let layout = DocLayout::build(&doc, 40);
+    assert_eq!(layout.blocks.len(), 5);
+    assert_eq!(screen(&layout), ["1. a", "2. b", "3. c", "", "∙ d", "∙ e"]);
+}
+
+/// Every document row as drawn, colours included, with the source byte of each cell; a gap
+/// row is an empty line with no cells.
+fn drawn(layout: &DocLayout) -> Vec<(Line<'static>, Vec<Option<usize>>)> {
+    (0..layout.total_rows)
+        .map(|r| match layout.row(r) {
+            Some(row) => (layout.drawn_line(r).expect("a row").into_owned(), row.cells.clone()),
+            None => (Line::default(), Vec::new()),
+        })
+        .collect()
+}
+
+/// Cut into items by default, lists and definition lists draw exactly as they do whole: the
+/// same rows, gap rows included, the same styles, the same source under every cell.
+#[test]
+fn split_lists_and_definition_lists_draw_row_for_row_as_whole_ones() {
+    let documents = [
+        "Intro\n\n- a\n- b\n- c\n\nAfter\n",
+        "Intro\n\n- a\n\n- b\n\n- c\n\nAfter\n",
+        "- a first item long enough to wrap\n\n  and its second paragraph\n- b\n\n- c\n",
+        "- a\n  ```rs\n  let x = 1;\n  ```\n- b\n",
+        "- a\n\n  ```\n  x\n  ```\n\n- b\n\nAfter\n",
+        "- a\n- b\n  ```rust\n  let n = 42;\n  ```\n\nAfter\n",
+        "- a\n\n  | x | y |\n  |---|---|\n  | 1 | 2 |\n- b\n",
+        "- a\n\n  <div>block</div>\n\n- b\n",
+        "- a\n  - a1\n    - a11\n  - a2\n- b\n  1. b1\n  2. b2\n",
+        "1. one\n1. two\n1. three\n\nText.\n\n9. nine\n10. ten\n11. eleven, wrapped at a narrow width\n",
+        "- [ ] open\n- [x] done\n  - [ ] sub\n\n1. [x] first\n2. [ ] second\n",
+        "Intro\n\nTerm\n: def one\n\nTerm2\n: def two, long enough to wrap at a narrow width\n: another\n",
+        "> - a\n> - b\n>\n> para\n\n- after the quote\n- and more\n",
+        // A block right under an item's first line, in a loose list and in a tight one: drawn
+        // alone, the item is a list of its own, which must be as loose as the list it is in.
+        "- a\n  > q\n  > r\n\n- b\n",
+        "- a\n  | x | y |\n  |---|---|\n  | 1 | 2 |\n\n- b\n",
+        "- a\n  <div>block</div>\n\n- b\n",
+        "- a\n  ```\n  x\n  ```\n\n- b\n",
+        "- a\n  - n1\n  - n2\n\n- b\n",
+        "- a\n  > q\n  > r\n- b\n",
+        "- a\n  | x | y |\n  |---|---|\n  | 1 | 2 |\n- b\n",
+        "- a\n  <div>block</div>\n- b\n",
+        "- a\n  ```\n  x\n  ```\n- b\n",
+        "- a\n  - n1\n  - n2\n- b\n",
+        // Loose for another item's sake, the last item, other markers, ordered lists.
+        "- a\n  > q\n- b\n\n  second paragraph of b\n",
+        "- a\n\n- b\n  > q\n",
+        "* a\n  > q\n\n* b\n\nText.\n\n+ a\n  > q\n\n+ b\n",
+        "1. a\n   > q\n\n2. b\n\nText.\n\n3) a\n   ```\n   x\n   ```\n\n4) b\n",
+        "1. a\n1. b\n   > q\n\n1. c\n",
+        // Indented items, and a definition list right above a paragraph.
+        "   - a\n     > q\n\n   - b\n     > r\n",
+        "Term\n: a\n\nTerm2\n: b\n\nAfter\n",
+    ];
+    for source in documents {
+        let split = Document::parse_into(source.to_owned(), crate::doc::Blocks::default());
+        let whole = Document::parse_into(source.to_owned(), crate::doc::Blocks::WHOLE);
+        assert!(split.blocks.len() > whole.blocks.len(), "{source:?} is not split");
+        for width in [40, 12] {
+            let (split, whole) = (DocLayout::build(&split, width), DocLayout::build(&whole, width));
+            assert_eq!(drawn(&split), drawn(&whole), "{source:?} at {width} columns");
+        }
+    }
+}
+
+/// A whole list indented under the margin draws and reads its later items as the split one
+/// does: a bullet, not the marker as written.
+#[test]
+fn an_indented_loose_list_draws_its_items_whole_as_it_does_split() {
+    let source = "   - a\n     > q\n\n   - b\n     > r";
+    let item = source.find("- b").expect("b")..source.len();
+    let mut seen = Vec::new();
+    for blocks in [crate::doc::Blocks::WHOLE, crate::doc::Blocks::SPLIT] {
+        let doc = Document::parse_into(source.to_owned(), blocks);
+        let layout = DocLayout::build(&doc, 40);
+        let ranges: Vec<_> = doc.blocks.iter().map(|b| b.range.clone()).collect();
+        let text = layout.rendered_in_range(source, &item);
+        seen.push((screen(&layout), text, ranges));
+    }
+    let lines = |screen: &[String]| screen.iter().filter(|r| !r.is_empty()).cloned().collect::<Vec<_>>();
+    assert_eq!(lines(&seen[0].0), lines(&seen[1].0), "{seen:?}");
+    assert!(seen[0].0.contains(&"∙ b".to_owned()), "{seen:?}");
+    assert_eq!((seen[0].1.as_str(), seen[1].1.as_str()), ("b r", "b r"), "{seen:?}");
+}
+
+/// Items indented by a tab, or empty, in a loose list draw their bullets, whole and split.
+#[test]
+fn tab_indented_and_empty_items_of_a_loose_list_draw_their_bullets() {
+    for (source, bullets) in [
+        ("- x\n\n\t- a\n\n\t- b", &["∙ x", "◦ a", "◦ b"][..]),
+        ("  -\n\n  - b\n\n  -\n", &["∙", "∙ b", "∙"][..]),
+    ] {
+        for blocks in [crate::doc::Blocks::WHOLE, crate::doc::Blocks::SPLIT] {
+            let doc = Document::parse_into(source.to_owned(), blocks);
+            let drawn = screen(&DocLayout::build(&doc, 40));
+            let rows: Vec<_> = drawn.iter().map(|r| r.trim()).filter(|r| !r.is_empty()).collect();
+            assert_eq!(rows, bullets, "{source:?} cut {blocks:?}: {drawn:?}");
+        }
+    }
+}
+
+/// A definition whose link is defined at its end draws the link, whole and split.
+#[test]
+fn a_link_defined_at_the_end_of_a_definition_draws_as_a_link() {
+    let source = "Term\n: see [x][r]\n\n  [r]: http://x\n\nAfter";
+    for blocks in [crate::doc::Blocks::WHOLE, crate::doc::Blocks::SPLIT] {
+        let doc = Document::parse_into(source.to_owned(), blocks);
+        let layout = DocLayout::build(&doc, 40);
+        let text = layout.rendered_in_range(source, &(0..source.len()));
+        assert!(text.starts_with("Term see x ") && !text.contains('['), "{blocks:?}: {text:?}");
+    }
+}
+
+/// Over documents of every kind, whole and split, blocks come in source order and never
+/// overlap, and every cell drawn with a source byte shows one inside its own block.
+#[test]
+fn blocks_never_overlap_and_each_draws_only_its_own_source() {
+    let documents = [
+        "Term\n: a\n\nTerm2\n: b\n\nAfter",
+        "Term\n: a\n\nAfter\n",
+        "A\n: a\nB\n: b\n\nAfter\n\nMore\n",
+        "Term\n: see [x][r]\n\n  [r]: http://x\n\nAfter",
+        "Term\n:\n\nAfter",
+        "Term\n: a\n\n  >\n\nAfter",
+        "Term\n: a\n\n  - b\n  -\n\nAfter",
+        "- x\n\n\t- a\n\n\t- b",
+        "  -\n\n  - b\n\n  -\n",
+        "Intro\n\nTerm\n: one\n: two\n\nOther\n: three\n\n> q\n",
+        "   - a\n     > q\n\n   - b\n     > r",
+        "Intro\n\n- a\n- b\n- c\n\nAfter\n",
+        "- a\n\n  ```\n  x\n  ```\n\n- b\n\nAfter\n",
+        "> - a\n> - b\n>\n> para\n\n- after the quote\n- and more\n",
+        "1. a\n   > q\n\n2. b\n\nText.\n\n3) a\n   ```\n   x\n   ```\n\n4) b\n",
+        "# Title\n\nText.\n\n## Section\n\n---\n\n### Sub\n",
+        TABLE,
+        NESTED,
+        RUST,
+    ];
+    for source in documents {
+        for blocks in [crate::doc::Blocks::WHOLE, crate::doc::Blocks::SPLIT] {
+            let doc = Document::parse_into(source.to_owned(), blocks);
+            let ranges: Vec<_> = doc.blocks.iter().map(|b| b.range.clone()).collect();
+            let ordered = ranges.windows(2).all(|pair| pair[0].end <= pair[1].start);
+            assert!(ordered, "{source:?} cut {blocks:?}: {ranges:?}");
+            let layout = DocLayout::build(&doc, 30);
+            assert_eq!(layout.blocks.len(), doc.blocks.len(), "{source:?}");
+            for (range, drawn) in ranges.iter().zip(&layout.blocks) {
+                let cells = drawn.rows.iter().flat_map(|row| row.cells.iter().flatten());
+                let outside: Vec<_> = cells.filter(|o| !range.contains(o)).collect();
+                assert!(outside.is_empty(), "{source:?} cut {blocks:?}: {range:?} draws {outside:?}");
+            }
+        }
+    }
+}
+
+const TABLE: &str = "Before.\n\n| Item | Status of the work |\n|---|---|\n| a | done and shipped |\n\
+| | |\n| b long name | waiting on review from the team |\n\nAfter.\n";
+
+fn table_rows() -> crate::doc::Blocks {
+    crate::doc::Blocks { tables: crate::doc::Cut::Split, ..crate::doc::Blocks::default() }
+}
+
+/// Split into rows, a table draws as it does whole, at any width and after a reflow, styles
+/// and source cells included: the columns are fitted to the whole table and the header
+/// keeps its rules.
+#[test]
+fn a_table_cut_into_rows_draws_as_it_does_whole() {
+    let split = Document::parse_into(TABLE.to_owned(), table_rows());
+    let whole = Document::parse_into(TABLE.to_owned(), crate::doc::Blocks::default());
+    assert_eq!(split.blocks.len(), 6);
+    let mut reflowed = DocLayout::build(&split, 80);
+    for width in [80, 30, 20, 8] {
+        let (cut, one) = (DocLayout::build(&split, width), DocLayout::build(&whole, width));
+        assert_eq!(drawn(&cut), drawn(&one), "at {width}");
+        reflowed.reflow(width);
+        assert_eq!(drawn(&reflowed), drawn(&one), "reflowed to {width}");
+        let all = 0..TABLE.len();
+        assert_eq!(cut.rendered_in_range(&split.source, &all), one.rendered_in_range(&whole.source, &all));
+    }
+    let layout = DocLayout::build(&split, 30);
+    let header = rows(&layout, 1);
+    assert!(header.first().is_some_and(|r| r.starts_with('┌')), "{header:?}");
+    assert!(header.last().is_some_and(|r| r.starts_with('├')), "{header:?}");
+    let last = rows(&layout, 4);
+    assert!(last.last().is_some_and(|r| r.starts_with('└')), "{last:?}");
+    let wide = DocLayout::build(&split, 80);
+    assert_eq!(rows(&wide, 3).len(), 1, "a row of empty cells still has its row");
+}
+
+/// Rows in odd shapes still draw as the whole table: an empty last cell, a missing cell,
+/// an escaped pipe, wide characters, outer pipes left out.
+#[test]
+fn odd_tables_cut_into_rows_draw_as_they_do_whole() {
+    for source in [
+        "| a | b |\n|---|---|\n| x | y |\n| c | |\n",
+        "| a | b | c |\n|---|---|---|\n| x |\n| 1 | 2 | 3 | 4 |\n",
+        "| a | b |\n|---|---|\n| `x \\| y` | 漢字の長いセル |\nno | pipes\n",
+        "a | b\n---|---\nx | y\nz | w\n",
+    ] {
+        let split = Document::parse_into(source.to_owned(), table_rows());
+        let whole = Document::parse_into(source.to_owned(), crate::doc::Blocks::default());
+        assert!(split.blocks.len() > 1, "{source:?}");
+        for width in 8..=40 {
+            let (cut, one) = (DocLayout::build(&split, width), DocLayout::build(&whole, width));
+            assert_eq!(drawn(&cut), drawn(&one), "{source:?} at {width}");
+        }
+    }
+}
+
+/// The first screens never stop inside a table split into rows: its rows are laid out together.
+#[test]
+fn a_long_table_cut_into_rows_lays_out_as_one_across_the_first_screens() {
+    let mut source = "| n | word |\n|---|---|\n".to_owned();
+    for n in 0..FIRST_ROWS + 100 {
+        source.push_str(&["| ", &n.to_string(), " | ", &"w".repeat(n % 7 + 1), " |\n"].concat());
+    }
+    let split = Document::parse_into(source.clone(), table_rows());
+    let mut started = DocLayout::start(&split, 12);
+    started.finish();
+    assert_eq!(started.blocks.len(), FIRST_ROWS + 101);
+    let whole = DocLayout::build(&Document::parse_into(source, crate::doc::Blocks::default()), 12);
+    assert_eq!(drawn(&started), drawn(&whole));
+}
+
 const RUST: &str = "Intro.\n\n```rust\nfn main() {\n    let n = 42; // answer\n}\n```\n\nAfter.\n";
 
 #[test]
@@ -166,26 +402,28 @@ fn a_title_has_a_rule_under_it_and_sections_get_room_above() {
 
 #[test]
 fn a_definition_list_indents_its_definitions_under_their_terms() {
-    let doc = Document::parse(
-        "Term\n: A definition long enough to wrap onto a second row.\n\nOther\n: Short.\n".to_owned(),
-    );
-    assert_eq!(doc.blocks[0].kind, BlockKind::DefinitionList);
-    let layout = DocLayout::build(&doc, 30);
-    assert_eq!(
-        rows(&layout, 0),
-        ["Term", "    A definition long enough", "    to wrap onto a second row.", "Other", "    Short."]
-    );
-    let block = &layout.blocks[0];
-    for row in &block.rows[1..3] {
-        assert_eq!(row.cells[..4], [None; 4], "the indent has no source");
+    for blocks in [crate::doc::Blocks::default(), crate::doc::Blocks::WHOLE] {
+        let doc = Document::parse_into(
+            "Term\n: A definition long enough to wrap onto a second row.\n\nOther\n: Short.\n".to_owned(),
+            blocks,
+        );
+        assert_eq!(doc.blocks[0].kind, BlockKind::DefinitionList);
+        let layout = DocLayout::build(&doc, 30);
+        assert_eq!(
+            screen(&layout),
+            ["Term", "    A definition long enough", "    to wrap onto a second row.", "Other", "    Short."]
+        );
+        for row in 1..3 {
+            assert_eq!(layout.row(row).expect("a row").cells[..4], [None; 4], "the indent has no source");
+        }
+        let whole = 0..doc.source.len();
+        assert_eq!(
+            layout.rendered_in_range(&doc.source, &whole),
+            "Term A definition long enough to wrap onto a second row. Other Short."
+        );
+        let term = &layout.row(0).expect("the term").line;
+        assert!(term.spans.iter().all(|s| term.style.patch(s.style).add_modifier.contains(Modifier::BOLD)));
     }
-    let whole = 0..doc.source.len();
-    assert_eq!(
-        layout.rendered_in_range(&doc.source, &whole),
-        "Term A definition long enough to wrap onto a second row. Other Short."
-    );
-    let term = &block.rows[0].line;
-    assert!(term.spans.iter().all(|s| term.style.patch(s.style).add_modifier.contains(Modifier::BOLD)));
 }
 
 #[test]
@@ -266,38 +504,46 @@ const NESTED: &str = "- Step one:\n\n  ```rust\n  let n = 42; // answer\n  ```\n
 /// indent or the quote bar, colours when drawn, and its cells still map to the code.
 #[test]
 fn code_inside_a_list_or_quote_gets_the_bar_and_colours_without_fences() {
-    let doc = Document::parse(NESTED.to_owned());
-    let layout = DocLayout::build(&doc, 40);
-    assert_eq!(
-        rows(&layout, 0),
-        [
-            "∙ Step one:".to_owned(),
-            String::new(),
-            format!("  {BAR} let n = 42; // answer"),
-            String::new(),
-            "∙ Step two".to_owned()
-        ]
-    );
-    assert_eq!(rows(&layout, 1), ["╎ Quoted:".to_owned(), "╎".to_owned(), format!("╎ {BAR} qapla' batlh")]);
+    for blocks in [crate::doc::Blocks::default(), crate::doc::Blocks::WHOLE] {
+        let doc = Document::parse_into(NESTED.to_owned(), blocks);
+        let layout = DocLayout::build(&doc, 40);
+        assert_eq!(
+            screen(&layout),
+            [
+                "∙ Step one:".to_owned(),
+                String::new(),
+                format!("  {BAR} let n = 42; // answer"),
+                String::new(),
+                "∙ Step two".to_owned(),
+                String::new(),
+                "╎ Quoted:".to_owned(),
+                "╎".to_owned(),
+                format!("╎ {BAR} qapla' batlh"),
+            ]
+        );
 
-    let code_row = layout.blocks[0].first_row + 2;
-    let line = layout.drawn_line(code_row).expect("the code row");
-    let style_of = |text: &str| line.spans.iter().find(|s| s.content.contains(text)).map(|s| s.style.fg);
-    assert_eq!(style_of("let"), Some(Role::Keyword.style().fg));
-    assert_eq!(style_of("42"), Some(Role::Number.style().fg));
-    assert_eq!(style_of(&BAR.to_string()), Some(Some(palette().code_comment)));
-    // The bullet's line is not code and keeps its look.
-    let bullet = layout.drawn_line(layout.blocks[0].first_row).expect("bullet row");
-    assert_eq!(bullet.as_ref(), &layout.blocks[0].rows[0].line);
-    // A language without a grammar keeps the one code colour.
-    let quote_row = layout.blocks[1].first_row + 2;
-    assert_eq!(layout.drawn_line(quote_row).expect("quote row").as_ref(), &layout.blocks[1].rows[2].line);
+        let code_row = 2;
+        let line = layout.drawn_line(code_row).expect("the code row");
+        let style_of = |text: &str| line.spans.iter().find(|s| s.content.contains(text)).map(|s| s.style.fg);
+        assert_eq!(style_of("let"), Some(Role::Keyword.style().fg));
+        assert_eq!(style_of("42"), Some(Role::Number.style().fg));
+        assert_eq!(style_of(&BAR.to_string()), Some(Some(palette().code_comment)));
+        // The bullet's line is not code and keeps its look.
+        let bullet = layout.drawn_line(0).expect("bullet row");
+        assert_eq!(bullet.as_ref(), &layout.row(0).expect("bullet row").line);
+        // A language without a grammar keeps the one code colour.
+        let quote_row = 8;
+        assert_eq!(
+            layout.drawn_line(quote_row).expect("quote row").as_ref(),
+            &layout.row(quote_row).expect("row").line
+        );
 
-    // Selecting the whole code line gives the code, not the bar or the fences.
-    let start = doc.source.find("let n").expect("code");
-    let end = doc.source.find("answer").expect("comment") + "answer".len();
-    assert_eq!(layout.rendered_in_range(&doc.source, &(start..end)), "let n = 42; // answer");
-    let row = &layout.blocks[0].rows[2];
-    let first = row.cells.iter().flatten().next().copied();
-    assert_eq!(first, Some(start), "the bar maps to nothing, the code to its bytes");
+        // Selecting the whole code line gives the code, not the bar or the fences.
+        let start = doc.source.find("let n").expect("code");
+        let end = doc.source.find("answer").expect("comment") + "answer".len();
+        assert_eq!(layout.rendered_in_range(&doc.source, &(start..end)), "let n = 42; // answer");
+        let row = layout.row(code_row).expect("the code row");
+        let first = row.cells.iter().flatten().next().copied();
+        assert_eq!(first, Some(start), "the bar maps to nothing, the code to its bytes");
+    }
 }

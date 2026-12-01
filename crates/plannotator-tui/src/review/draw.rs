@@ -137,6 +137,10 @@ impl Screen {
                 let pick = pick.clone();
                 self.draw_pick(frame, diff, &pick);
             }
+            Mode::Post(confirm) => {
+                let confirm = confirm.clone();
+                self.draw_post(frame, area, &confirm);
+            }
             Mode::Browse => self.draw_toolbar(frame, diff, selected),
             Mode::Kinds(cursor) => self.draw_kinds(frame, *cursor),
             Mode::ConfirmQuit | Mode::FilterFiles => {}
@@ -147,10 +151,11 @@ impl Screen {
         Ok(())
     }
 
-    /// The header's name for what is reviewed: `Uncommitted`, `Commit 1a2b3c4`, or for a pull
-    /// request `PR #123 · title · base ← head`, its title cut to [`PR_TITLE_MAX`] characters.
+    /// The header's name for what is reviewed: `Uncommitted`, `Commit 1a2b3c4`,
+    /// `3 commits 1a2b3c4..9f8e7d6`, or for a pull request `PR #123 · title · base ← head`, its
+    /// title cut to [`PR_TITLE_MAX`] characters.
     pub(super) fn scope_title(&self) -> String {
-        let Some(pull) = &self.capture.pull else { return self.capture.scope.title() };
+        let Some(pull) = &self.capture.pull else { return self.capture.title() };
         let view = &pull.view;
         let mut title: String = view.title.chars().take(PR_TITLE_MAX).collect();
         if view.title.chars().count() > PR_TITLE_MAX {

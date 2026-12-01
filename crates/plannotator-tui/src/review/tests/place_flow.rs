@@ -313,6 +313,9 @@ fn the_wheel_onto_a_heading_marks_notes_and_steps_from_that_file() {
 #[test]
 fn a_click_on_the_sticky_heading_and_a_resize_onto_an_empty_side_keep_the_file() {
     let fixture = every_kind("place-sticky");
+    // A line added after row 10 of the changed ff.txt: a split row with an empty old cell.
+    let ff = read(&fixture.repo().join("ff.txt"));
+    fixture.write("ff.txt", &ff.replace("row 10\n", "row 10\nrow ten and a half\n"));
     let mut screen = fixture.open();
     let (cols, rows) = (170, 14);
     frame(&mut screen, cols, rows);
@@ -327,11 +330,21 @@ fn a_click_on_the_sticky_heading_and_a_resize_onto_an_empty_side_keep_the_file()
     mouse(&mut screen, MouseEventKind::Up(MouseButton::Left), pane.x + 10, pane.y);
     assert_eq!(screen.diff.cursor_row(), before, "the viewer takes no click there");
     acts_on(&mut screen, cols, rows, "a click on the sticky heading");
-    // The old side of an added line: a split row's empty cell, then narrower, unified.
+    // A new file's line, where `h` finds no old side and stays, then narrower, unified.
     screen.diff.reveal("ee.txt", Side::New, 1).expect("ee.txt");
     press(&mut screen, KeyCode::Char('h'));
     let row = screen.diff.cursor_row().expect("cursor");
-    assert_eq!((row.side, row.old_line), (diffs_rs::engine::Side::Old, None), "{row:?}");
+    assert_eq!((row.side, row.new_line), (diffs_rs::engine::Side::New, Some(1)), "{row:?}");
+    acts_on(&mut screen, cols, rows, "an added line");
+    // The old side of the line added to a changed file: its empty cell, then narrower, unified.
+    screen.diff.reveal("ff.txt", Side::New, 11).expect("the added line");
+    press(&mut screen, KeyCode::Char('h'));
+    let row = screen.diff.cursor_row().expect("cursor");
+    assert_eq!(
+        (row.side, row.old_line, row.new_line),
+        (diffs_rs::engine::Side::Old, None, Some(11)),
+        "{row:?}"
+    );
     acts_on(&mut screen, cols, rows, "an empty side");
     screen.handle_event(Event::Resize(100, rows)).expect("resize");
     same_file(&screen, "resized, before the frame");
@@ -412,11 +425,11 @@ fn v_then_a_jump_to_another_hunk_ends_the_growing_and_j_moves_on() {
     assert!(!screen.diff.selecting(), "the jump ended the growing");
     let lines = Lines { path: "nn.txt".into(), side: Side::New, first: 13, last: 14 };
     assert_eq!(screen.diff.selection(), Some(lines.clone()));
-    let heading = screen.diff.cursor_row().expect("cursor");
-    assert_eq!((heading.kind, heading.hunk), (DiffRowKind::Hunk(1), Some(1)));
+    let first = screen.diff.cursor_row().expect("cursor");
+    assert_eq!((first.kind, first.hunk, first.new_line), (DiffRowKind::Code, Some(1), Some(30)));
     keys(&mut screen, "j");
     let row = screen.diff.cursor_row().expect("cursor");
-    assert_eq!((row.hunk, row.new_line), (Some(1), Some(30)), "j went on into the next hunk");
+    assert_eq!((row.hunk, row.new_line), (Some(1), Some(31)), "j went on in the next hunk");
     assert_eq!(screen.diff.selection(), Some(lines), "the selection stayed");
 }
 

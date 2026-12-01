@@ -108,7 +108,8 @@ dimmed. The keys also work without opening the menu.
 | file/folder review | `E` send new · `m` review menu (`R` resend all · `F` finish review · `U` undo · `H` archive) |
 | folder review | `Ctrl+P` open a file by name, including in collapsed folders: type, `↑`/`↓` or click, `Enter`, `Esc` |
 | tree | `j`/`k`; `Enter` open; `.` show/hide dot-prefixed entries (`.agents/`, `.github/`); `E` sends new notes across all reviewed files, including collapsed folders |
-| code review | drag with the mouse or `v` select, `v` again to end; `c` comment; `y` copy the selected lines; `s` suggest code; `C` note on the file; `M` note on the whole change; `o`/`O` whole file now/before; `d` go to definition, `ctrl+o`/`ctrl+i` back/forward; `]`/`[` hunk; `n`/`N` file; `x` viewed; `ctrl+n` next not viewed; `h`/`l` old/new side; `u` split/unified; `w` wrap; `W` hide or show whitespace-only changes; `(`/`)` move the line between the sides (or drag it); `,` diff settings; `f` the file list; `/` filter files by name; `t` filter by kind; `H` hide viewed files; `<`/`>` list width; `{`/`}` notes width (or drag the line between the panes); `z` hide or show the notes; `r` read the diff again (the footer says when it changed on disk); `?` keys |
+| change picker | `j`/`k` row; `enter` review the row, or the marked commits; `space` mark a commit, two marks make a range; `esc` clear the marks you made, then back to the review; `r` list again; `?` keys |
+| code review | drag with the mouse or `v` select, `v` again to end; `c` comment; `y` copy the selected lines; `s` suggest code; `C` note on the file; `M` note on the whole change; `ctrl+g` post the notes to the pull request on GitHub, after a summary (pull request reviews); `o`/`O` whole file now/before; `d` go to definition, `ctrl+o`/`ctrl+i` back/forward; `]`/`[` hunk; `n`/`N` file; `x` viewed; `ctrl+n` next not viewed; `h`/`l` old/new side; `u` split/unified; `w` wrap; `W` hide or show whitespace-only changes; `(`/`)` move the line between the sides (or drag it); `,` diff settings; `f` the file list; `/` filter files by name; `t` filter by kind; `H` hide viewed files; `<`/`>` list width; `{`/`}` notes width (or drag the line between the panes); `z` hide or show the notes; `r` read the diff again (the footer says when it changed on disk); `?` keys |
 
 These are the defaults; every key can be rebound under `[keys]` (see [Keys](#keys)).
 
@@ -263,8 +264,10 @@ document review.
 `E` sends the new notes, `S` sends them and closes, and `P` picks the agent to send
 to. Sends go to the same place a document review's do (Herdr pane, Rex, Pi or the
 clipboard, or the agent you choose when nothing named one; see [Choosing the agent](#choosing-the-agent)), and are kept in the feedback archive. `q` asks first when notes are unsent.
-`m` opens the Review menu: `M` comment on the whole change, `R` resend all, `F` finish
-review, `U` undo. `U` also brings back the last note removed in this session, where it was.
+`m` opens the Review menu: `M` comment on the whole change, `ctrl+g` post to GitHub (in a
+pull request review, see [Posting to GitHub](#posting-to-github)), `R` resend all, `F`
+finish review, `U` undo. `U` also brings back the last note removed in this session, where
+it was.
 
 `o` shows the whole file under the cursor as it is now, scrolled to the same line; `O`
 shows it as it was before the change (the base), at the matching old line. The header says
@@ -419,7 +422,35 @@ prompt shows and can be answered.
 `j`/`k`, `g`/`G` and `PageUp`/`PageDown` move, `enter` (or a click) reviews the row and
 `more…` lists 20 older commits; the wheel scrolls. `r` lists the commits and counts the
 changes again. `?` shows these keys and `q` quits. Over a review, `esc` or `p` goes back to
-it. A review you pick takes the delivery target, the agent `P` chose, the diff settings and
+it.
+
+To review several commits as one, mark the first and the last with `space` (`mark-commit`)
+and press `enter`. The marked commits show `●`, the ones between them `│`, and the footer
+says what `enter` opens (`3 commits a1b2c3d..9f8e7d6 · enter reviews them as one`). The count
+is the one the review will show, worked out in the background (`git rev-list`), so across a
+merge it can be smaller than the rows between the marks. Every commit from the oldest mark to
+the newest is in the range, so a third mark only moves an end; `space` on a marked commit
+unmarks it. With one mark, `enter` opens that commit; on `more…`, `enter` still lists older
+commits, and the marks stay, so a range can reach back past the first page. `esc` clears the
+marks before it does anything else. `r` keeps them: when new commits push a marked one down
+the list, older pages are listed until it shows again (up to 200 commits more); a marked
+commit no longer on the branch (amended or reset away) is unmarked, and the footer says so.
+Only commit rows can be marked. The review is one diff, from the oldest commit's parent (the
+empty tree for a root commit) to the newest, as `git diff <oldest>^ <newest>` shows it: a
+merge commit in the range counts as its net change. The header names it
+`3 commits a1b2c3d..9f8e7d6`, and so does the feedback sent to the agent. A range has notes of
+its own, kept apart from each of its commits and from the branch, and they come back when you
+mark the same two commits again or press `r` in the review. The picker opened over a range's
+review (`p`), or on one from the quit prompt (`esc` there), shows its two ends marked, the
+cursor on the newest, and the footer says `open: 3 commits a1b2c3d..9f8e7d6 · space changes
+the range`. Those marks only show the range: `enter` on its newest commit means the range,
+`enter` on any other row opens that row, and `esc` leaves at once. The first `space` makes
+them your marks (so you can widen or narrow the range), and then the rules above apply. When
+the oldest end is too far back to list, no mark shows and the footer says so. A range whose
+commits no longer exist in the repository does not open and says so; a commit rebased away
+usually still exists (until git prunes it), so its range still opens as it was. The oldest
+mark must come before the newest in the history: two commits from different merged branches
+are refused, and the footer says so before `enter`. A review you pick takes the delivery target, the agent `P` chose, the diff settings and
 the keys of the one before; notes you had not sent stay saved on their own review, and the
 footer says so (`2 unsent notes kept on Uncommitted`). Quitting asks first while notes are
 unsent on any review you opened this session, and names them apart from the review's own
@@ -456,7 +487,59 @@ The header shows `PR #123 · title · base ← head`. `r` looks the pull request
 fetches new pushes; notes follow their lines as they do for local changes. Notes are saved
 once per pull request, whichever clone you open it from. Send goes to the agent as for any
 review, with the browser's pull request header (`# PR Review: owner/repo#123`, the title,
-the branches and the link). Nothing is posted to GitHub.
+the branches and the link).
+
+#### Posting to GitHub
+
+`ctrl+g`, or **Post to GitHub…** in the Review menu (`m`), posts your notes to the pull
+request as one GitHub review, as well as (not instead of) sending them to the agent. It is
+offered only in a pull request review; anywhere else it says why not.
+
+A summary always comes first, and nothing leaves your computer until you press `Enter`
+there (`Esc` cancels; no setting skips it). `Enter` counts only once the summary is on
+screen: a key typed before it appeared is dropped. It shows the repository and PR number,
+how many notes become inline comments, how many go into the review's body and why, what is
+skipped, and the verdict: **Comment** by default, or **Approve** or **Request changes** if
+you pick one with `h`/`l`, as the browser app offers them. Notes are laid out the way the
+browser app posts a review:
+
+- Line notes become inline comments: `RIGHT` for new lines, `LEFT` for old (removed)
+  lines, a range as `start_line` to `line`. A suggestion becomes a `suggestion` block that
+  GitHub can apply, fenced with more backticks than the code has (a suggestion on Markdown
+  can hold a fence of its own). GitHub applies suggestions to new lines only, so one on
+  removed lines (made in the browser or by Pi) goes as a plain comment with the code
+  quoted; the summary counts those.
+- A note on the whole change, a note on a file (`**path:** text`), and a line note that is
+  outdated or whose lines the diff no longer shows (quoted with the code it was made on) go
+  in the review body. The browser posts file notes as file-level threads, which takes
+  several requests; here they go in the body, in the browser's own fallback shape, so a post
+  is always one request.
+- A note outside the diff (made in the whole file) is never inline: it goes at the end of
+  the body under **Comments outside the diff**, with its code quoted and a link to the lines.
+
+The review is created with one `gh api` request (`POST
+repos/OWNER/REPO/pulls/N/reviews`) under your `gh` login; no token passes through
+plannotator-tui. GitHub takes all of it or none of it. Comments are anchored to the commit
+you reviewed (the one the diff was fetched at). If the pull request has new commits since,
+the summary says so, and `r` reloads it first if you want to review those. It also says
+when the pull request is closed or merged; GitHub still takes a review then, and it names
+any note longer than GitHub takes (65,536 characters), or the kind of notes that make the
+review body too long, so you can shorten them before you post.
+
+Checking the pull request and posting run in the background, so the screen never freezes:
+the summary says what it waits for, and `gh` is stopped after a minute. A post GitHub
+refused posts nothing and says why in the summary: `gh` not logged in, no permission, the
+reviewed commit force-pushed away, GitHub's rate limit, no connection, or a comment GitHub
+would not place (the summary lists where each inline comment was). A post whose answer
+never came back (no answer within the minute, a connection lost on the way, a gateway
+error) may have been posted: the summary says so and asks you to check the pull request
+before you post again.
+
+After a post, the footer shows the review's link, and the rail and the notes drawn in the
+diff mark the notes **posted**, a state of its own beside **sent**: a note can be both.
+Posted marks are saved with the notes, and a later post carries only notes that are new or
+edited since. An edited note is
+posted again as a new comment (the summary says how many); the earlier one stays on GitHub.
 
 A Pi session can leave notes on the diff too (see [Pi](#pi)). Notes are saved with the
 other annotations, one record per repository and scope. Code review is not available on
@@ -613,6 +696,25 @@ A rail you left open shows from the start in the code review, notes or not, and 
 note there never opens or closes it. In a document, with `when-notes`, a rail remembered
 open still waits for the first note before it takes any columns.
 
+A block is what `j`/`k` move between and `c`, `a`, `d` and `x` act on. As in the browser
+app, that is a heading, a paragraph, a code block, a quote or a table, each item of a list,
+and each term of a definition list with its definitions. An item keeps the lists nested in
+it. A list is drawn the same whether its items are blocks or not, row for row. `x`, the
+notes rail and the image keys find a note on every block it covers, so a note made on a
+whole list by 0.14 or earlier is still on each of its items. `[ui.blocks]` sets, per kind,
+whether it is `split` into its items or kept `whole`:
+
+```toml
+[ui.blocks]
+lists = "split"         # or "whole"
+quotes = "whole"        # or "split": each paragraph, list or code block in a quote
+definitions = "split"   # or "whole"
+tables = "whole"        # or "split": the header and each row below it
+```
+
+A table split into rows still draws as one, with its columns fitted to all its rows, and a
+note made on the whole table is on each of its rows.
+
 A mouse selection is copied to the clipboard when you release the button, in a document and
 in the code review (the selected lines' code). To leave the clipboard alone, as with Herdr's
 `ui.copy_on_select = false`, turn it off and press `y` on the selection when you want a copy:
@@ -710,7 +812,7 @@ line-start = ["^", "Home"]
 An entry replaces that action's keys and leaves every other action at its default; `[]`
 unbinds it. A key is one character (`G` is Shift+g), `ctrl+<character>`, or one of `Up`,
 `Down`, `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown`, `Enter`, `Esc`, `Tab`,
-`Delete`, `Backspace`. An action keeps its meaning everywhere it applies, so `down` moves
+`Delete`, `Backspace`, `Space`. An action keeps its meaning everywhere it applies, so `down` moves
 down in the document, the tree, the notes and every picker. A key bound to two actions that
 are live at the same time is an error that names both, and the hints at the bottom of the
 screen show your keys. `plannotator-tui config` prints every action with its keys. An action
@@ -735,6 +837,7 @@ added in a later release leaves its default key to whatever your file already bo
 | `review-menu` | `m` | the Review menu |
 | `pick-target` | `P` | choose the agent Send goes to (see [Choosing the agent](#choosing-the-agent)) |
 | `pick-changes` | `p` | code review: [pick what to review](#pick-what-to-review); in the picker, back to the review |
+| `mark-commit` | `Space` | change picker: mark a commit or unmark it; `enter` then reviews the commits from the first mark to the last as one |
 | `ask` | `a` | code review: [ask the agent](#ask-the-agent) about the lines; on its box, ask again |
 | `resend-all` `finish-review` `undo-finish` `archive` | `R` `F` `U` `H` | file and folder review actions |
 | `toggle-hidden` | `.` | show/hide dot-prefixed entries in the tree |
@@ -750,6 +853,7 @@ added in a later release leaves its default key to whatever your file already bo
 | `yes` `no` | `y` `n`, `Y` `N` | the send-before-quitting and clear-all questions |
 | `suggest` `file-comment` | `s` `C` | code review: suggest code for the lines; a note on the whole file |
 | `change-comment` | `M` | code review: a note on the whole change |
+| `post-to-github` | `ctrl+g` | code review of a pull request: post the notes to it as one GitHub review, after a summary |
 | `next-hunk` `previous-hunk` `next-file` `previous-file` | `]` `[` `n` `N` | code review: move by hunk or file |
 | `toggle-layout` `toggle-wrap` `toggle-files` | `u` `w` `f` | code review: split or unified view; wrap; open the file list and move to it, or close it from there |
 | `toggle-whitespace` | `W` | code review: hide changes that only touch whitespace (`git diff -w`), or show them again |

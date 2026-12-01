@@ -291,8 +291,14 @@ fn browser_entries(root: &Path, capture: &Capture) -> (Vec<RawEntry>, Vec<String
             let merge_base = git::run_text(cmd, "merge-base").unwrap_or_else(|_| "HEAD".to_owned());
             (raw(&["--end-of-options", &merge_base]), untracked_files(root))
         }
-        Scope::Commit { sha } => {
-            let parent = format!("{sha}^");
+        // A commit, or a range from its oldest, against that commit's first parent: the empty
+        // tree for a root commit.
+        Scope::Commit { sha: from } | Scope::Range { from, .. } => {
+            let to = match &capture.scope {
+                Scope::Range { to, .. } => to,
+                _ => from,
+            };
+            let parent = format!("{from}^");
             let base = if succeeds(&["rev-parse", "--verify", "--quiet", &parent]) {
                 parent
             } else {
@@ -300,7 +306,7 @@ fn browser_entries(root: &Path, capture: &Capture) -> (Vec<RawEntry>, Vec<String
                 cmd.args(["hash-object", "-t", "tree", "--stdin"]);
                 git::run_text(cmd, "hash-object -t tree").unwrap_or_default()
             };
-            (raw(&["--end-of-options", &format!("{base}..{sha}")]), Vec::new())
+            (raw(&["--end-of-options", &format!("{base}..{to}")]), Vec::new())
         }
         Scope::PullRequest { .. } => match &capture.pull {
             Some(pull) => {

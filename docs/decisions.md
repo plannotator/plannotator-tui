@@ -436,18 +436,38 @@ the sample in herdr-annotate#70. The `presence/<id>.lock` files outlive their se
 not used.
 
 
-## 15. The cursor can roam before selecting (2026-09-18)
+## 15. The cursor can roam before selecting, and list items are blocks (2026-09-18, 2026-12-01)
 
 Keyboard selection always anchored at the selected block's first row, because block mode
 had no row movement: commenting on the seventh bullet of a list meant the mouse. `i` now
 enters roaming: the visual-mode motions move the cursor with nothing selected, `v` anchors
 there, `Esc` (or any block key) returns to block mode.
 
-Two alternatives were rejected. A vim-style `o` that swaps anchor and head inside visual
-mode still forces the selection to start at the top and be shrunk from below. Splitting a
-top-level list into one block per item was built and dropped: it made `j`/`k` + `c` reach a
-bullet directly, but changed rendering (a block gap between every bullet) and the block
-model for everyone, when roaming already reaches any line.
+A vim-style `o` that swaps anchor and head inside visual mode was rejected: it still forces
+the selection to start at the top and be shrunk from below.
+
+Splitting a top-level list into one block per item was first built here and dropped, because
+it changed rendering (a gap row between every bullet). It came back on 2026-12-01 as the
+default, with rendering unchanged:
+
+- **Each item of a top-level list and each term of a definition list is a block.** `j`/`k`
+  step to the next bullet and `c`, `a`, `d` and `x` act on one, as in Plannotator, where a
+  list item is a block of its own. An item keeps the lists nested in it, and a quote stays
+  one block by default. `[ui.blocks]` keeps any kind whole; `--blocks` and
+  `--annotate-block` always use the default, so their indices after a list differ from 0.14.
+- **Rendering is row for row what the whole list draws.** The renderer starts every item on
+  the line after the one before, tight or loose, so items have no gap row between them; an
+  item whose last code block the next item follows keeps the blank row the closing fence
+  leaves; an item of a loose list is drawn loose, though alone it may read as a tight list
+  of one; an ordered item keeps its number in the list. A test compares split and whole
+  output, rows, styles and source cells, over tight, loose and nested lists, code, a table
+  or HTML in an item, ordered and task lists, definition lists and a list in a quote.
+- **Saved notes don't move or go missing.** A note's block hint is still the index of the
+  top-level block, whatever the cut. `x`, the rail's highlight and the image keys match a
+  note to every block it covers, not only the block its range starts in, so a note made on
+  a whole list before is found from each of its items.
+
+Roaming stays: it reaches any line, inside an item or a nested list too.
 
 ## 16. Images on a note are local paths under `plannotator_tui` (2026-10-27)
 

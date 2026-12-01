@@ -370,6 +370,52 @@ fn pick_changes_is_p_in_the_code_review_and_yields_to_an_older_config_that_gave_
 }
 
 #[test]
+fn post_to_github_is_ctrl_g_in_the_code_review_and_yields_to_an_older_config_that_gave_it_away() {
+    let ctrl_g = press(KeyCode::Char('g'), KeyModifiers::CONTROL);
+    let keymap = Keymap::default();
+    assert_eq!(keymap.action(&ctrl_g, REVIEW_GLOBAL), Some(PostToGithub));
+    // (config, `post-to-github`)
+    let table = [
+        ("", "ctrl+g"),
+        ("send = [\"ctrl+g\"]\n", ""),
+        ("next-hunk = [\"ctrl+g\"]\n", ""),
+        ("toggle-notes = [\"ctrl+g\"]\n", ""),
+        // `ctrl+g` in the document screen only: the code review keeps it.
+        ("word-forward = [\"ctrl+g\"]\n", "ctrl+g"),
+        ("post-to-github = [\"ctrl+p\"]\n", "ctrl+p"),
+        ("post-to-github = []\n", ""),
+    ];
+    for (config, key) in table {
+        let keymap = parse(config).unwrap_or_else(|err| panic!("{config:?} loads: {err}"));
+        assert_eq!(keymap.check(), Ok(()), "{config:?}");
+        assert_eq!(keymap.hint(PostToGithub), key, "post-to-github in {config:?}");
+    }
+    let keymap = parse("send = [\"ctrl+g\"]\n").expect("loads");
+    assert_eq!(keymap.action(&ctrl_g, REVIEW_GLOBAL), Some(Send), "the user's meaning stays");
+}
+
+#[test]
+fn mark_commit_is_space_in_the_change_picker_only_and_yields_to_an_older_config_that_gave_it_away() {
+    let space = press(KeyCode::Char(' '), KeyModifiers::NONE);
+    let keymap = Keymap::default();
+    assert_eq!(keymap.action(&space, PICK_CHANGES), Some(MarkCommit));
+    assert_eq!(keymap.hint(MarkCommit), "space");
+    assert_eq!(keymap.action(&space, REVIEW_GLOBAL), None, "nowhere else");
+    // (config, `mark-commit`)
+    let table = [
+        ("", "space"),
+        ("confirm = [\"Enter\", \"Space\"]\n", ""),
+        ("mark-commit = [\"m\"]\n", "m"),
+        ("mark-commit = []\n", ""),
+    ];
+    for (config, key) in table {
+        let keymap = parse(config).unwrap_or_else(|err| panic!("{config:?} loads: {err}"));
+        assert_eq!(keymap.check(), Ok(()), "{config:?}");
+        assert_eq!(keymap.hint(MarkCommit), key, "mark-commit in {config:?}");
+    }
+}
+
+#[test]
 fn a_config_that_gave_asks_key_away_still_loads() {
     // Written before `ask` existed: `a` is the user's file-comment key, and ask is left unbound.
     let keymap = parse("file-comment = [\"a\"]\n").expect("an older config keeps loading");
