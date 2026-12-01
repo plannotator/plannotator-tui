@@ -186,10 +186,31 @@ fn an_agent_message_has_no_front_matter() {
     assert_eq!(texts(&file), ["Reply."]);
 }
 
+/// Split, a top-level table's header and each body row are a block, drawn row after row;
+/// a table in a list item stays in its item.
+#[test]
+fn each_row_of_a_top_level_table_is_a_block_when_split() {
+    let source = "| a | b |\n|---|---|\n| x | y |\n| z | w |\n\n- item\n\n  | c |\n  |---|\n  | v |\n";
+    let rows = Blocks { tables: Cut::Split, ..Blocks::WHOLE };
+    let doc = Document::parse_into(source.to_owned(), rows);
+    assert_eq!(texts(&doc), ["| a | b |", "| x | y |", "| z | w |", "- item\n\n  | c |\n  |---|\n  | v |"]);
+    let joined: Vec<_> = doc.blocks.iter().map(|b| b.joined).collect();
+    assert_eq!(joined, [false, true, true, false]);
+    let tops: Vec<_> = doc.blocks.iter().map(|b| b.top).collect();
+    assert_eq!(tops, [0, 0, 0, 1]);
+    let header = Document::parse_into("| a |\n|---|\n".to_owned(), rows);
+    assert_eq!(texts(&header), ["| a |\n|---|"], "a table of only a header stays as it is");
+}
+
 /// By default a document is cut as Plannotator cuts it: each item of a list and each term
-/// of a definition list is a block, a quote is one.
+/// of a definition list is a block, a quote and a table are one.
 #[test]
 fn by_default_lists_and_definitions_are_split_and_a_quote_is_whole() {
-    let doc = Document::parse("- a\n- b\n\n> one\n>\n> two\n\nTerm\n: one\n\nOther\n: two\n".to_owned());
-    assert_eq!(texts(&doc), ["- a", "- b", "> one\n>\n> two", "Term\n: one", "Other\n: two"]);
+    let doc = Document::parse(
+        "- a\n- b\n\n> one\n>\n> two\n\nTerm\n: one\n\nOther\n: two\n\n| a |\n|---|\n| x |\n".to_owned(),
+    );
+    assert_eq!(
+        texts(&doc),
+        ["- a", "- b", "> one\n>\n> two", "Term\n: one", "Other\n: two", "| a |\n|---|\n| x |"]
+    );
 }

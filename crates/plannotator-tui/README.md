@@ -63,7 +63,7 @@ plannotator-tui herdr terminal [--lines N] --print     # the focused Herdr pane'
 ```
 
 These cut a document as the default `[ui.blocks]` does, whatever the config says: each item
-of a list and each term of a definition list is a block, a quote is one, so
+of a list and each term of a definition list is a block, a quote and a table are one, so
 `--annotate-block` takes the index `--blocks` lists. Every block after a list or a
 definition list therefore has a higher index than in 0.14, which kept a whole list as one
 block: look the index up with `--blocks` again before scripting `--annotate-block`.
