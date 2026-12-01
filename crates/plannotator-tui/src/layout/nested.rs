@@ -110,8 +110,9 @@ enum Kind {
 }
 
 /// Drop the fences of `nested` code among a list or quote's decorated lines and put the bar
-/// beside its lines.
-pub(super) fn restyle(decorated: Decorated, nested: &[Nested]) -> Decorated {
+/// beside its lines. A block that `continues` in the next one, an item the next item of its
+/// list follows, keeps the blank row a closing fence on its last line leaves.
+pub(super) fn restyle(decorated: Decorated, nested: &[Nested], continues: bool) -> Decorated {
     let Decorated { text, offsets, hangs } = decorated;
     let mut out =
         Decorated { text: Text::default().style(text.style), offsets: Vec::new(), hangs: Vec::new() };
@@ -120,7 +121,7 @@ pub(super) fn restyle(decorated: Decorated, nested: &[Nested]) -> Decorated {
     let mut inside = false;
     let mut next = 0;
     // A closing fence leaves a blank row, the container prefix alone, unless the block ends
-    // there or a blank row follows anyway.
+    // there (and does not continue in the next) or a blank row follows anyway.
     let mut gap: Option<(Line<'static>, Hang)> = None;
     for ((line, offsets), hang) in text.lines.into_iter().zip(offsets).zip(hangs) {
         let chars: Vec<(char, Style)> =
@@ -175,6 +176,11 @@ pub(super) fn restyle(decorated: Decorated, nested: &[Nested]) -> Decorated {
                 out.hangs.push(Hang { lead: lead + BAR_WIDTH, rest });
             }
         }
+    }
+    if let Some((line, hang)) = gap.filter(|_| continues) {
+        out.offsets.push(vec![None; line.width()]);
+        out.text.lines.push(line);
+        out.hangs.push(hang);
     }
     out
 }

@@ -7,7 +7,7 @@
 use plannotator_tui_schema::Kind;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent};
 
-use super::review_test_support::{draw, file_app, folder_app, press};
+use super::review_test_support::{draw, file_app, folder_app, press, whole_list_note_app};
 use super::{App, Focus};
 use crate::notes_rail::{NotesRail, RailStart};
 
@@ -200,5 +200,33 @@ fn a_rail_left_open_still_waits_for_a_documents_first_note() {
     let noted = draw(&mut app, 120, 20);
     assert!(noted.contains("the first note"), "the rail comes with the first note:\n{noted}");
     assert_eq!(app.geometry.doc.width, 120 - 2 - 1 - rail(120));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A note made on a whole list is on each of its items: its bubble lights up from any of
+/// them, and `x` on any of them clears it.
+#[test]
+fn a_note_on_a_whole_list_is_lit_and_cleared_from_any_item() {
+    let (root, mut app) = whole_list_note_app("rail-whole-list");
+    let border = |app: &mut App, block: usize| {
+        app.select_block(block);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 20)).expect("terminal");
+        terminal.draw(|frame| app.draw(frame)).expect("draw");
+        let [(rect, _)] = app.geometry.bubbles.as_slice() else { panic!("one bubble") };
+        terminal.backend().buffer().cell((rect.x, rect.y)).expect("corner").fg
+    };
+    let lit = border(&mut app, 1);
+    assert_ne!(lit, ratatui::style::Color::DarkGray, "lit from the first item");
+    assert_eq!(border(&mut app, 0), ratatui::style::Color::DarkGray, "not from the paragraph before");
+    assert_eq!(border(&mut app, 4), ratatui::style::Color::DarkGray, "not from the paragraph after");
+    for block in [2, 3] {
+        assert_eq!(border(&mut app, block), lit, "lit from {:?}", app.open.doc.block_text(block));
+    }
+
+    app.select_block(2);
+    press(&mut app, 'x');
+    assert_eq!(app.status.as_deref(), Some("removed 1 annotation(s) on block"));
+    assert!(app.open.store.placed().is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }

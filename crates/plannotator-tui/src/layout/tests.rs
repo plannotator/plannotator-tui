@@ -57,14 +57,55 @@ fn screen(layout: &DocLayout) -> Vec<String> {
     (0..layout.total_rows).map(|r| layout.row(r).map_or(String::new(), |row| row.line.to_string())).collect()
 }
 
-/// A tight list's items read as one list, each its own block; a list written `1.` on every
-/// item still counts up.
+/// A list's items read as one list, each its own block, tight or loose: the whole list
+/// draws no row between items either. A list written `1.` on every item still counts up.
 #[test]
-fn items_of_a_tight_list_sit_row_after_row_and_keep_their_numbers() {
+fn items_of_a_list_sit_row_after_row_and_keep_their_numbers() {
     let doc = Document::parse_into("1. a\n1. b\n1. c\n\n- d\n\n- e\n".to_owned(), crate::doc::Blocks::SPLIT);
     let layout = DocLayout::build(&doc, 40);
     assert_eq!(layout.blocks.len(), 5);
-    assert_eq!(screen(&layout), ["1. a", "2. b", "3. c", "", "∙ d", "", "∙ e"]);
+    assert_eq!(screen(&layout), ["1. a", "2. b", "3. c", "", "∙ d", "∙ e"]);
+}
+
+/// Every document row as drawn, colours included, with the source byte of each cell; a gap
+/// row is an empty line with no cells.
+fn drawn(layout: &DocLayout) -> Vec<(Line<'static>, Vec<Option<usize>>)> {
+    (0..layout.total_rows)
+        .map(|r| match layout.row(r) {
+            Some(row) => (layout.drawn_line(r).expect("a row").into_owned(), row.cells.clone()),
+            None => (Line::default(), Vec::new()),
+        })
+        .collect()
+}
+
+/// Cut into items by default, lists and definition lists draw exactly as they do whole: the
+/// same rows, gap rows included, the same styles, the same source under every cell.
+#[test]
+fn split_lists_and_definition_lists_draw_row_for_row_as_whole_ones() {
+    let documents = [
+        "Intro\n\n- a\n- b\n- c\n\nAfter\n",
+        "Intro\n\n- a\n\n- b\n\n- c\n\nAfter\n",
+        "- a first item long enough to wrap\n\n  and its second paragraph\n- b\n\n- c\n",
+        "- a\n  ```rs\n  let x = 1;\n  ```\n- b\n",
+        "- a\n\n  ```\n  x\n  ```\n\n- b\n\nAfter\n",
+        "- a\n- b\n  ```rust\n  let n = 42;\n  ```\n\nAfter\n",
+        "- a\n\n  | x | y |\n  |---|---|\n  | 1 | 2 |\n- b\n",
+        "- a\n\n  <div>block</div>\n\n- b\n",
+        "- a\n  - a1\n    - a11\n  - a2\n- b\n  1. b1\n  2. b2\n",
+        "1. one\n1. two\n1. three\n\nText.\n\n9. nine\n10. ten\n11. eleven, wrapped at a narrow width\n",
+        "- [ ] open\n- [x] done\n  - [ ] sub\n\n1. [x] first\n2. [ ] second\n",
+        "Intro\n\nTerm\n: def one\n\nTerm2\n: def two, long enough to wrap at a narrow width\n: another\n",
+        "> - a\n> - b\n>\n> para\n\n- after the quote\n- and more\n",
+    ];
+    for source in documents {
+        let split = Document::parse_into(source.to_owned(), crate::doc::Blocks::default());
+        let whole = Document::parse_into(source.to_owned(), crate::doc::Blocks::WHOLE);
+        assert!(split.blocks.len() > whole.blocks.len(), "{source:?} is not split");
+        for width in [40, 12] {
+            let (split, whole) = (DocLayout::build(&split, width), DocLayout::build(&whole, width));
+            assert_eq!(drawn(&split), drawn(&whole), "{source:?} at {width} columns");
+        }
+    }
 }
 
 const TABLE: &str = "Before.\n\n| Item | Status of the work |\n|---|---|\n| a | done and shipped |\n\
@@ -249,27 +290,28 @@ fn a_title_has_a_rule_under_it_and_sections_get_room_above() {
 
 #[test]
 fn a_definition_list_indents_its_definitions_under_their_terms() {
-    let doc = Document::parse_into(
-        "Term\n: A definition long enough to wrap onto a second row.\n\nOther\n: Short.\n".to_owned(),
-        crate::doc::Blocks::WHOLE,
-    );
-    assert_eq!(doc.blocks[0].kind, BlockKind::DefinitionList);
-    let layout = DocLayout::build(&doc, 30);
-    assert_eq!(
-        rows(&layout, 0),
-        ["Term", "    A definition long enough", "    to wrap onto a second row.", "Other", "    Short."]
-    );
-    let block = &layout.blocks[0];
-    for row in &block.rows[1..3] {
-        assert_eq!(row.cells[..4], [None; 4], "the indent has no source");
+    for blocks in [crate::doc::Blocks::default(), crate::doc::Blocks::WHOLE] {
+        let doc = Document::parse_into(
+            "Term\n: A definition long enough to wrap onto a second row.\n\nOther\n: Short.\n".to_owned(),
+            blocks,
+        );
+        assert_eq!(doc.blocks[0].kind, BlockKind::DefinitionList);
+        let layout = DocLayout::build(&doc, 30);
+        assert_eq!(
+            screen(&layout),
+            ["Term", "    A definition long enough", "    to wrap onto a second row.", "Other", "    Short."]
+        );
+        for row in 1..3 {
+            assert_eq!(layout.row(row).expect("a row").cells[..4], [None; 4], "the indent has no source");
+        }
+        let whole = 0..doc.source.len();
+        assert_eq!(
+            layout.rendered_in_range(&doc.source, &whole),
+            "Term A definition long enough to wrap onto a second row. Other Short."
+        );
+        let term = &layout.row(0).expect("the term").line;
+        assert!(term.spans.iter().all(|s| term.style.patch(s.style).add_modifier.contains(Modifier::BOLD)));
     }
-    let whole = 0..doc.source.len();
-    assert_eq!(
-        layout.rendered_in_range(&doc.source, &whole),
-        "Term A definition long enough to wrap onto a second row. Other Short."
-    );
-    let term = &block.rows[0].line;
-    assert!(term.spans.iter().all(|s| term.style.patch(s.style).add_modifier.contains(Modifier::BOLD)));
 }
 
 #[test]
@@ -350,38 +392,46 @@ const NESTED: &str = "- Step one:\n\n  ```rust\n  let n = 42; // answer\n  ```\n
 /// indent or the quote bar, colours when drawn, and its cells still map to the code.
 #[test]
 fn code_inside_a_list_or_quote_gets_the_bar_and_colours_without_fences() {
-    let doc = Document::parse_into(NESTED.to_owned(), crate::doc::Blocks::WHOLE);
-    let layout = DocLayout::build(&doc, 40);
-    assert_eq!(
-        rows(&layout, 0),
-        [
-            "∙ Step one:".to_owned(),
-            String::new(),
-            format!("  {BAR} let n = 42; // answer"),
-            String::new(),
-            "∙ Step two".to_owned()
-        ]
-    );
-    assert_eq!(rows(&layout, 1), ["╎ Quoted:".to_owned(), "╎".to_owned(), format!("╎ {BAR} qapla' batlh")]);
+    for blocks in [crate::doc::Blocks::default(), crate::doc::Blocks::WHOLE] {
+        let doc = Document::parse_into(NESTED.to_owned(), blocks);
+        let layout = DocLayout::build(&doc, 40);
+        assert_eq!(
+            screen(&layout),
+            [
+                "∙ Step one:".to_owned(),
+                String::new(),
+                format!("  {BAR} let n = 42; // answer"),
+                String::new(),
+                "∙ Step two".to_owned(),
+                String::new(),
+                "╎ Quoted:".to_owned(),
+                "╎".to_owned(),
+                format!("╎ {BAR} qapla' batlh"),
+            ]
+        );
 
-    let code_row = layout.blocks[0].first_row + 2;
-    let line = layout.drawn_line(code_row).expect("the code row");
-    let style_of = |text: &str| line.spans.iter().find(|s| s.content.contains(text)).map(|s| s.style.fg);
-    assert_eq!(style_of("let"), Some(Role::Keyword.style().fg));
-    assert_eq!(style_of("42"), Some(Role::Number.style().fg));
-    assert_eq!(style_of(&BAR.to_string()), Some(Some(palette().code_comment)));
-    // The bullet's line is not code and keeps its look.
-    let bullet = layout.drawn_line(layout.blocks[0].first_row).expect("bullet row");
-    assert_eq!(bullet.as_ref(), &layout.blocks[0].rows[0].line);
-    // A language without a grammar keeps the one code colour.
-    let quote_row = layout.blocks[1].first_row + 2;
-    assert_eq!(layout.drawn_line(quote_row).expect("quote row").as_ref(), &layout.blocks[1].rows[2].line);
+        let code_row = 2;
+        let line = layout.drawn_line(code_row).expect("the code row");
+        let style_of = |text: &str| line.spans.iter().find(|s| s.content.contains(text)).map(|s| s.style.fg);
+        assert_eq!(style_of("let"), Some(Role::Keyword.style().fg));
+        assert_eq!(style_of("42"), Some(Role::Number.style().fg));
+        assert_eq!(style_of(&BAR.to_string()), Some(Some(palette().code_comment)));
+        // The bullet's line is not code and keeps its look.
+        let bullet = layout.drawn_line(0).expect("bullet row");
+        assert_eq!(bullet.as_ref(), &layout.row(0).expect("bullet row").line);
+        // A language without a grammar keeps the one code colour.
+        let quote_row = 8;
+        assert_eq!(
+            layout.drawn_line(quote_row).expect("quote row").as_ref(),
+            &layout.row(quote_row).expect("row").line
+        );
 
-    // Selecting the whole code line gives the code, not the bar or the fences.
-    let start = doc.source.find("let n").expect("code");
-    let end = doc.source.find("answer").expect("comment") + "answer".len();
-    assert_eq!(layout.rendered_in_range(&doc.source, &(start..end)), "let n = 42; // answer");
-    let row = &layout.blocks[0].rows[2];
-    let first = row.cells.iter().flatten().next().copied();
-    assert_eq!(first, Some(start), "the bar maps to nothing, the code to its bytes");
+        // Selecting the whole code line gives the code, not the bar or the fences.
+        let start = doc.source.find("let n").expect("code");
+        let end = doc.source.find("answer").expect("comment") + "answer".len();
+        assert_eq!(layout.rendered_in_range(&doc.source, &(start..end)), "let n = 42; // answer");
+        let row = layout.row(code_row).expect("the code row");
+        let first = row.cells.iter().flatten().next().copied();
+        assert_eq!(first, Some(start), "the bar maps to nothing, the code to its bytes");
+    }
 }

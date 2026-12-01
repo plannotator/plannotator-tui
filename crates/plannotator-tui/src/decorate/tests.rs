@@ -8,15 +8,26 @@ use super::{BULLETS, QUOTE_BAR, RULE, TASK_DONE, TASK_OPEN};
 use crate::doc::{Blocks, Document};
 use crate::layout::DocLayout;
 
-fn layout(source: &str, width: usize) -> (Document, DocLayout) {
-    let doc = Document::parse_into(source.to_owned(), Blocks::WHOLE);
+/// The default cut, each list item a block, and every kind whole: decoration must not
+/// depend on how a list is cut.
+fn cuts() -> [Blocks; 2] {
+    [Blocks::default(), Blocks::WHOLE]
+}
+
+fn layout(source: &str, width: usize, blocks: Blocks) -> (Document, DocLayout) {
+    let doc = Document::parse_into(source.to_owned(), blocks);
     let layout = DocLayout::build(&doc, width);
     (doc, layout)
 }
 
+/// Every block's rows, cut by default, after checking a whole cut draws the same.
 fn rows(source: &str, width: usize) -> Vec<String> {
-    let (_, layout) = layout(source, width);
-    layout.blocks.iter().flat_map(|b| b.rows.iter()).map(|r| r.line.to_string()).collect()
+    let [split, whole] = cuts().map(|blocks| {
+        let (_, layout) = layout(source, width, blocks);
+        layout.blocks.iter().flat_map(|b| b.rows.iter()).map(|r| r.line.to_string()).collect::<Vec<_>>()
+    });
+    assert_eq!(split, whole, "split and whole draw {source:?} differently");
+    split
 }
 
 #[test]
@@ -58,22 +69,24 @@ fn a_short_fence_inside_a_longer_one_is_code() {
 
 #[test]
 fn wrapped_list_rows_hang_under_the_text_and_the_indent_has_no_source() {
-    let (doc, layout) = layout("- alpha beta gamma delta\n  - nested words wrap too", 14);
-    let rows = &layout.blocks[0].rows;
-    let text: Vec<String> = rows.iter().map(|r| r.line.to_string()).collect();
-    assert_eq!(text, ["∙ alpha beta", "  gamma delta", "  ◦ nested", "    words wrap", "    too"]);
-    for row in rows {
-        let indent = row.line.to_string().chars().take_while(|c| !c.is_alphanumeric()).count();
-        assert!(row.cells.iter().take(indent).all(Option::is_none), "{:?}", row.line.to_string());
-        let start = row.cells.iter().flatten().next().copied().expect("text has source");
-        let first = row.line.to_string().chars().nth(indent).expect("text");
-        assert!(doc.source[start..].starts_with(first));
+    for blocks in cuts() {
+        let (doc, layout) = layout("- alpha beta gamma delta\n  - nested words wrap too\n- b", 14, blocks);
+        let rows: Vec<_> = layout.blocks.iter().flat_map(|b| &b.rows).collect();
+        let text: Vec<String> = rows.iter().map(|r| r.line.to_string()).collect();
+        assert_eq!(text, ["∙ alpha beta", "  gamma delta", "  ◦ nested", "    words wrap", "    too", "∙ b"]);
+        for row in rows {
+            let indent = row.line.to_string().chars().take_while(|c| !c.is_alphanumeric()).count();
+            assert!(row.cells.iter().take(indent).all(Option::is_none), "{:?}", row.line.to_string());
+            let start = row.cells.iter().flatten().next().copied().expect("text has source");
+            let first = row.line.to_string().chars().nth(indent).expect("text");
+            assert!(doc.source[start..].starts_with(first));
+        }
     }
 }
 
 #[test]
 fn a_rule_fills_the_width_in_one_column_glyphs() {
-    let (_, layout) = layout("a\n\n***\n\nb", 20);
+    let (_, layout) = layout("a\n\n***\n\nb", 20, Blocks::default());
     let rule = &layout.blocks[1].rows[0];
     assert_eq!(rule.line.to_string(), RULE.to_string().repeat(20));
     // Ambiguous-width glyphs are drawn two columns wide in CJK locales; none is used here.
@@ -84,7 +97,9 @@ fn a_rule_fills_the_width_in_one_column_glyphs() {
 
 #[test]
 fn rendered_text_across_items_has_no_decoration() {
-    let (doc, layout) = layout("- one\n- [ ] two\n  - three\n\n> four", 40);
-    let whole = 0..doc.source.len();
-    assert_eq!(layout.rendered_in_range(&doc.source, &whole), "one two threefour");
+    for blocks in cuts() {
+        let (doc, layout) = layout("- one\n- [ ] two\n  - three\n\n> four", 40, blocks);
+        let whole = 0..doc.source.len();
+        assert_eq!(layout.rendered_in_range(&doc.source, &whole), "one two threefour");
+    }
 }

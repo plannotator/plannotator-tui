@@ -16,8 +16,6 @@ pub(super) struct Items {
     kind: Option<BlockKind>,
     /// The next number of an ordered list.
     number: Option<u64>,
-    /// Whether an item's text sits in a paragraph, which makes the list loose.
-    paragraphs: bool,
     children: Vec<Item>,
 }
 
@@ -46,7 +44,7 @@ impl Items {
             Tag::List(start) => *start,
             _ => None,
         };
-        Self { kind, number, paragraphs: false, children: Vec::new() }
+        Self { kind, number, children: Vec::new() }
     }
 
     /// A child of the block opens at `range`.
@@ -70,13 +68,6 @@ impl Items {
         };
         self.children.push(Item { start: range.start, content: None, opening });
         self.inside(Some(tag), range);
-    }
-
-    /// A grandchild of the block opens: a paragraph right in a list item makes the list loose.
-    pub(super) fn inner(&mut self, tag: &Tag<'_>) {
-        if self.kind == Some(BlockKind::List) && matches!(tag, Tag::Paragraph) {
-            self.paragraphs = true;
-        }
     }
 
     /// An event at `range` inside the block's current child: a tag it opens, or `None` for
@@ -131,24 +122,18 @@ impl Items {
                 source.get(start..end).map_or(end, |text| start + text.trim_end_matches(['\n', '\r']).len())
             })
             .collect();
-        // A blank line between two items, or a paragraph in one, makes a list loose.
-        let blank_between = starts
-            .iter()
-            .skip(1)
-            .zip(&ends)
-            .any(|(&next, &end)| source.get(end..next).is_some_and(|gap| gap.matches('\n').count() > 1));
-        let tight = match self.kind {
-            Some(BlockKind::List) => !self.paragraphs && !blank_between,
-            Some(BlockKind::Table) => true,
-            _ => false,
-        };
+        // The renderer starts each item of a list and each term of a definition list on the
+        // line after the one before, tight or loose: no row between them. A table's rows are
+        // its lines shared out. A quote's blocks keep the row between them.
+        let joined =
+            matches!(self.kind, Some(BlockKind::List | BlockKind::DefinitionList | BlockKind::Table));
         let blocks = self.children.iter().zip(starts.iter().zip(&ends)).enumerate().map(
             |(index, (item, (&start, &end)))| Block {
                 range: start..end,
                 kind: whole.kind,
                 opening: item.opening.clone(),
                 top: whole.top,
-                joined: index > 0 && tight,
+                joined: index > 0 && joined,
             },
         );
         Some(blocks.collect())

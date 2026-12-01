@@ -250,13 +250,14 @@ impl Store {
         self.save()
     }
 
-    /// Remove every annotation resolved into `block`. Returns how many were removed.
+    /// Remove every annotation resolved onto `block`, those that cover it from a block before
+    /// included. Returns how many were removed.
     pub(crate) fn remove_in_block(&mut self, doc: &Document, block: usize) -> Result<usize> {
         let ids: Vec<String> = self
             .annotations
             .iter()
             .zip(&self.resolved)
-            .filter(|(_, r)| matches!(r, Resolution::Range(range) if doc.block_containing(range.start) == Some(block)))
+            .filter(|(_, r)| matches!(r, Resolution::Range(range) if doc.overlaps(block, range)))
             .map(|(a, _)| a.id.clone())
             .collect();
         for id in &ids {
@@ -449,6 +450,26 @@ mod tests {
         let newest = reloaded.placed().last().map(|p| p.annotation.id.clone()).expect("two");
         reloaded.remove(&newest).expect("remove");
         assert!(reloaded.all_delivered(), "back to exactly the delivered set");
+        std::fs::remove_dir_all(&root).expect("cleanup");
+    }
+
+    /// A note made on a whole list (as 0.14.0 made them) covers each item: clearing any
+    /// item removes it, and a note on the paragraph before stays.
+    #[test]
+    fn clearing_an_item_removes_a_note_made_on_its_whole_list() {
+        let root = temp_root("clear-item");
+        let location = Location::for_file(&root.join("data"), "proj", &root.join("doc.md"));
+        let source = "Intro\n\n- alpha\n- beta\n- gamma\n\nAfter\n";
+        let doc = Document::parse(source.to_owned());
+        assert_eq!(doc.block_text(2), "- beta");
+        let mut store = Store::load(&location, &doc).expect("empty");
+        let list = source.find("- alpha").expect("list")..source.find("gamma").expect("gamma") + 5;
+        store.add(&doc, list, "alpha beta gamma".into(), Kind::Comment, "on the list".into()).expect("add");
+        store.add(&doc, 0..5, "Intro".into(), Kind::Comment, "intro".into()).expect("add");
+        assert_eq!(store.remove_in_block(&doc, 4).expect("after"), 0, "nothing on the paragraph after");
+        assert_eq!(store.remove_in_block(&doc, 2).expect("beta"), 1, "the list note, from its second item");
+        let left: Vec<_> = store.placed().iter().map(|p| p.annotation.body.clone()).collect();
+        assert_eq!(left, ["intro"]);
         std::fs::remove_dir_all(&root).expect("cleanup");
     }
 
