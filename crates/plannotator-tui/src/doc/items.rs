@@ -20,8 +20,8 @@ pub(super) struct Items {
     /// list is loose.
     paragraphs: bool,
     children: Vec<Item>,
-    /// Where the last content of the block ends, in any child or none.
-    content: Option<usize>,
+    /// Where the parser ends the block's last child.
+    last: Option<usize>,
 }
 
 struct Item {
@@ -49,11 +49,12 @@ impl Items {
             Tag::List(start) => *start,
             _ => None,
         };
-        Self { kind, number, paragraphs: false, children: Vec::new(), content: None }
+        Self { kind, number, paragraphs: false, children: Vec::new(), last: None }
     }
 
     /// A child of the block opens at `range`.
     pub(super) fn start(&mut self, tag: &Tag<'_>, range: &Range<usize>) {
+        self.last = Some(range.end);
         let opening = match (self.kind, tag) {
             (Some(BlockKind::List), Tag::Item) => match self.number.as_mut() {
                 Some(next) => {
@@ -96,18 +97,13 @@ impl Items {
                     | Tag::FootnoteDefinition(_)
             )
         );
-        if container {
-            return;
-        }
-        self.content = Some(self.content.map_or(range.end, |end| end.max(range.end)));
-        if let Some(item) = self.children.last_mut() {
+        if let Some(item) = self.children.last_mut().filter(|_| !container) {
             item.content = Some(item.content.map_or(range.end, |end| end.max(range.end)));
         }
     }
 
-    /// A rule, HTML or other leaf right in the block is content; in a quote it is an item.
+    /// A rule or HTML directly inside a quote is one of its items.
     pub(super) fn leaf(&mut self, range: &Range<usize>) {
-        self.content = Some(self.content.map_or(range.end, |end| end.max(range.end)));
         if self.kind == Some(BlockKind::BlockQuote) {
             self.children.push(Item {
                 start: range.start,
@@ -118,11 +114,12 @@ impl Items {
     }
 
     /// Where a definition list that opened at `start` and that the parser closed at `end`
-    /// really ends: at its last definition. The parser closes it only once it has read the
-    /// paragraph after it, and gives that paragraph's end. Any other block ends at `end`.
+    /// really ends: where its last definition does, whatever that ends in. The parser closes
+    /// the list only once it has read the paragraph after it, and gives that paragraph's end.
+    /// Any other block ends at `end`.
     pub(super) fn end(&self, kind: BlockKind, start: usize, end: usize) -> usize {
-        match (kind, self.content) {
-            (BlockKind::DefinitionList, Some(content)) => content.clamp(start, end),
+        match (kind, self.last) {
+            (BlockKind::DefinitionList, Some(last)) => last.clamp(start, end),
             _ => end,
         }
     }
@@ -143,8 +140,12 @@ impl Items {
             .enumerate()
             .map(|(index, (item, &start))| {
                 let next = starts.get(index + 1).copied().unwrap_or(whole.range.end);
-                // An empty item is its marker line.
-                let end = item.content.unwrap_or_else(|| line_end(source, start));
+                // A term keeps its definitions up to the next term, whatever they end in: a
+                // link's reference, an empty quote, a lone `:`. An empty item is its marker line.
+                let end = match self.kind {
+                    Some(BlockKind::DefinitionList) => next,
+                    _ => item.content.unwrap_or_else(|| line_end(source, start)),
+                };
                 let end = end.clamp(start, next);
                 source.get(start..end).map_or(end, |text| start + text.trim_end_matches(['\n', '\r']).len())
             })

@@ -305,11 +305,21 @@ fn split_blocks(source: &str, front_matter: bool, cut: Blocks) -> Vec<Block> {
         }
     }
 
+    // A definition list never runs into the block after it, nor keeps the blank lines before.
+    let starts: Vec<usize> = blocks.iter().skip(1).map(|b| b.range.start).collect();
+    for (block, next) in blocks.iter_mut().zip(starts) {
+        if block.kind == BlockKind::DefinitionList {
+            block.range.end = block.range.end.clamp(block.range.start, next);
+        }
+    }
     // Trailing newlines are not part of a block's text: quotes stay stable across files
     // that differ only in final-newline conventions.
     for block in &mut blocks {
         let text = &source[block.range.clone()];
-        let trimmed = text.trim_end_matches(['\n', '\r']);
+        let trimmed = match block.kind {
+            BlockKind::DefinitionList => text.trim_end_matches([' ', '\t', '\n', '\r']),
+            _ => text.trim_end_matches(['\n', '\r']),
+        };
         block.range.end = block.range.start + trimmed.len();
     }
     blocks.retain(|b| !b.range.is_empty());

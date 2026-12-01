@@ -149,6 +149,34 @@ fn an_indented_loose_list_draws_its_items_whole_as_it_does_split() {
     assert_eq!((seen[0].1.as_str(), seen[1].1.as_str()), ("b r", "b r"), "{seen:?}");
 }
 
+/// Items indented by a tab, or empty, in a loose list draw their bullets, whole and split.
+#[test]
+fn tab_indented_and_empty_items_of_a_loose_list_draw_their_bullets() {
+    for (source, bullets) in [
+        ("- x\n\n\t- a\n\n\t- b", &["∙ x", "◦ a", "◦ b"][..]),
+        ("  -\n\n  - b\n\n  -\n", &["∙", "∙ b", "∙"][..]),
+    ] {
+        for blocks in [crate::doc::Blocks::WHOLE, crate::doc::Blocks::SPLIT] {
+            let doc = Document::parse_into(source.to_owned(), blocks);
+            let drawn = screen(&DocLayout::build(&doc, 40));
+            let rows: Vec<_> = drawn.iter().map(|r| r.trim()).filter(|r| !r.is_empty()).collect();
+            assert_eq!(rows, bullets, "{source:?} cut {blocks:?}: {drawn:?}");
+        }
+    }
+}
+
+/// A definition whose link is defined at its end draws the link, whole and split.
+#[test]
+fn a_link_defined_at_the_end_of_a_definition_draws_as_a_link() {
+    let source = "Term\n: see [x][r]\n\n  [r]: http://x\n\nAfter";
+    for blocks in [crate::doc::Blocks::WHOLE, crate::doc::Blocks::SPLIT] {
+        let doc = Document::parse_into(source.to_owned(), blocks);
+        let layout = DocLayout::build(&doc, 40);
+        let text = layout.rendered_in_range(source, &(0..source.len()));
+        assert!(text.starts_with("Term see x ") && !text.contains('['), "{blocks:?}: {text:?}");
+    }
+}
+
 /// Over documents of every kind, whole and split, blocks come in source order and never
 /// overlap, and every cell drawn with a source byte shows one inside its own block.
 #[test]
@@ -157,6 +185,12 @@ fn blocks_never_overlap_and_each_draws_only_its_own_source() {
         "Term\n: a\n\nTerm2\n: b\n\nAfter",
         "Term\n: a\n\nAfter\n",
         "A\n: a\nB\n: b\n\nAfter\n\nMore\n",
+        "Term\n: see [x][r]\n\n  [r]: http://x\n\nAfter",
+        "Term\n:\n\nAfter",
+        "Term\n: a\n\n  >\n\nAfter",
+        "Term\n: a\n\n  - b\n  -\n\nAfter",
+        "- x\n\n\t- a\n\n\t- b",
+        "  -\n\n  - b\n\n  -\n",
         "Intro\n\nTerm\n: one\n: two\n\nOther\n: three\n\n> q\n",
         "   - a\n     > q\n\n   - b\n     > r",
         "Intro\n\n- a\n- b\n- c\n\nAfter\n",
