@@ -38,7 +38,7 @@ fn each_item_of_a_top_level_list_is_a_block_and_keeps_its_nested_list() {
     let kinds: Vec<_> = doc.blocks.iter().map(|b| b.kind).collect();
     assert_eq!(kinds[1..], [BlockKind::List; 6]);
     let joined: Vec<_> = doc.blocks.iter().map(|b| b.joined).collect();
-    assert_eq!(joined, [false, false, true, false, true, false, false]);
+    assert_eq!(joined, [false, false, true, false, true, false, true]);
     let tops: Vec<_> = doc.blocks.iter().map(|b| b.top).collect();
     assert_eq!(tops, [0, 1, 1, 2, 2, 3, 3]);
     let numbers: Vec<_> = doc.blocks[3..5].iter().map(|b| b.opening.clone()).collect();
@@ -54,7 +54,8 @@ fn a_quote_splits_into_its_blocks_and_a_definition_list_into_its_terms() {
         kinds,
         [BlockKind::BlockQuote, BlockKind::BlockQuote, BlockKind::DefinitionList, BlockKind::DefinitionList]
     );
-    assert!(doc.blocks.iter().all(|b| !b.joined), "a blank line sets each apart");
+    let joined: Vec<_> = doc.blocks.iter().map(|b| b.joined).collect();
+    assert_eq!(joined, [false, false, false, true], "a quote's blocks keep a row between them");
 }
 
 /// An item ends where the next begins, without the blank `>` lines between them.
@@ -74,22 +75,25 @@ fn an_item_keeps_code_that_ends_in_a_line_of_only_a_quote_mark() {
     assert_eq!(texts(&items(">     code\n>     >\n>\n> para\n")), [">     code\n>     >", "> para"]);
 }
 
-/// Only a tight list's items sit row after row; whole, a quote or a loose list keeps a
-/// row between its blocks even where the source has no blank line.
+/// The whole list draws each item, and each term of a definition list, on the row after
+/// the one before, tight or loose; a quote keeps a row between its blocks.
 #[test]
-fn only_the_items_of_a_tight_list_are_joined() {
+fn the_items_of_a_list_are_joined_tight_or_loose_and_a_quotes_blocks_are_not() {
     let loose = items("- a\n\n  ```\n  x\n  ```\n- b\n");
     assert_eq!(texts(&loose), ["- a\n\n  ```\n  x\n  ```", "- b"]);
-    assert!(loose.blocks.iter().all(|b| !b.joined));
     let quote = items("> # H\n> text\n");
     assert_eq!(texts(&quote), ["> # H", "> text"]);
     assert!(quote.blocks.iter().all(|b| !b.joined));
-    for loose in ["- # A\n\n- # B\n", "- ```\n  x\n  ```\n\n- ```\n  y\n  ```\n"] {
-        assert!(items(loose).blocks.iter().all(|b| !b.joined), "{loose:?}");
+    for list in [
+        "- a\n  more\n- b\n",
+        "- # A\n\n- # B\n",
+        "- ```\n  x\n  ```\n\n- ```\n  y\n  ```\n",
+        "- a\n\n  ```\n  x\n  ```\n- b\n",
+        "Term\n: one\n\nOther\n: two\n",
+    ] {
+        let joined: Vec<_> = items(list).blocks.iter().map(|b| b.joined).collect();
+        assert_eq!(joined, [false, true], "{list:?}");
     }
-    let tight = items("- a\n  more\n- b\n");
-    let joined: Vec<_> = tight.blocks.iter().map(|b| b.joined).collect();
-    assert_eq!(joined, [false, true]);
 }
 
 #[test]

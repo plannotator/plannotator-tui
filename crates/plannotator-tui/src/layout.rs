@@ -90,7 +90,8 @@ pub(crate) struct RenderedBlock {
     hangs: Vec<Hang>,
     /// A heading's level.
     heading: Option<u8>,
-    /// Drawn right under the block before it, with no gap row: an item of a tight list.
+    /// Drawn right under the block before it, with no gap row: an item of a list or a term of
+    /// a definition list after the first.
     joined: bool,
     /// The top-level Markdown block it is, or is an item of.
     top: usize,
@@ -184,10 +185,13 @@ fn render_block(doc: &Document, index: usize) -> RenderedBlock {
             let offsets = align(&plain, &syntax.aligned_source(source, base), base);
             let decorated = decorate::decorate(&syntax, source, base, text, offsets);
             let nested = nested::find(source, base);
+            // An item the next item of its list follows keeps the row its last code leaves,
+            // as the whole list draws it.
+            let continues = doc.blocks.get(index + 1).is_some_and(|b| b.joined);
             if nested.is_empty() {
                 block(decorated, nested)
             } else {
-                block(nested::restyle(decorated, &nested), nested)
+                block(nested::restyle(decorated, &nested, continues), nested)
             }
         }
         BlockKind::DefinitionList => {

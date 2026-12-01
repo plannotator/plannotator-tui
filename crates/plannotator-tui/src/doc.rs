@@ -95,7 +95,8 @@ pub(crate) struct Block {
     /// keep it as their block hint, so the hint doesn't depend on [`Blocks`].
     pub(crate) top: usize,
     /// Whether the block is drawn right under the one before it, with no row between: an
-    /// item of a tight list after the first.
+    /// item of a list or a term of a definition list after the first, as the whole list
+    /// draws them.
     pub(crate) joined: bool,
 }
 
@@ -237,9 +238,6 @@ fn split_blocks(source: &str, front_matter: bool, cut: Blocks) -> Vec<Block> {
                 } else if depth == 1 {
                     items.start(&tag, &range);
                 } else {
-                    if depth == 2 {
-                        items.inner(&tag);
-                    }
                     items.inside(Some(&tag), &range);
                 }
                 depth += 1;
