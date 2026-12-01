@@ -309,7 +309,7 @@ fn split_blocks(source: &str, front_matter: bool, cut: Blocks) -> Vec<Block> {
     let starts: Vec<usize> = blocks.iter().skip(1).map(|b| b.range.start).collect();
     for (block, next) in blocks.iter_mut().zip(starts) {
         if block.kind == BlockKind::DefinitionList {
-            block.range.end = block.range.end.clamp(block.range.start, next);
+            block.range.end = block.range.end.min(next).max(block.range.start);
         }
     }
     // Trailing newlines are not part of a block's text: quotes stay stable across files
