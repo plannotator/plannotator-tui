@@ -153,8 +153,21 @@ fn render_block(doc: &Document, index: usize) -> RenderedBlock {
     let base = doc.blocks.get(index).map_or(0, |b| b.range.start);
     let opening = doc.blocks.get(index).map(|b| &b.opening);
     let protected = protect(source);
-    let styles = Styles { fences: kind != BlockKind::CodeBlock };
-    let text = own(tui_markdown::from_str_with_options(&protected, &Options::new(styles)));
+    let options = Options::new(Styles { fences: kind != BlockKind::CodeBlock });
+    // An item of a loose list is drawn as the second item of a loose list, after an empty
+    // one whose line is then dropped: alone it may parse as a tight list of one.
+    let sibling = doc.blocks.get(index).filter(|b| b.loose).and_then(|_| loose_sibling(source));
+    let text = match sibling {
+        Some(sibling) => {
+            let mut text =
+                own(tui_markdown::from_str_with_options(&format!("{sibling}\n\n{protected}"), &options));
+            if !text.lines.is_empty() {
+                text.lines.remove(0);
+            }
+            text
+        }
+        None => own(tui_markdown::from_str_with_options(&protected, &options)),
+    };
     let text = if matches!(protected, Cow::Owned(_)) { strip_marks(text) } else { text };
     let plain: Vec<String> = text.lines.iter().map(ToString::to_string).collect();
     let block = |Decorated { text, offsets, hangs }, nested| RenderedBlock {
@@ -205,6 +218,21 @@ fn render_block(doc: &Document, index: usize) -> RenderedBlock {
             block(Decorated { text, offsets, hangs: Vec::new() }, Vec::new())
         }
     }
+}
+
+/// The line of an empty list item that, a blank line before `item`, makes `item` the second
+/// item of a loose list of its kind: the same bullet, or the number before the item's own
+/// with the same `.` or `)`, so the item keeps its number. `None` for an item numbered 0.
+fn loose_sibling(item: &str) -> Option<String> {
+    let line = item.lines().next()?.trim_start_matches(' ');
+    let bullet = line.chars().next().filter(|c| matches!(c, '-' | '*' | '+'));
+    if let Some(bullet) = bullet {
+        return Some(bullet.to_string());
+    }
+    let digits = line.chars().take_while(char::is_ascii_digit).count();
+    let delimiter = line.get(digits..)?.chars().next().filter(|c| matches!(c, '.' | ')'))?;
+    let number: u64 = line.get(..digits)?.parse().ok()?;
+    Some(format!("{}{delimiter}", number.checked_sub(1)?))
 }
 
 /// Languages a reader meets first: the info string and code of the first few code blocks

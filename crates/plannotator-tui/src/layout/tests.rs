@@ -96,6 +96,24 @@ fn split_lists_and_definition_lists_draw_row_for_row_as_whole_ones() {
         "- [ ] open\n- [x] done\n  - [ ] sub\n\n1. [x] first\n2. [ ] second\n",
         "Intro\n\nTerm\n: def one\n\nTerm2\n: def two, long enough to wrap at a narrow width\n: another\n",
         "> - a\n> - b\n>\n> para\n\n- after the quote\n- and more\n",
+        // A block right under an item's first line, in a loose list and in a tight one: drawn
+        // alone, the item is a list of its own, which must be as loose as the list it is in.
+        "- a\n  > q\n  > r\n\n- b\n",
+        "- a\n  | x | y |\n  |---|---|\n  | 1 | 2 |\n\n- b\n",
+        "- a\n  <div>block</div>\n\n- b\n",
+        "- a\n  ```\n  x\n  ```\n\n- b\n",
+        "- a\n  - n1\n  - n2\n\n- b\n",
+        "- a\n  > q\n  > r\n- b\n",
+        "- a\n  | x | y |\n  |---|---|\n  | 1 | 2 |\n- b\n",
+        "- a\n  <div>block</div>\n- b\n",
+        "- a\n  ```\n  x\n  ```\n- b\n",
+        "- a\n  - n1\n  - n2\n- b\n",
+        // Loose for another item's sake, the last item, other markers, ordered lists.
+        "- a\n  > q\n- b\n\n  second paragraph of b\n",
+        "- a\n\n- b\n  > q\n",
+        "* a\n  > q\n\n* b\n\nText.\n\n+ a\n  > q\n\n+ b\n",
+        "1. a\n   > q\n\n2. b\n\nText.\n\n3) a\n   ```\n   x\n   ```\n\n4) b\n",
+        "1. a\n1. b\n   > q\n\n1. c\n",
     ];
     for source in documents {
         let split = Document::parse_into(source.to_owned(), crate::doc::Blocks::default());
