@@ -661,7 +661,8 @@ definitions = "split"   # or "whole"
 tables = "whole"        # or "split": the header and each row below it
 ```
 
-A table split into rows still draws as one, with its columns fitted to all its rows.
+A table split into rows still draws as one, with its columns fitted to all its rows, and a
+note made on the whole table is on each of its rows.
 
 A mouse selection is copied to the clipboard when you release the button, in a document and
 in the code review (the selected lines' code). To leave the clipboard alone, as with Herdr's

@@ -115,8 +115,9 @@ fn table_rows() -> crate::doc::Blocks {
     crate::doc::Blocks { tables: crate::doc::Cut::Split, ..crate::doc::Blocks::default() }
 }
 
-/// Split into rows, a table draws as it does whole, at any width and after a reflow: the
-/// columns are fitted to the whole table and the header keeps its rules.
+/// Split into rows, a table draws as it does whole, at any width and after a reflow, styles
+/// and source cells included: the columns are fitted to the whole table and the header
+/// keeps its rules.
 #[test]
 fn a_table_cut_into_rows_draws_as_it_does_whole() {
     let split = Document::parse_into(TABLE.to_owned(), table_rows());
@@ -125,9 +126,9 @@ fn a_table_cut_into_rows_draws_as_it_does_whole() {
     let mut reflowed = DocLayout::build(&split, 80);
     for width in [80, 30, 20, 8] {
         let (cut, one) = (DocLayout::build(&split, width), DocLayout::build(&whole, width));
-        assert_eq!(screen(&cut), screen(&one), "at {width}");
+        assert_eq!(drawn(&cut), drawn(&one), "at {width}");
         reflowed.reflow(width);
-        assert_eq!(screen(&reflowed), screen(&one), "reflowed to {width}");
+        assert_eq!(drawn(&reflowed), drawn(&one), "reflowed to {width}");
         let all = 0..TABLE.len();
         assert_eq!(cut.rendered_in_range(&split.source, &all), one.rendered_in_range(&whole.source, &all));
     }
@@ -156,7 +157,7 @@ fn odd_tables_cut_into_rows_draw_as_they_do_whole() {
         assert!(split.blocks.len() > 1, "{source:?}");
         for width in 8..=40 {
             let (cut, one) = (DocLayout::build(&split, width), DocLayout::build(&whole, width));
-            assert_eq!(screen(&cut), screen(&one), "{source:?} at {width}");
+            assert_eq!(drawn(&cut), drawn(&one), "{source:?} at {width}");
         }
     }
 }
@@ -173,7 +174,7 @@ fn a_long_table_cut_into_rows_lays_out_as_one_across_the_first_screens() {
     started.finish();
     assert_eq!(started.blocks.len(), FIRST_ROWS + 101);
     let whole = DocLayout::build(&Document::parse_into(source, crate::doc::Blocks::default()), 12);
-    assert_eq!(screen(&started), screen(&whole));
+    assert_eq!(drawn(&started), drawn(&whole));
 }
 
 const RUST: &str = "Intro.\n\n```rust\nfn main() {\n    let n = 42; // answer\n}\n```\n\nAfter.\n";
