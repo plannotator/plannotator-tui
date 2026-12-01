@@ -20,6 +20,8 @@ pub(super) struct Items {
     /// list is loose.
     paragraphs: bool,
     children: Vec<Item>,
+    /// Where the parser ends the block's last child.
+    last: Option<usize>,
 }
 
 struct Item {
@@ -47,11 +49,12 @@ impl Items {
             Tag::List(start) => *start,
             _ => None,
         };
-        Self { kind, number, paragraphs: false, children: Vec::new() }
+        Self { kind, number, paragraphs: false, children: Vec::new(), last: None }
     }
 
     /// A child of the block opens at `range`.
     pub(super) fn start(&mut self, tag: &Tag<'_>, range: &Range<usize>) {
+        self.last = Some(range.end);
         let opening = match (self.kind, tag) {
             (Some(BlockKind::List), Tag::Item) => match self.number.as_mut() {
                 Some(next) => {
@@ -110,6 +113,17 @@ impl Items {
         }
     }
 
+    /// Where a definition list that opened at `start` and that the parser closed at `end`
+    /// really ends: where its last definition does, whatever that ends in. The parser closes
+    /// the list only once it has read the paragraph after it, and gives that paragraph's end.
+    /// Any other block ends at `end`.
+    pub(super) fn end(&self, kind: BlockKind, start: usize, end: usize) -> usize {
+        match (kind, self.last) {
+            (BlockKind::DefinitionList, Some(last)) => last.clamp(start, end),
+            _ => end,
+        }
+    }
+
     /// The block's items, when it has more than one: each from the start of its first line,
     /// so its text keeps the marker or `>` before it and parses as the same kind of block,
     /// to the end of its content.
@@ -126,8 +140,12 @@ impl Items {
             .enumerate()
             .map(|(index, (item, &start))| {
                 let next = starts.get(index + 1).copied().unwrap_or(whole.range.end);
-                // An empty item is its marker line.
-                let end = item.content.unwrap_or_else(|| line_end(source, start));
+                // A term keeps its definitions up to the next term, whatever they end in: a
+                // link's reference, an empty quote, a lone `:`. An empty item is its marker line.
+                let end = match self.kind {
+                    Some(BlockKind::DefinitionList) => next,
+                    _ => item.content.unwrap_or_else(|| line_end(source, start)),
+                };
                 let end = end.clamp(start, next);
                 source.get(start..end).map_or(end, |text| start + text.trim_end_matches(['\n', '\r']).len())
             })

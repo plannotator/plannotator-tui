@@ -75,9 +75,13 @@ impl Syntax {
                         *next += 1;
                         *next - 1
                     });
-                    let marker = marker_len(source, local, number.is_some());
+                    // An item after a blank line in an indented list starts at its line, before
+                    // the spaces in front of its marker, or at the blank line, before a tab.
+                    let rest = source.get(local..).unwrap_or_default();
+                    let indent = rest.len() - rest.trim_start_matches([' ', '\t', '\n', '\r']).len();
+                    let marker = range.start + indent;
                     Kind::Item {
-                        marker: range.start..range.start + marker,
+                        marker: marker..marker + marker_len(source, local + indent, number.is_some()),
                         number,
                         shown: number,
                         task: None,

@@ -202,6 +202,90 @@ fn each_row_of_a_top_level_table_is_a_block_when_split() {
     assert_eq!(texts(&header), ["| a |\n|---|"], "a table of only a header stays as it is");
 }
 
+/// A definition list ends where its last definition ends, whole or split, however many terms
+/// it has: the paragraph after it is a block of its own and part of no other.
+#[test]
+fn a_definition_list_ends_where_its_last_definition_ends() {
+    let cases: [(&str, &[&str], &[&str]); 3] = [
+        (
+            "Term\n: a\n\nTerm2\n: b\n\nAfter",
+            &["Term\n: a\n\nTerm2\n: b", "After"],
+            &["Term\n: a", "Term2\n: b", "After"],
+        ),
+        ("Term\n: a\n\nAfter", &["Term\n: a", "After"], &["Term\n: a", "After"]),
+        // `B` carries on definition `a`, so the list has one term.
+        ("A\n: a\nB\n: b\n\nAfter", &["A\n: a\nB\n: b", "After"], &["A\n: a\nB\n: b", "After"]),
+    ];
+    for (source, whole, split) in cases {
+        for (blocks, expected) in [(Blocks::WHOLE, whole), (Blocks::SPLIT, split)] {
+            let doc = Document::parse_into(source.to_owned(), blocks);
+            assert_eq!(texts(&doc), expected, "{source:?} cut {blocks:?}");
+            let tops: Vec<_> = doc.blocks.iter().map(|b| b.top).collect();
+            assert_eq!(tops.last(), Some(&1), "{source:?} cut {blocks:?}");
+            assert_eq!(doc.top_block_containing(source.len() - 1), Some(1));
+        }
+    }
+}
+
+/// However its last definition ends, in a link reference definition, an empty definition,
+/// an empty quote or an empty list item, a definition list keeps all of it and stops at the
+/// blank line before the paragraph after it.
+#[test]
+fn a_definition_list_keeps_a_last_definition_that_ends_in_no_text() {
+    for source in [
+        "Term\n: see [x][r]\n\n  [r]: http://x\n\nAfter",
+        "Term\n:\n\nAfter",
+        "Term\n: a\n\n  >\n\nAfter",
+        "Term\n: a\n\n  - b\n  -\n\nAfter",
+        "Term\n: a\n\nTerm2\n:\n\nAfter",
+    ] {
+        let list = source.find("\n\nAfter").expect("after");
+        for blocks in [Blocks::WHOLE, Blocks::SPLIT] {
+            let doc = Document::parse_into(source.to_owned(), blocks);
+            let what = format!("{source:?} cut {blocks:?}: {:?}", texts(&doc));
+            assert!(doc.blocks.len() >= 2, "{what}");
+            let (last_term, after) = (&doc.blocks[doc.blocks.len() - 2], &doc.blocks[doc.blocks.len() - 1]);
+            assert_eq!(doc.blocks[0].range.start, 0, "{what}");
+            assert_eq!(last_term.range.end, list, "{what}");
+            assert_eq!(&source[after.range.clone()], "After", "{what}");
+            assert_eq!((last_term.top, after.top), (0, 1), "{what}");
+        }
+    }
+}
+
+/// A note saved on a whole definition list as it used to be cut, over the paragraph after it,
+/// still lands on that list once the text above it changes: the quote is in the document
+/// four times, two of them with the same text around them, and the block hint picks the
+/// one the note was made on.
+#[test]
+fn a_note_saved_over_a_definition_list_and_the_paragraph_after_finds_it_again() {
+    use plannotator_tui_schema::{Anchor, Kind, Resolution, SourceRange, resolve};
+    let section = "## S\n\nTerm\n: a\n\nTerm2\n: b\n\nAfter\n\n";
+    let quote = "Term\n: a\n\nTerm2\n: b\n\nAfter";
+    let saved_on = section.repeat(4);
+    let third = section.len() * 2 + section.find("Term").expect("term");
+    let range = SourceRange { start: third, end: third + quote.len(), version: "v1".into() };
+    // Heading, list and paragraph in each section: the third list was top-level block 7.
+    let anchor = Anchor::new(quote, &saved_on, range, Kind::Comment, Some(7));
+    let edited = format!("Intro.\n\n{saved_on}");
+    let moved = "Intro.\n\n".len() + third;
+    for blocks in [Blocks::WHOLE, Blocks::SPLIT] {
+        let doc = Document::parse_into(edited.clone(), blocks);
+        let found = resolve(&anchor, &edited, |o| doc.top_block_containing(o));
+        assert_eq!(found, Resolution::Range(moved..moved + quote.len()), "{blocks:?}");
+        let on: Vec<_> = (0..doc.blocks.len())
+            .filter(|&i| doc.overlaps(i, &(moved..moved + quote.len())))
+            .map(|i| (doc.blocks[i].top, doc.blocks[i].kind))
+            .collect();
+        let list = BlockKind::DefinitionList;
+        let expected: &[(usize, BlockKind)] = match blocks.definitions {
+            Cut::Whole => &[(8, list), (9, BlockKind::Paragraph)],
+            Cut::Split => &[(8, list), (8, list), (9, BlockKind::Paragraph)],
+        };
+        assert_eq!(on, expected, "{blocks:?}");
+    }
+}
+
 /// By default a document is cut as Plannotator cuts it: each item of a list and each term
 /// of a definition list is a block, a quote and a table are one.
 #[test]

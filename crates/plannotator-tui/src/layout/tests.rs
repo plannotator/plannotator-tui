@@ -114,6 +114,9 @@ fn split_lists_and_definition_lists_draw_row_for_row_as_whole_ones() {
         "* a\n  > q\n\n* b\n\nText.\n\n+ a\n  > q\n\n+ b\n",
         "1. a\n   > q\n\n2. b\n\nText.\n\n3) a\n   ```\n   x\n   ```\n\n4) b\n",
         "1. a\n1. b\n   > q\n\n1. c\n",
+        // Indented items, and a definition list right above a paragraph.
+        "   - a\n     > q\n\n   - b\n     > r\n",
+        "Term\n: a\n\nTerm2\n: b\n\nAfter\n",
     ];
     for source in documents {
         let split = Document::parse_into(source.to_owned(), crate::doc::Blocks::default());
@@ -122,6 +125,96 @@ fn split_lists_and_definition_lists_draw_row_for_row_as_whole_ones() {
         for width in [40, 12] {
             let (split, whole) = (DocLayout::build(&split, width), DocLayout::build(&whole, width));
             assert_eq!(drawn(&split), drawn(&whole), "{source:?} at {width} columns");
+        }
+    }
+}
+
+/// A whole list indented under the margin draws and reads its later items as the split one
+/// does: a bullet, not the marker as written.
+#[test]
+fn an_indented_loose_list_draws_its_items_whole_as_it_does_split() {
+    let source = "   - a\n     > q\n\n   - b\n     > r";
+    let item = source.find("- b").expect("b")..source.len();
+    let mut seen = Vec::new();
+    for blocks in [crate::doc::Blocks::WHOLE, crate::doc::Blocks::SPLIT] {
+        let doc = Document::parse_into(source.to_owned(), blocks);
+        let layout = DocLayout::build(&doc, 40);
+        let ranges: Vec<_> = doc.blocks.iter().map(|b| b.range.clone()).collect();
+        let text = layout.rendered_in_range(source, &item);
+        seen.push((screen(&layout), text, ranges));
+    }
+    let lines = |screen: &[String]| screen.iter().filter(|r| !r.is_empty()).cloned().collect::<Vec<_>>();
+    assert_eq!(lines(&seen[0].0), lines(&seen[1].0), "{seen:?}");
+    assert!(seen[0].0.contains(&"∙ b".to_owned()), "{seen:?}");
+    assert_eq!((seen[0].1.as_str(), seen[1].1.as_str()), ("b r", "b r"), "{seen:?}");
+}
+
+/// Items indented by a tab, or empty, in a loose list draw their bullets, whole and split.
+#[test]
+fn tab_indented_and_empty_items_of_a_loose_list_draw_their_bullets() {
+    for (source, bullets) in [
+        ("- x\n\n\t- a\n\n\t- b", &["∙ x", "◦ a", "◦ b"][..]),
+        ("  -\n\n  - b\n\n  -\n", &["∙", "∙ b", "∙"][..]),
+    ] {
+        for blocks in [crate::doc::Blocks::WHOLE, crate::doc::Blocks::SPLIT] {
+            let doc = Document::parse_into(source.to_owned(), blocks);
+            let drawn = screen(&DocLayout::build(&doc, 40));
+            let rows: Vec<_> = drawn.iter().map(|r| r.trim()).filter(|r| !r.is_empty()).collect();
+            assert_eq!(rows, bullets, "{source:?} cut {blocks:?}: {drawn:?}");
+        }
+    }
+}
+
+/// A definition whose link is defined at its end draws the link, whole and split.
+#[test]
+fn a_link_defined_at_the_end_of_a_definition_draws_as_a_link() {
+    let source = "Term\n: see [x][r]\n\n  [r]: http://x\n\nAfter";
+    for blocks in [crate::doc::Blocks::WHOLE, crate::doc::Blocks::SPLIT] {
+        let doc = Document::parse_into(source.to_owned(), blocks);
+        let layout = DocLayout::build(&doc, 40);
+        let text = layout.rendered_in_range(source, &(0..source.len()));
+        assert!(text.starts_with("Term see x ") && !text.contains('['), "{blocks:?}: {text:?}");
+    }
+}
+
+/// Over documents of every kind, whole and split, blocks come in source order and never
+/// overlap, and every cell drawn with a source byte shows one inside its own block.
+#[test]
+fn blocks_never_overlap_and_each_draws_only_its_own_source() {
+    let documents = [
+        "Term\n: a\n\nTerm2\n: b\n\nAfter",
+        "Term\n: a\n\nAfter\n",
+        "A\n: a\nB\n: b\n\nAfter\n\nMore\n",
+        "Term\n: see [x][r]\n\n  [r]: http://x\n\nAfter",
+        "Term\n:\n\nAfter",
+        "Term\n: a\n\n  >\n\nAfter",
+        "Term\n: a\n\n  - b\n  -\n\nAfter",
+        "- x\n\n\t- a\n\n\t- b",
+        "  -\n\n  - b\n\n  -\n",
+        "Intro\n\nTerm\n: one\n: two\n\nOther\n: three\n\n> q\n",
+        "   - a\n     > q\n\n   - b\n     > r",
+        "Intro\n\n- a\n- b\n- c\n\nAfter\n",
+        "- a\n\n  ```\n  x\n  ```\n\n- b\n\nAfter\n",
+        "> - a\n> - b\n>\n> para\n\n- after the quote\n- and more\n",
+        "1. a\n   > q\n\n2. b\n\nText.\n\n3) a\n   ```\n   x\n   ```\n\n4) b\n",
+        "# Title\n\nText.\n\n## Section\n\n---\n\n### Sub\n",
+        TABLE,
+        NESTED,
+        RUST,
+    ];
+    for source in documents {
+        for blocks in [crate::doc::Blocks::WHOLE, crate::doc::Blocks::SPLIT] {
+            let doc = Document::parse_into(source.to_owned(), blocks);
+            let ranges: Vec<_> = doc.blocks.iter().map(|b| b.range.clone()).collect();
+            let ordered = ranges.windows(2).all(|pair| pair[0].end <= pair[1].start);
+            assert!(ordered, "{source:?} cut {blocks:?}: {ranges:?}");
+            let layout = DocLayout::build(&doc, 30);
+            assert_eq!(layout.blocks.len(), doc.blocks.len(), "{source:?}");
+            for (range, drawn) in ranges.iter().zip(&layout.blocks) {
+                let cells = drawn.rows.iter().flat_map(|row| row.cells.iter().flatten());
+                let outside: Vec<_> = cells.filter(|o| !range.contains(o)).collect();
+                assert!(outside.is_empty(), "{source:?} cut {blocks:?}: {range:?} draws {outside:?}");
+            }
         }
     }
 }
