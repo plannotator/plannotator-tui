@@ -16,6 +16,9 @@ pub(super) struct Items {
     kind: Option<BlockKind>,
     /// The next number of an ordered list.
     number: Option<u64>,
+    /// Whether text sits in a paragraph right in a list item: the parser's word that the
+    /// list is loose.
+    paragraphs: bool,
     children: Vec<Item>,
 }
 
@@ -44,7 +47,7 @@ impl Items {
             Tag::List(start) => *start,
             _ => None,
         };
-        Self { kind, number, children: Vec::new() }
+        Self { kind, number, paragraphs: false, children: Vec::new() }
     }
 
     /// A child of the block opens at `range`.
@@ -68,6 +71,13 @@ impl Items {
         };
         self.children.push(Item { start: range.start, content: None, opening });
         self.inside(Some(tag), range);
+    }
+
+    /// A grandchild of the block opens: a paragraph right in a list item makes the list loose.
+    pub(super) fn inner(&mut self, tag: &Tag<'_>) {
+        if self.kind == Some(BlockKind::List) && matches!(tag, Tag::Paragraph) {
+            self.paragraphs = true;
+        }
     }
 
     /// An event at `range` inside the block's current child: a tag it opens, or `None` for
@@ -134,6 +144,7 @@ impl Items {
                 opening: item.opening.clone(),
                 top: whole.top,
                 joined: index > 0 && joined,
+                loose: self.paragraphs,
             },
         );
         Some(blocks.collect())

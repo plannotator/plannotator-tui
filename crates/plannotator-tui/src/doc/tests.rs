@@ -39,6 +39,8 @@ fn each_item_of_a_top_level_list_is_a_block_and_keeps_its_nested_list() {
     assert_eq!(kinds[1..], [BlockKind::List; 6]);
     let joined: Vec<_> = doc.blocks.iter().map(|b| b.joined).collect();
     assert_eq!(joined, [false, false, true, false, true, false, true]);
+    let loose: Vec<_> = doc.blocks.iter().map(|b| b.loose).collect();
+    assert_eq!(loose, [false, false, false, false, false, true, true], "the parser's looseness, per list");
     let tops: Vec<_> = doc.blocks.iter().map(|b| b.top).collect();
     assert_eq!(tops, [0, 1, 1, 2, 2, 3, 3]);
     let numbers: Vec<_> = doc.blocks[3..5].iter().map(|b| b.opening.clone()).collect();

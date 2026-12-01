@@ -102,6 +102,9 @@ pub(crate) struct Block {
     /// item of a list or a term of a definition list after the first, as the whole list
     /// draws them, or a table row after the header.
     pub(crate) joined: bool,
+    /// An item of a loose list. The list's looseness decides how each item's text is drawn,
+    /// and an item read on its own may look tight.
+    pub(crate) loose: bool,
 }
 
 /// What a block's opening tag says beyond its kind, passed on for the renderer's house style.
@@ -245,8 +248,14 @@ fn split_blocks(source: &str, front_matter: bool, cut: Blocks) -> Vec<Block> {
     options.remove(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS);
     for (event, range) in Parser::new_ext(&source[body..], options).into_offset_iter() {
         let range = range.start + body..range.end + body;
-        let leaf =
-            |kind| Block { range: range.clone(), kind, opening: Opening::Plain, top: tops, joined: false };
+        let leaf = |kind| Block {
+            range: range.clone(),
+            kind,
+            opening: Opening::Plain,
+            top: tops,
+            joined: false,
+            loose: false,
+        };
         match event {
             Event::Start(tag) => {
                 if depth == 0 {
@@ -255,6 +264,9 @@ fn split_blocks(source: &str, front_matter: bool, cut: Blocks) -> Vec<Block> {
                 } else if depth == 1 {
                     items.start(&tag, &range);
                 } else {
+                    if depth == 2 {
+                        items.inner(&tag);
+                    }
                     items.inside(Some(&tag), &range);
                 }
                 depth += 1;
@@ -264,7 +276,14 @@ fn split_blocks(source: &str, front_matter: bool, cut: Blocks) -> Vec<Block> {
                 if depth == 0
                     && let Some((start, kind, opening)) = open.take()
                 {
-                    let whole = Block { range: start..range.end, kind, opening, top: tops, joined: false };
+                    let whole = Block {
+                        range: start..range.end,
+                        kind,
+                        opening,
+                        top: tops,
+                        joined: false,
+                        loose: false,
+                    };
                     match items.blocks(source, &whole) {
                         Some(each) => blocks.extend(each),
                         None => blocks.push(whole),

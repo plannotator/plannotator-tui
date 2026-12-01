@@ -458,7 +458,8 @@ default, with rendering unchanged:
 - **Rendering is row for row what the whole list draws.** The renderer starts every item on
   the line after the one before, tight or loose, so items have no gap row between them; an
   item whose last code block the next item follows keeps the blank row the closing fence
-  leaves; an ordered item keeps its number in the list. A test compares split and whole
+  leaves; an item of a loose list is drawn loose, though alone it may read as a tight list
+  of one; an ordered item keeps its number in the list. A test compares split and whole
   output, rows, styles and source cells, over tight, loose and nested lists, code, a table
   or HTML in an item, ordered and task lists, definition lists and a list in a quote.
 - **Saved notes don't move or go missing.** A note's block hint is still the index of the
