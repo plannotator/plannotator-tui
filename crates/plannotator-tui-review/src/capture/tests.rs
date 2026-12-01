@@ -221,6 +221,63 @@ fn a_commit_review_diffs_against_its_parent_or_the_empty_tree() {
 }
 
 #[test]
+fn a_range_is_one_diff_from_the_oldest_commits_parent_to_the_newest() {
+    let Some(t) = TestRepo::new("range") else { return };
+    t.write("a.txt", "one\n");
+    let root = t.commit_all("root");
+    t.write("b.txt", "first\n");
+    let added = t.commit_all("add b");
+    t.write("a.txt", "two\n");
+    t.commit_all("change a");
+    t.write("b.txt", "first\nsecond\n");
+    let newest = t.commit_all("change b");
+    t.write("a.txt", "three\n");
+    t.commit_all("after the range");
+
+    let range = Scope::Range { from: added.clone(), to: newest.clone() };
+    let capture = t.repo().capture(&range).expect("captures");
+    assert_eq!(capture.scope, range);
+    assert_eq!(capture.commits, Some(3));
+    let short = |sha: &str| sha.get(..7).expect("sha").to_owned();
+    assert_eq!(capture.title(), format!("3 commits {}..{}", short(&added), short(&newest)));
+    assert!(capture.describe().contains("3 commits"), "{}", capture.describe());
+    assert_eq!(
+        (capture.old.clone(), capture.new.clone()),
+        (SideSource::Rev(root.clone()), SideSource::Rev(newest.clone()))
+    );
+    // b.txt added in the first and changed in the last reads as one added file; a.txt shows
+    // the range's change only, not the commit after it.
+    assert_eq!(paths(&capture), ["a.txt", "b.txt"]);
+    let b = capture.file("b.txt").expect("b.txt");
+    assert_eq!((b.status, b.additions, b.deletions), (crate::FileStatus::Added, 2, 0));
+    let patch = text(&capture);
+    assert!(patch.contains("-one\n+two\n") && !patch.contains("three"), "{patch}");
+    assert_eq!(capture.read_side(Side::Old, "b.txt").expect("reads"), None);
+
+    // From the root commit, the empty tree is the old side.
+    let from_root =
+        t.repo().capture(&Scope::Range { from: root.clone(), to: added.clone() }).expect("captures");
+    assert_eq!(from_root.commits, Some(2));
+    assert_eq!(paths(&from_root), ["a.txt", "b.txt"]);
+    assert!(from_root.files.iter().all(|f| f.status == crate::FileStatus::Added));
+    assert_eq!(from_root.read_side(Side::Old, "a.txt").expect("reads"), None);
+}
+
+#[test]
+fn a_range_whose_commits_are_gone_or_out_of_order_says_so() {
+    let Some(t) = TestRepo::new("range-gone") else { return };
+    t.write("a.txt", "one\n");
+    let first = t.commit_all("first");
+    t.write("a.txt", "two\n");
+    let second = t.commit_all("second");
+    let gone = "0123456789abcdef0123456789abcdef01234567";
+    let err = t.repo().capture(&Scope::Range { from: first.clone(), to: gone.into() }).expect_err("gone");
+    assert!(err.to_string().contains("commit 0123456 is no longer in this repository"), "{err}");
+    let err = t.repo().capture(&Scope::Range { from: second, to: first }).expect_err("backwards");
+    assert!(err.to_string().contains("does not come before"), "{err}");
+}
+
+#[test]
 fn a_new_repository_without_commits_still_shows_its_files() {
     let Some(t) = TestRepo::new("unborn") else { return };
     t.write("first.txt", "hello\n");

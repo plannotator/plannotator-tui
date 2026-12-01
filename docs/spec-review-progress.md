@@ -64,6 +64,7 @@ How this app's scopes map to the browser's diff types (`Scope::diff_type`):
 | `--unstaged` | `unstaged` | `null` |
 | `--base REF` (and the default branch review) | `since-base` | the ref as the header names it, e.g. `origin/main` |
 | `--commit SHA` | `commit:<full sha>` | `null` |
+| a range of commits (the change picker's marks) | `range:<oldest full sha>..<newest full sha>`, both included; this app's own, the browser has no range | `null` |
 
 The browser compares against `origin/main` when `origin/HEAD` points there. This app's
 default base `origin/HEAD` resolves to the same name, so their default branch reviews
@@ -88,6 +89,7 @@ diff type:
 | `unstaged` | `git diff`, plus each untracked file |
 | `since-base` | `git diff <merge-base(base, HEAD)>`, plus each untracked file |
 | `commit:<sha>` | `git diff <sha>^..<sha>` (the empty tree for a root commit) |
+| `range:<from>..<to>` | `git diff <from>^..<to>` (the empty tree when `from` is a root commit) |
 
 Both apps run the diff with `-c core.bigFileThreshold=5242880`.
 

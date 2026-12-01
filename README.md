@@ -108,6 +108,7 @@ dimmed. The keys also work without opening the menu.
 | file/folder review | `E` send new · `m` review menu (`R` resend all · `F` finish review · `U` undo · `H` archive) |
 | folder review | `Ctrl+P` open a file by name, including in collapsed folders: type, `↑`/`↓` or click, `Enter`, `Esc` |
 | tree | `j`/`k`; `Enter` open; `.` show/hide dot-prefixed entries (`.agents/`, `.github/`); `E` sends new notes across all reviewed files, including collapsed folders |
+| change picker | `j`/`k` row; `enter` review the row, or the marked commits; `space` mark a commit, two marks make a range; `esc` clear the marks you made, then back to the review; `r` list again; `?` keys |
 | code review | drag with the mouse or `v` select, `v` again to end; `c` comment; `y` copy the selected lines; `s` suggest code; `C` note on the file; `M` note on the whole change; `ctrl+g` post the notes to the pull request on GitHub, after a summary (pull request reviews); `o`/`O` whole file now/before; `d` go to definition, `ctrl+o`/`ctrl+i` back/forward; `]`/`[` hunk; `n`/`N` file; `x` viewed; `ctrl+n` next not viewed; `h`/`l` old/new side; `u` split/unified; `w` wrap; `W` hide or show whitespace-only changes; `(`/`)` move the line between the sides (or drag it); `,` diff settings; `f` the file list; `/` filter files by name; `t` filter by kind; `H` hide viewed files; `<`/`>` list width; `{`/`}` notes width (or drag the line between the panes); `z` hide or show the notes; `r` read the diff again (the footer says when it changed on disk); `?` keys |
 
 These are the defaults; every key can be rebound under `[keys]` (see [Keys](#keys)).
@@ -399,7 +400,35 @@ prompt shows and can be answered.
 `j`/`k`, `g`/`G` and `PageUp`/`PageDown` move, `enter` (or a click) reviews the row and
 `more…` lists 20 older commits; the wheel scrolls. `r` lists the commits and counts the
 changes again. `?` shows these keys and `q` quits. Over a review, `esc` or `p` goes back to
-it. A review you pick takes the delivery target, the agent `P` chose, the diff settings and
+it.
+
+To review several commits as one, mark the first and the last with `space` (`mark-commit`)
+and press `enter`. The marked commits show `●`, the ones between them `│`, and the footer
+says what `enter` opens (`3 commits a1b2c3d..9f8e7d6 · enter reviews them as one`). The count
+is the one the review will show, worked out in the background (`git rev-list`), so across a
+merge it can be smaller than the rows between the marks. Every commit from the oldest mark to
+the newest is in the range, so a third mark only moves an end; `space` on a marked commit
+unmarks it. With one mark, `enter` opens that commit; on `more…`, `enter` still lists older
+commits, and the marks stay, so a range can reach back past the first page. `esc` clears the
+marks before it does anything else. `r` keeps them: when new commits push a marked one down
+the list, older pages are listed until it shows again (up to 200 commits more); a marked
+commit no longer on the branch (amended or reset away) is unmarked, and the footer says so.
+Only commit rows can be marked. The review is one diff, from the oldest commit's parent (the
+empty tree for a root commit) to the newest, as `git diff <oldest>^ <newest>` shows it: a
+merge commit in the range counts as its net change. The header names it
+`3 commits a1b2c3d..9f8e7d6`, and so does the feedback sent to the agent. A range has notes of
+its own, kept apart from each of its commits and from the branch, and they come back when you
+mark the same two commits again or press `r` in the review. The picker opened over a range's
+review (`p`), or on one from the quit prompt (`esc` there), shows its two ends marked, the
+cursor on the newest, and the footer says `open: 3 commits a1b2c3d..9f8e7d6 · space changes
+the range`. Those marks only show the range: `enter` on its newest commit means the range,
+`enter` on any other row opens that row, and `esc` leaves at once. The first `space` makes
+them your marks (so you can widen or narrow the range), and then the rules above apply. When
+the oldest end is too far back to list, no mark shows and the footer says so. A range whose
+commits no longer exist in the repository does not open and says so; a commit rebased away
+usually still exists (until git prunes it), so its range still opens as it was. The oldest
+mark must come before the newest in the history: two commits from different merged branches
+are refused, and the footer says so before `enter`. A review you pick takes the delivery target, the agent `P` chose, the diff settings and
 the keys of the one before; notes you had not sent stay saved on their own review, and the
 footer says so (`2 unsent notes kept on Uncommitted`). Quitting asks first while notes are
 unsent on any review you opened this session, and names them apart from the review's own
@@ -761,7 +790,7 @@ line-start = ["^", "Home"]
 An entry replaces that action's keys and leaves every other action at its default; `[]`
 unbinds it. A key is one character (`G` is Shift+g), `ctrl+<character>`, or one of `Up`,
 `Down`, `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown`, `Enter`, `Esc`, `Tab`,
-`Delete`, `Backspace`. An action keeps its meaning everywhere it applies, so `down` moves
+`Delete`, `Backspace`, `Space`. An action keeps its meaning everywhere it applies, so `down` moves
 down in the document, the tree, the notes and every picker. A key bound to two actions that
 are live at the same time is an error that names both, and the hints at the bottom of the
 screen show your keys. `plannotator-tui config` prints every action with its keys. An action
@@ -786,6 +815,7 @@ added in a later release leaves its default key to whatever your file already bo
 | `review-menu` | `m` | the Review menu |
 | `pick-target` | `P` | choose the agent Send goes to (see [Choosing the agent](#choosing-the-agent)) |
 | `pick-changes` | `p` | code review: [pick what to review](#pick-what-to-review); in the picker, back to the review |
+| `mark-commit` | `Space` | change picker: mark a commit or unmark it; `enter` then reviews the commits from the first mark to the last as one |
 | `resend-all` `finish-review` `undo-finish` `archive` | `R` `F` `U` `H` | file and folder review actions |
 | `toggle-hidden` | `.` | show/hide dot-prefixed entries in the tree |
 | `edit` `remove` | `e` `x`, `Delete` | the selected note |

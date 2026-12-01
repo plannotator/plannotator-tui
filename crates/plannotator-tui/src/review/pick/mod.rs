@@ -9,6 +9,10 @@
 //! person moves it, the cursor sits on the first row not known to be empty, so with a clean
 //! tree after the agent committed it lands on that commit.
 //!
+//! Space (`mark-commit`) marks commits ([`marks`]): with two or more marked, Enter reviews
+//! every commit from the newest mark to the oldest as one diff ([`Scope::Range`]), with one
+//! the marked commit; Esc clears the marks before it does anything else.
+//!
 //! Enter captures the row's scope exactly ([`plannotator_tui_review::Repo::capture`]: no
 //! fallback to another scope), also in the background; what fails says so in the footer and
 //! the picker stays. At most two jobs run at once ([`source::AT_ONCE`]), so at most two git
@@ -16,6 +20,9 @@
 //! delivery, settings, keys and chosen agent over.
 
 mod draw;
+mod marks;
+#[cfg(test)]
+mod range_tests;
 mod rows;
 pub(crate) mod shown;
 pub(crate) mod source;
@@ -30,11 +37,15 @@ use ratatui::crossterm::event::{KeyEvent, MouseButton, MouseEvent, MouseEventKin
 use ratatui::layout::Rect;
 
 use crate::keys::{self, Action, Keymap};
+use marks::Marks;
 use rows::{Kind, Row, Sized};
 use source::{Done, Job, Listing, PAGE, Source, Work};
 
 /// What the footer says while the list is read again.
 const RELOADING: &str = "reloading\u{2026}";
+
+/// The most older pages listed on their own to reach a marked commit that is not listed yet.
+const REACH_PAGES: usize = 10;
 
 /// What a key or click asks of whoever shows the picker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,11 +91,21 @@ pub(crate) struct Picker {
     help: bool,
     /// Moves on with every reload, so answers to an older round are dropped.
     generation: u64,
-    /// The row being captured.
-    opening: Option<usize>,
+    /// The scope being captured: a row's, or the marked range.
+    opening: Option<Scope>,
     opened: Option<(Repo, Capture)>,
     /// The row to keep the cursor on across a reload.
     keep: Option<Scope>,
+    /// The commits marked for a range.
+    marks: Marks,
+    /// The range the picker marked on its own as it opened (the review it is over, or the one
+    /// "go to it" named): its marks only show it until Space makes them the person's own.
+    aimed: Option<Scope>,
+    /// The range whose commits are being counted, and the counts known.
+    counting: Option<Scope>,
+    counts: Vec<(Scope, Result<usize, String>)>,
+    /// Older pages listed on their own this round to reach a marked commit ([`REACH_PAGES`]).
+    reached: usize,
     keys: Keymap,
     geometry: Geometry,
 }
@@ -120,16 +141,25 @@ impl Picker {
             pinned: false,
             scroll: 0,
             status: None,
-            // Over a review, the cursor starts on the row it shows.
-            keep: over.clone(),
-            over,
+            keep: None,
+            over: over.clone(),
             help: false,
             generation: 0,
             opening: None,
             opened: None,
+            marks: Marks::default(),
+            aimed: None,
+            counting: None,
+            counts: Vec::new(),
+            reached: 0,
             keys,
             geometry: Geometry::default(),
         };
+        // Over a review, the cursor starts on the row it shows; over a range, its ends are
+        // marked.
+        if let Some(over) = over {
+            picker.aim(over);
+        }
         if let Some(listing) = listing {
             picker.take_listing(0, Ok(listing));
         } else {
@@ -156,6 +186,7 @@ impl Picker {
             self.status = Some("could not start a thread to ask git".into());
         }
         self.ask_sizes();
+        self.ask_count();
         self.settle_cursor();
         changed
     }
@@ -165,10 +196,14 @@ impl Picker {
         self.opened.take()
     }
 
-    fn ask(&mut self, job: Job) {
-        if !self.work.ask(self.generation, job) {
+    /// Ask `job` in the background. False, with a word in the footer, when no thread could
+    /// be started for it.
+    fn ask(&mut self, job: Job) -> bool {
+        let asked = self.work.ask(self.generation, job);
+        if !asked {
             self.status = Some("could not start a thread to ask git".into());
         }
+        asked
     }
 
     fn take(&mut self, done: Done) {
@@ -184,12 +219,12 @@ impl Picker {
                     };
                 }
             }
-            Done::Capture { generation, row, captured } if generation == self.generation => {
-                if self.opening != Some(row) {
+            Done::Capture { generation, scope, captured } if generation == self.generation => {
+                if self.opening.as_ref() != Some(&scope) {
                     return;
                 }
                 self.opening = None;
-                let name = self.rows.get(row).map(Row::name).unwrap_or_default();
+                let name = scope.title();
                 match *captured {
                     Ok((_, capture)) if capture.is_empty() => {
                         self.status = Some(format!("{name} has no changes"));
@@ -200,11 +235,10 @@ impl Picker {
                     }
                     Err(error) => {
                         // A commit pruned or rewritten since the list was read.
-                        let stale = self
-                            .rows
-                            .get(row)
-                            .is_some_and(|row| matches!(row.kind, Kind::Commit(_) | Kind::Branch(_)))
-                            && !error.contains("too large");
+                        let stale = matches!(
+                            scope,
+                            Scope::Commit { .. } | Scope::Range { .. } | Scope::Branch { .. }
+                        ) && !error.contains("too large");
                         let key = self.keys.hint(Action::Reload);
                         self.status = Some(if stale && !key.is_empty() {
                             format!("{name}: {error} \u{b7} press {key} to reload")
@@ -214,8 +248,11 @@ impl Picker {
                     }
                 }
             }
+            Done::Count { generation, scope, count } if generation == self.generation => {
+                self.take_count(scope, count);
+            }
             // An answer to the round before a reload.
-            Done::List { .. } | Done::Size { .. } | Done::Capture { .. } => {}
+            Done::List { .. } | Done::Size { .. } | Done::Capture { .. } | Done::Count { .. } => {}
         }
     }
 
@@ -248,25 +285,31 @@ impl Picker {
             self.rows.push(Row::new(Kind::More));
         }
         self.listed = true;
+        self.reach_marks();
         self.keep_cursor(true);
         self.cursor = self.cursor.min(self.rows.len().saturating_sub(1));
     }
 
-    /// Put the cursor on the row of `scope` once it is listed, instead of the review's own.
+    /// Put the cursor on the row of `scope` once it is listed, instead of the review's own;
+    /// for a range, mark its ends.
     pub(crate) fn keep_at(&mut self, scope: Scope) {
-        self.keep = Some(scope);
+        self.aim(scope);
+        if self.listed {
+            self.reach_marks();
+        }
         self.keep_cursor(self.listed);
     }
 
     /// Put the cursor on the row it was asked to stay on ([`Self::keep`]), once that row is
-    /// listed; after the first page (`listed`), give up on one that is not.
+    /// listed; after the first page (`listed`), give up on one that is not, unless older
+    /// pages are being listed to reach a marked commit.
     fn keep_cursor(&mut self, listed: bool) {
         let Some(keep) = &self.keep else { return };
         if let Some(at) = self.rows.iter().position(|row| row.scope().as_ref() == Some(keep)) {
             self.cursor = at;
             self.pinned = true;
             self.keep = None;
-        } else if listed {
+        } else if listed && self.more != More::Loading {
             self.keep = None;
         }
     }
@@ -337,9 +380,19 @@ impl Picker {
             Some(Action::PageUp) => self.move_to(self.cursor.saturating_sub(page)),
             Some(Action::Top) => self.move_to(0),
             Some(Action::Bottom) => self.move_to(last),
-            Some(Action::Confirm) => return self.choose(self.cursor),
+            Some(Action::Confirm) => return self.confirm(),
+            Some(Action::MarkCommit) => {
+                self.mark();
+                self.ask_count();
+            }
             Some(Action::Reload) => self.reload(),
             Some(Action::Help) => self.help = true,
+            // Esc clears the person's marks first; the ones the picker placed are only shown.
+            Some(Action::Back) if !self.marks.is_empty() && self.aimed.is_none() => {
+                self.marks.clear();
+                self.forget_failed_counts();
+                self.status = None;
+            }
             Some(Action::Back | Action::PickChanges) => {
                 if self.over.is_some() {
                     return Outcome::Close;
@@ -390,41 +443,95 @@ impl Picker {
         Outcome::Stay
     }
 
+    /// `mark-commit`: mark the commit under the cursor, or unmark it. Other rows say why not.
+    /// Marks the picker placed on its own become the person's first, so a range shown can be
+    /// widened or narrowed.
+    fn mark(&mut self) {
+        let Some(row) = self.rows.get(self.cursor) else { return };
+        if row.scope().is_some_and(|scope| matches!(scope, Scope::Commit { .. })) {
+            self.aimed = None;
+        }
+        self.counts.retain(|(_, count)| count.is_ok());
+        if self.marks.toggle(row) {
+            self.status = None;
+        } else {
+            self.status = Some(format!("only commits can be marked; {} is not one", row.name()));
+        }
+    }
+
+    /// Enter: on `more…`, list older commits, marks or not; with two or more commits marked,
+    /// review them all as one; with one, that commit; with none, the row under the cursor.
+    /// Marks the picker only shows ([`Self::aimed`]) count as none, except on the range's
+    /// newest commit, where the cursor started: there Enter is the range.
+    fn confirm(&mut self) -> Outcome {
+        if self.rows.get(self.cursor).is_some_and(|row| row.kind == Kind::More) {
+            return self.choose(self.cursor);
+        }
+        if let Some(aimed @ Scope::Range { to, .. }) = &self.aimed {
+            let on_newest =
+                self.rows.get(self.cursor).and_then(Row::scope) == Some(Scope::Commit { sha: to.clone() });
+            if on_newest {
+                let aimed = aimed.clone();
+                return self.capture(aimed);
+            }
+            return self.choose(self.cursor);
+        }
+        if let Some(scope) = self.marks.range(&self.rows) {
+            return self.capture(scope);
+        }
+        match self.marks.span(&self.rows) {
+            Some((marked, _)) => self.choose(marked),
+            None => self.choose(self.cursor),
+        }
+    }
+
     /// Enter on a row: review it, list older commits, or say it has nothing to review. The
     /// row of the review it was opened over just goes back to that review, untouched.
     fn choose(&mut self, index: usize) -> Outcome {
         let Some(row) = self.rows.get(index) else { return Outcome::Stay };
         if row.kind == Kind::More {
-            if self.more == More::Ready {
-                self.more = More::Loading;
-                let skip = self.rows.iter().filter(|row| matches!(row.kind, Kind::Commit(_))).count();
-                self.ask(Job::List { skip, count: PAGE });
-            }
+            self.list_more();
             return Outcome::Stay;
         }
-        if self.over.is_some() && row.scope() == self.over {
-            return Outcome::Close;
-        }
-        let name = row.name();
-        if row.is_empty() {
-            self.status = Some(format!("{name} has no changes"));
+        if row.is_empty() && row.scope() != self.over {
+            self.status = Some(format!("{} has no changes", row.name()));
             return Outcome::Stay;
         }
         let Some(scope) = row.scope() else { return Outcome::Stay };
-        if self.opening == Some(index) {
+        self.capture(scope)
+    }
+
+    /// List the next page of older commits, where `more…` is.
+    fn list_more(&mut self) {
+        if self.more == More::Ready {
+            self.more = More::Loading;
+            let skip = self.rows.iter().filter(|row| matches!(row.kind, Kind::Commit(_))).count();
+            self.ask(Job::List { skip, count: PAGE });
+        }
+    }
+
+    /// Capture `scope` in the background, or go back to the review it was opened over when
+    /// that is the one.
+    fn capture(&mut self, scope: Scope) -> Outcome {
+        if self.over.as_ref() == Some(&scope) {
+            return Outcome::Close;
+        }
+        if self.opening.as_ref() == Some(&scope) {
             return Outcome::Stay;
         }
-        // The capture takes the room the sizes had; they are asked again if it fails.
+        // The capture takes the room the sizes (and a count) had; they are asked again if it
+        // fails.
         self.work.stop_captures();
         self.work.stop_sizes();
+        self.counting = None;
         for row in &mut self.rows {
             if row.size == Sized::Asking {
                 row.size = Sized::Waiting;
             }
         }
-        self.opening = Some(index);
-        self.status = Some(format!("opening {name}\u{2026}"));
-        self.ask(Job::Capture { row: index, scope });
+        self.status = Some(format!("opening {}\u{2026}", scope.title()));
+        self.opening = Some(scope.clone());
+        self.ask(Job::Capture { scope });
         Outcome::Stay
     }
 
@@ -435,6 +542,8 @@ impl Picker {
         self.generation += 1;
         self.work.stop_all();
         self.opening = None;
+        self.counting = None;
+        self.reached = 0;
         self.keep = self.rows.get(self.cursor).and_then(Row::scope).filter(|_| self.pinned);
         let count = self.rows.iter().filter(|row| matches!(row.kind, Kind::Commit(_))).count().max(PAGE);
         // The commits are listed again; until then only the working tree's rows show, so a
