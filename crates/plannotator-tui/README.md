@@ -62,16 +62,25 @@ plannotator-tui --snapshot <file|folder> [cols rows scroll] [select-quote]   # o
 plannotator-tui herdr terminal [--lines N] --print     # the focused Herdr pane's recent output, as the review document
 ```
 
+These cut a document as the default `[ui.blocks]` does, whatever the config says: each item
+of a list and each term of a definition list is a block, a quote is one, so
+`--annotate-block` takes the index `--blocks` lists. Every block after a list or a
+definition list therefore has a higher index than in 0.14, which kept a whole list as one
+block: look the index up with `--blocks` again before scripting `--annotate-block`.
+
 ## Measured (Apple Silicon, release build)
 
-| corpus | blocks | rows | render + align | reflow on resize | row lookup |
-|---|---|---|---|---|---|
-| plugins.md (16 KB) | 60 | 305 | 14 ms | 0.7 ms | 20 ns |
-| big.md (2.5 MB, 50k lines) | 14,100 | 56,999 | 352 ms | 50 ms | 15 ns |
+| corpus | rows | render + align | reflow on resize | row lookup |
+|---|---|---|---|---|
+| plugins.md (16 KB) | 305 | 14 ms | 0.7 ms | 20 ns |
+| big.md (2.5 MB, 50k lines) | 56,999 | 352 ms | 50 ms | 15 ns |
 
-Per frame, only visible rows are touched.
+Per frame, only visible rows are touched. These were measured while a whole list was one
+block. Each list item is a block now, which leaves the rows as they were but gives a
+document with lists more blocks; the timings have not been measured again since.
 
 ## Known limits
 
 - Reference-style links and footnotes lose their target when a block is rendered alone.
-- A whole list is one block for block-level commands; text selection is not affected.
+- A list is split at its top level only: an item keeps the lists nested in it, so a nested
+  item is reached by roaming (`i`) or the mouse.

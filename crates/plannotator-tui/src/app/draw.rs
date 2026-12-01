@@ -392,7 +392,12 @@ impl App {
             if height < 3 {
                 break;
             }
-            let highlighted = if rail_focused { index == self.rail_cursor } else { block == self.selected };
+            // A note lights up from any block it covers, not only the one it starts in.
+            let highlighted = if rail_focused {
+                index == self.rail_cursor
+            } else {
+                self.open.doc.overlaps(self.selected, placed.range)
+            };
             let border =
                 if highlighted { Style::new().fg(accent(kind)) } else { Style::new().fg(Color::DarkGray) };
             let border = if rail_focused && index == self.rail_cursor { border.bold() } else { border };

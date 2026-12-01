@@ -189,7 +189,7 @@ fn leading_syntax(
 
 /// The text a list item's first line starts with, and its style. `None` for a quote.
 fn mark(container: &Container) -> Option<(String, Style)> {
-    let Kind::Item { number, task, depth, .. } = &container.kind else { return None };
+    let Kind::Item { shown: number, task, depth, .. } = &container.kind else { return None };
     let task = task.as_ref().map(|(_, checked)| if *checked { TASK_DONE } else { TASK_OPEN });
     let text = match (number, task) {
         (Some(n), Some(task)) => format!("{n}. {task}"),

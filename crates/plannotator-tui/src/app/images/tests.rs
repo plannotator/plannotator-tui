@@ -6,7 +6,7 @@ use plannotator_tui_schema::Kind;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent};
 
 use super::{image_path, resolve};
-use crate::app::review_test_support::{draw, file_app, press, reopen};
+use crate::app::review_test_support::{draw, file_app, press, reopen, whole_list_note_app};
 use crate::app::{Focus, Mode};
 use crate::workspace_paths;
 fn folder(tag: &str) -> PathBuf {
@@ -116,5 +116,23 @@ fn an_image_rides_with_its_note_into_feedback_and_back_out() {
     assert_eq!(app.status.as_deref(), Some("image removed: before.png"));
     assert_eq!(app.open.store.placed()[0].annotation.plannotator_tui.images, Vec::<String>::new());
     assert_eq!(app.send_count(), 1, "removing an image is a change to send");
+    std::fs::remove_dir_all(root).expect("cleanup");
+}
+
+/// A note made on a whole list is on each of its items: the image key finds it from any.
+#[test]
+fn the_image_key_finds_a_note_made_on_a_whole_list_from_any_item() {
+    let (root, mut app) = whole_list_note_app("whole-list");
+    let id = app.open.store.placed()[0].annotation.id.clone();
+    for block in [1, 2, 3] {
+        app.select_block(block);
+        press(&mut app, 'I');
+        assert_eq!(app.mode, Mode::AttachImage(id.clone()), "from {:?}", app.open.doc.block_text(block));
+        app.handle_event(&Event::Key(KeyEvent::from(KeyCode::Esc))).expect("esc");
+    }
+    app.select_block(4);
+    press(&mut app, 'I');
+    assert_eq!(app.mode, Mode::Browse);
+    assert_eq!(app.status.as_deref(), Some("no note here to attach an image to"));
     std::fs::remove_dir_all(root).expect("cleanup");
 }
