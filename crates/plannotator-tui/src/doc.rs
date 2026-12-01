@@ -175,6 +175,18 @@ impl Document {
         self.blocks.iter().position(|b| b.range.contains(&offset))
     }
 
+    /// Whether `range` covers any of block `index`. A note belongs to every block it covers:
+    /// one made on a whole list is on each of its items.
+    pub(crate) fn overlaps(&self, index: usize, range: &Range<usize>) -> bool {
+        self.blocks.get(index).is_some_and(|block| {
+            if range.is_empty() {
+                block.range.contains(&range.start)
+            } else {
+                range.start < block.range.end && block.range.start < range.end
+            }
+        })
+    }
+
     /// The top-level Markdown block whose range contains `offset`, the space between two of
     /// its items included: the same index whatever [`Blocks`] the document was cut into.
     pub(crate) fn top_block_containing(&self, offset: usize) -> Option<usize> {
