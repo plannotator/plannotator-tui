@@ -20,6 +20,8 @@ pub(super) struct Items {
     /// list is loose.
     paragraphs: bool,
     children: Vec<Item>,
+    /// Where the last content of the block ends, in any child or none.
+    content: Option<usize>,
 }
 
 struct Item {
@@ -47,7 +49,7 @@ impl Items {
             Tag::List(start) => *start,
             _ => None,
         };
-        Self { kind, number, paragraphs: false, children: Vec::new() }
+        Self { kind, number, paragraphs: false, children: Vec::new(), content: None }
     }
 
     /// A child of the block opens at `range`.
@@ -94,19 +96,34 @@ impl Items {
                     | Tag::FootnoteDefinition(_)
             )
         );
-        if let Some(item) = self.children.last_mut().filter(|_| !container) {
+        if container {
+            return;
+        }
+        self.content = Some(self.content.map_or(range.end, |end| end.max(range.end)));
+        if let Some(item) = self.children.last_mut() {
             item.content = Some(item.content.map_or(range.end, |end| end.max(range.end)));
         }
     }
 
-    /// A rule or HTML directly inside a quote is one of its items.
+    /// A rule, HTML or other leaf right in the block is content; in a quote it is an item.
     pub(super) fn leaf(&mut self, range: &Range<usize>) {
+        self.content = Some(self.content.map_or(range.end, |end| end.max(range.end)));
         if self.kind == Some(BlockKind::BlockQuote) {
             self.children.push(Item {
                 start: range.start,
                 content: Some(range.end),
                 opening: Opening::Plain,
             });
+        }
+    }
+
+    /// Where a definition list that opened at `start` and that the parser closed at `end`
+    /// really ends: at its last definition. The parser closes it only once it has read the
+    /// paragraph after it, and gives that paragraph's end. Any other block ends at `end`.
+    pub(super) fn end(&self, kind: BlockKind, start: usize, end: usize) -> usize {
+        match (kind, self.content) {
+            (BlockKind::DefinitionList, Some(content)) => content.clamp(start, end),
+            _ => end,
         }
     }
 

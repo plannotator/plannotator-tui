@@ -277,7 +277,7 @@ fn split_blocks(source: &str, front_matter: bool, cut: Blocks) -> Vec<Block> {
                     && let Some((start, kind, opening)) = open.take()
                 {
                     let whole = Block {
-                        range: start..range.end,
+                        range: start..items.end(kind, start, range.end),
                         kind,
                         opening,
                         top: tops,

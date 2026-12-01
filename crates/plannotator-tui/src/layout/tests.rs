@@ -114,6 +114,8 @@ fn split_lists_and_definition_lists_draw_row_for_row_as_whole_ones() {
         "* a\n  > q\n\n* b\n\nText.\n\n+ a\n  > q\n\n+ b\n",
         "1. a\n   > q\n\n2. b\n\nText.\n\n3) a\n   ```\n   x\n   ```\n\n4) b\n",
         "1. a\n1. b\n   > q\n\n1. c\n",
+        // A definition list right above a paragraph.
+        "Term\n: a\n\nTerm2\n: b\n\nAfter\n",
     ];
     for source in documents {
         let split = Document::parse_into(source.to_owned(), crate::doc::Blocks::default());
@@ -122,6 +124,42 @@ fn split_lists_and_definition_lists_draw_row_for_row_as_whole_ones() {
         for width in [40, 12] {
             let (split, whole) = (DocLayout::build(&split, width), DocLayout::build(&whole, width));
             assert_eq!(drawn(&split), drawn(&whole), "{source:?} at {width} columns");
+        }
+    }
+}
+
+/// Over documents of every kind, whole and split, blocks come in source order and never
+/// overlap, and every cell drawn with a source byte shows one inside its own block.
+#[test]
+fn blocks_never_overlap_and_each_draws_only_its_own_source() {
+    let documents = [
+        "Term\n: a\n\nTerm2\n: b\n\nAfter",
+        "Term\n: a\n\nAfter\n",
+        "A\n: a\nB\n: b\n\nAfter\n\nMore\n",
+        "Intro\n\nTerm\n: one\n: two\n\nOther\n: three\n\n> q\n",
+        "   - a\n     > q\n\n   - b\n     > r",
+        "Intro\n\n- a\n- b\n- c\n\nAfter\n",
+        "- a\n\n  ```\n  x\n  ```\n\n- b\n\nAfter\n",
+        "> - a\n> - b\n>\n> para\n\n- after the quote\n- and more\n",
+        "1. a\n   > q\n\n2. b\n\nText.\n\n3) a\n   ```\n   x\n   ```\n\n4) b\n",
+        "# Title\n\nText.\n\n## Section\n\n---\n\n### Sub\n",
+        TABLE,
+        NESTED,
+        RUST,
+    ];
+    for source in documents {
+        for blocks in [crate::doc::Blocks::WHOLE, crate::doc::Blocks::SPLIT] {
+            let doc = Document::parse_into(source.to_owned(), blocks);
+            let ranges: Vec<_> = doc.blocks.iter().map(|b| b.range.clone()).collect();
+            let ordered = ranges.windows(2).all(|pair| pair[0].end <= pair[1].start);
+            assert!(ordered, "{source:?} cut {blocks:?}: {ranges:?}");
+            let layout = DocLayout::build(&doc, 30);
+            assert_eq!(layout.blocks.len(), doc.blocks.len(), "{source:?}");
+            for (range, drawn) in ranges.iter().zip(&layout.blocks) {
+                let cells = drawn.rows.iter().flat_map(|row| row.cells.iter().flatten());
+                let outside: Vec<_> = cells.filter(|o| !range.contains(o)).collect();
+                assert!(outside.is_empty(), "{source:?} cut {blocks:?}: {range:?} draws {outside:?}");
+            }
         }
     }
 }

@@ -202,6 +202,48 @@ fn each_row_of_a_top_level_table_is_a_block_when_split() {
     assert_eq!(texts(&header), ["| a |\n|---|"], "a table of only a header stays as it is");
 }
 
+/// A definition list ends where its last definition ends, whole or split, however many terms
+/// it has: the paragraph after it is a block of its own and part of no other.
+#[test]
+fn a_definition_list_ends_where_its_last_definition_ends() {
+    let cases: [(&str, &[&str], &[&str]); 3] = [
+        (
+            "Term\n: a\n\nTerm2\n: b\n\nAfter",
+            &["Term\n: a\n\nTerm2\n: b", "After"],
+            &["Term\n: a", "Term2\n: b", "After"],
+        ),
+        ("Term\n: a\n\nAfter", &["Term\n: a", "After"], &["Term\n: a", "After"]),
+        // `B` carries on definition `a`, so the list has one term.
+        ("A\n: a\nB\n: b\n\nAfter", &["A\n: a\nB\n: b", "After"], &["A\n: a\nB\n: b", "After"]),
+    ];
+    for (source, whole, split) in cases {
+        for (blocks, expected) in [(Blocks::WHOLE, whole), (Blocks::SPLIT, split)] {
+            let doc = Document::parse_into(source.to_owned(), blocks);
+            assert_eq!(texts(&doc), expected, "{source:?} cut {blocks:?}");
+            let tops: Vec<_> = doc.blocks.iter().map(|b| b.top).collect();
+            assert_eq!(tops.last(), Some(&1), "{source:?} cut {blocks:?}");
+            assert_eq!(doc.top_block_containing(source.len() - 1), Some(1));
+        }
+    }
+}
+
+/// A note saved on a whole definition list while its block ran on over the paragraph after
+/// it still finds its text, keeps its block hint, and shows on the list and the paragraph.
+#[test]
+fn a_note_saved_over_a_definition_list_and_the_paragraph_after_still_attaches() {
+    use plannotator_tui_schema::{Anchor, Kind, Resolution, SourceRange, resolve};
+    let source = "Term\n: a\n\nTerm2\n: b\n\nAfter";
+    let old = 0..source.len();
+    let range = SourceRange { start: old.start, end: old.end, version: "v1".into() };
+    let anchor = Anchor::new(source, source, range, Kind::Comment, Some(0));
+    for blocks in [Blocks::WHOLE, Blocks::SPLIT] {
+        let doc = Document::parse_into(source.to_owned(), blocks);
+        assert_eq!(resolve(&anchor, source, |o| doc.top_block_containing(o)), Resolution::Range(old.clone()));
+        let shown: Vec<_> = (0..doc.blocks.len()).map(|i| doc.overlaps(i, &old)).collect();
+        assert!(shown.iter().all(|&on| on), "{blocks:?}: {shown:?}");
+    }
+}
+
 /// By default a document is cut as Plannotator cuts it: each item of a list and each term
 /// of a definition list is a block, a quote and a table are one.
 #[test]
