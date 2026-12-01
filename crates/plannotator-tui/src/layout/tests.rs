@@ -114,7 +114,8 @@ fn split_lists_and_definition_lists_draw_row_for_row_as_whole_ones() {
         "* a\n  > q\n\n* b\n\nText.\n\n+ a\n  > q\n\n+ b\n",
         "1. a\n   > q\n\n2. b\n\nText.\n\n3) a\n   ```\n   x\n   ```\n\n4) b\n",
         "1. a\n1. b\n   > q\n\n1. c\n",
-        // A definition list right above a paragraph.
+        // Indented items, and a definition list right above a paragraph.
+        "   - a\n     > q\n\n   - b\n     > r\n",
         "Term\n: a\n\nTerm2\n: b\n\nAfter\n",
     ];
     for source in documents {
@@ -126,6 +127,26 @@ fn split_lists_and_definition_lists_draw_row_for_row_as_whole_ones() {
             assert_eq!(drawn(&split), drawn(&whole), "{source:?} at {width} columns");
         }
     }
+}
+
+/// A whole list indented under the margin draws and reads its later items as the split one
+/// does: a bullet, not the marker as written.
+#[test]
+fn an_indented_loose_list_draws_its_items_whole_as_it_does_split() {
+    let source = "   - a\n     > q\n\n   - b\n     > r";
+    let item = source.find("- b").expect("b")..source.len();
+    let mut seen = Vec::new();
+    for blocks in [crate::doc::Blocks::WHOLE, crate::doc::Blocks::SPLIT] {
+        let doc = Document::parse_into(source.to_owned(), blocks);
+        let layout = DocLayout::build(&doc, 40);
+        let ranges: Vec<_> = doc.blocks.iter().map(|b| b.range.clone()).collect();
+        let text = layout.rendered_in_range(source, &item);
+        seen.push((screen(&layout), text, ranges));
+    }
+    let lines = |screen: &[String]| screen.iter().filter(|r| !r.is_empty()).cloned().collect::<Vec<_>>();
+    assert_eq!(lines(&seen[0].0), lines(&seen[1].0), "{seen:?}");
+    assert!(seen[0].0.contains(&"∙ b".to_owned()), "{seen:?}");
+    assert_eq!((seen[0].1.as_str(), seen[1].1.as_str()), ("b r", "b r"), "{seen:?}");
 }
 
 /// Over documents of every kind, whole and split, blocks come in source order and never
