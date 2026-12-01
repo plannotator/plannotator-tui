@@ -2,9 +2,9 @@
 //!
 //! The parser is `pulldown-cmark`; this module only walks its event stream and records where
 //! each top-level block starts and ends, and, as [`Blocks`] asks, where the items of a
-//! top-level list, quote or definition list, or the rows of a top-level table, do. Everything downstream (rendering,
-//! anchoring, hit-testing) is keyed by block index and byte range. Nothing here knows what
-//! a heading or a list *is*.
+//! top-level list, quote or definition list, or the rows of a top-level table, do.
+//! Everything downstream (rendering, anchoring, hit-testing) is keyed by block index and byte
+//! range. Nothing here knows what a heading or a list *is*.
 
 use std::ops::Range;
 use std::sync::OnceLock;
@@ -231,8 +231,8 @@ fn front_matter_len(source: &str) -> usize {
 
 /// Walk the event stream and cut the source at depth-zero block boundaries, and at the
 /// items of a top-level list, quote or definition list, or the rows of a top-level table,
-/// when `cut` asks. Front matter, when
-/// `front_matter` allows it, is never a block; every later `---` is Markdown.
+/// when `cut` asks. Front matter, when `front_matter` allows it, is never a block; every
+/// later `---` is Markdown.
 fn split_blocks(source: &str, front_matter: bool, cut: Blocks) -> Vec<Block> {
     let mut blocks = Vec::new();
     let mut depth = 0usize;
