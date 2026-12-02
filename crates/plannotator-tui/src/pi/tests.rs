@@ -274,13 +274,13 @@ fn the_review_command_puts_pis_screen_back_and_ends_the_review_with_pi() {
         .split('.')
         .filter_map(|part| part.parse().ok())
         .collect();
-    if numbers.len() < 2 || (numbers[0], numbers[1]) < (22, 7) {
-        eprintln!("no Node 22.7 or later; skipping");
+    if numbers.len() < 2 || (numbers[0], numbers[1]) < (22, 6) {
+        eprintln!("no Node 22.6 or later; skipping");
         return;
     }
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../integrations/pi/run-in-place.test.mjs");
     let out = std::process::Command::new("node")
-        .args(["--experimental-transform-types", "--no-warnings"])
+        .args(["--experimental-strip-types", "--no-warnings"])
         .arg(&script)
         .output()
         .expect("node runs");
