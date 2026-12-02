@@ -291,7 +291,7 @@ impl Config {
 #[allow(clippy::expect_used, reason = "tests assert by panicking")]
 mod tests {
     use super::*;
-    use crate::doc::Cut;
+    use crate::doc::{Cut, Lists};
 
     #[test]
     fn empty_file_is_the_default_config() {
@@ -453,16 +453,21 @@ mod tests {
     #[test]
     fn blocks_split_lists_and_definitions_but_not_quotes_unless_set() {
         let default =
-            Blocks { lists: Cut::Split, quotes: Cut::Whole, definitions: Cut::Split, tables: Cut::Whole };
+            Blocks { lists: Lists::Split, quotes: Cut::Whole, definitions: Cut::Split, tables: Cut::Whole };
         assert_eq!(Config::default().ui.blocks, default);
-        let config = Config::parse("[ui.blocks]\nlists = \"whole\"\nquotes = \"split\"\n").expect("parses");
-        assert_eq!(
-            config.ui.blocks,
-            Blocks { lists: Cut::Whole, quotes: Cut::Split, definitions: Cut::Split, tables: Cut::Whole }
-        );
-        assert_eq!(Config::parse(&config.to_toml().expect("serializes")).expect("parses"), config);
+        for (lists, cut) in [("whole", Lists::Whole), ("nested", Lists::Nested)] {
+            let toml = format!("[ui.blocks]\nlists = \"{lists}\"\nquotes = \"split\"\n");
+            let config = Config::parse(&toml).expect("parses");
+            assert_eq!(
+                config.ui.blocks,
+                Blocks { lists: cut, quotes: Cut::Split, definitions: Cut::Split, tables: Cut::Whole }
+            );
+            assert_eq!(Config::parse(&config.to_toml().expect("serializes")).expect("parses"), config);
+        }
         let err = Config::parse("[ui.blocks]\nlists = \"items\"\n").expect_err("rejected");
         assert!(err.to_string().contains("items"), "{err}");
+        let err = Config::parse("[ui.blocks]\nquotes = \"nested\"\n").expect_err("rejected");
+        assert!(err.to_string().contains("nested"), "{err}");
     }
 
     #[test]

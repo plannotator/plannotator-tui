@@ -202,6 +202,38 @@ fn each_row_of_a_top_level_table_is_a_block_when_split() {
     assert_eq!(texts(&header), ["| a |\n|---|"], "a table of only a header stays as it is");
 }
 
+/// With `lists = "nested"`, every item of a top-level list is a block, at any depth, from its
+/// line to the next item's. Text after a nested list goes with its last item, an item opened
+/// on its parent's line stays in it, and a list inside a quote in an item is not cut.
+#[test]
+fn each_item_of_a_nested_list_is_a_block_when_lists_are_nested() {
+    let nested = Blocks { lists: Lists::Nested, ..Blocks::WHOLE };
+    let source =
+        "- a\n  - a1\n    1. a11\n  - a2\n\n  more of a\n- - b\n  - b1\n- c\n  > - q1\n  > - q2\n\nAfter\n";
+    let doc = Document::parse_into(source.to_owned(), nested);
+    assert_eq!(
+        texts(&doc),
+        [
+            "- a",
+            "  - a1",
+            "    1. a11",
+            "  - a2\n\n  more of a",
+            "- - b",
+            "  - b1",
+            "- c\n  > - q1\n  > - q2",
+            "After"
+        ]
+    );
+    let depths: Vec<_> = doc.blocks.iter().map(|b| b.depth).collect();
+    assert_eq!(depths, [0, 1, 2, 1, 0, 1, 0, 0]);
+    let joined: Vec<_> = doc.blocks.iter().map(|b| b.joined).collect();
+    assert_eq!(joined, [false, true, true, true, true, true, true, false]);
+    let tops: Vec<_> = doc.blocks.iter().map(|b| b.top).collect();
+    assert_eq!(tops, [0, 0, 0, 0, 0, 0, 0, 1]);
+    let split = Document::parse_into(source.to_owned(), Blocks { lists: Lists::Split, ..Blocks::WHOLE });
+    assert_eq!(split.blocks.len(), 4, "split keeps nested lists in their items");
+}
+
 /// A definition list ends where its last definition ends, whole or split, however many terms
 /// it has: the paragraph after it is a block of its own and part of no other.
 #[test]

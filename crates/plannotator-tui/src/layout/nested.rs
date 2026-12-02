@@ -33,6 +33,13 @@ pub(super) struct Nested {
     starts: Vec<usize>,
 }
 
+impl Nested {
+    /// The source byte its code starts at.
+    pub(super) fn start(&self) -> usize {
+        self.range.start
+    }
+}
+
 /// The fenced code blocks inside a list or quote whose source is `source`, at absolute `base`.
 pub(super) fn find(source: &str, base: usize) -> Vec<Nested> {
     let mut found = Vec::new();

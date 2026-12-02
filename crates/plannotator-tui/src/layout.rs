@@ -201,21 +201,15 @@ fn render_block(doc: &Document, index: usize) -> RenderedBlock {
     };
     match kind {
         BlockKind::List | BlockKind::BlockQuote => {
-            let mut syntax = Syntax::parse(source, base);
-            if let Some(&Opening::Number(number)) = opening {
-                syntax.number_first_item(number);
-            }
-            let offsets = align(&plain, &syntax.aligned_source(source, base), base);
-            let decorated = decorate::decorate(&syntax, source, base, text, offsets);
-            let nested = nested::find(source, base);
+            let number = match opening {
+                Some(&Opening::Number(number)) => Some(number),
+                _ => None,
+            };
             // An item the next item of its list follows keeps the row its last code leaves,
             // as the whole list draws it.
             let continues = doc.blocks.get(index + 1).is_some_and(|b| b.joined);
-            if nested.is_empty() {
-                block(decorated, nested)
-            } else {
-                block(nested::restyle(decorated, &nested, continues), nested)
-            }
+            let (decorated, nested) = container(source, base, text, number, continues);
+            block(decorated, nested)
         }
         BlockKind::DefinitionList => {
             let offsets = align(&plain, source, base);
@@ -232,6 +226,90 @@ fn render_block(doc: &Document, index: usize) -> RenderedBlock {
             rendered
         }
     }
+}
+
+/// `text`, a list or quote rendered from `source` at absolute `base`, given its bullets,
+/// numbers and bars, and the code inside it its look. `number` is the first item's number
+/// in its list; `continues` says the next item of the list follows.
+fn container(
+    source: &str,
+    base: usize,
+    text: Text<'static>,
+    number: Option<u64>,
+    continues: bool,
+) -> (Decorated, Vec<Nested>) {
+    let plain: Vec<String> = text.lines.iter().map(ToString::to_string).collect();
+    let mut syntax = Syntax::parse(source, base);
+    if let Some(number) = number {
+        syntax.number_first_item(number);
+    }
+    let offsets = align(&plain, &syntax.aligned_source(source, base), base);
+    let decorated = decorate::decorate(&syntax, source, base, text, offsets);
+    let nested = nested::find(source, base);
+    if nested.is_empty() {
+        (decorated, nested)
+    } else {
+        (nested::restyle(decorated, &nested, continues), nested)
+    }
+}
+
+/// The items of a list cut with the lists nested in it, `parts` of `doc`, laid out `width`
+/// columns wide. The whole list is rendered once and its lines dealt out by the source they
+/// show, a line that shows none going with the item above it, so the items draw the whole
+/// list.
+fn list_items(doc: &Document, parts: Range<usize>, width: usize) -> Vec<RenderedBlock> {
+    let parts = doc.blocks.get(parts).unwrap_or_default();
+    let (Some(first), Some(last)) = (parts.first(), parts.last()) else { return Vec::new() };
+    let base = first.range.start;
+    let source = doc.source.get(base..last.range.end).unwrap_or_default();
+    let text = markdown(source, BlockKind::List, None);
+    let style = text.style;
+    let (Decorated { text, offsets, hangs }, nested) = container(source, base, text, None, false);
+    let part_of = |offset: usize| parts.partition_point(|b| b.range.start <= offset).saturating_sub(1);
+    let mut dealt: Vec<(Decorated, Vec<Nested>)> = parts
+        .iter()
+        .map(|_| (Decorated { text: Text::default(), offsets: Vec::new(), hangs: Vec::new() }, Vec::new()))
+        .collect();
+    let mut part = 0;
+    let mut hangs = hangs.into_iter();
+    for (line, offsets) in text.lines.into_iter().zip(offsets) {
+        if let Some(&offset) = offsets.iter().flatten().next() {
+            part = part_of(offset);
+        }
+        let hang = hangs.next();
+        if let Some((decorated, _)) = dealt.get_mut(part) {
+            decorated.text.lines.push(line);
+            decorated.offsets.push(offsets);
+            decorated.hangs.extend(hang);
+        }
+    }
+    for code in nested {
+        if let Some((_, nested)) = dealt.get_mut(part_of(code.start())) {
+            nested.push(code);
+        }
+    }
+    parts
+        .iter()
+        .zip(dealt)
+        .map(|(block, (Decorated { text, offsets, hangs }, nested))| {
+            let mut rendered = RenderedBlock {
+                text: text.style(style),
+                offsets,
+                kind: BlockKind::List,
+                hangs,
+                heading: None,
+                joined: block.joined,
+                top: block.top,
+                code: None,
+                nested,
+                table: None,
+                rows: Vec::new(),
+                first_row: 0,
+            };
+            rendered.wrap(width);
+            rendered
+        })
+        .collect()
 }
 
 /// The rows of a table cut into them, `parts` of `doc`, laid out `width` columns wide. The

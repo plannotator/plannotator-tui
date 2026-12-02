@@ -2,7 +2,8 @@
 //!
 //! The parser is `pulldown-cmark`; this module only walks its event stream and records where
 //! each top-level block starts and ends, and, as [`Blocks`] asks, where the items of a
-//! top-level list, quote or definition list, or the rows of a top-level table, do.
+//! top-level list (and of the lists in its items), quote or definition list, or the rows
+//! of a top-level table, do.
 //! Everything downstream (rendering, anchoring, hit-testing) is keyed by block index and byte
 //! range. Nothing here knows what a heading or a list *is*.
 
@@ -22,8 +23,9 @@ use items::Items;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub(crate) struct Blocks {
-    /// Each item of a list is a block, and keeps the lists nested in it.
-    pub(crate) lists: Cut,
+    /// Each item of a list is a block, and keeps the lists nested in it unless they are cut
+    /// too.
+    pub(crate) lists: Lists,
     /// Each block inside a quote is a block.
     pub(crate) quotes: Cut,
     /// Each term of a definition list is a block, with its definitions.
@@ -40,14 +42,25 @@ pub(crate) enum Cut {
     Split,
 }
 
+/// How a top-level list is cut: [`Cut`], or every item at any depth a block of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Lists {
+    Whole,
+    Split,
+    /// Each item of the list and of every list nested in its items is a block, from its
+    /// line to the next item's: text after a nested list goes with its last item.
+    Nested,
+}
+
 impl Blocks {
     /// Every kind whole: a top-level block is always one block.
     #[cfg(test)]
     pub(crate) const WHOLE: Self =
-        Self { lists: Cut::Whole, quotes: Cut::Whole, definitions: Cut::Whole, tables: Cut::Whole };
+        Self { lists: Lists::Whole, quotes: Cut::Whole, definitions: Cut::Whole, tables: Cut::Whole };
     /// Every kind split into its items.
     pub(crate) const SPLIT: Self =
-        Self { lists: Cut::Split, quotes: Cut::Split, definitions: Cut::Split, tables: Cut::Split };
+        Self { lists: Lists::Split, quotes: Cut::Split, definitions: Cut::Split, tables: Cut::Split };
 }
 
 impl Default for Blocks {
@@ -105,6 +118,9 @@ pub(crate) struct Block {
     /// An item of a loose list. The list's looseness decides how each item's text is drawn,
     /// and an item read on its own may look tight.
     pub(crate) loose: bool,
+    /// How many lists an item of a list cut [`Lists::Nested`] sits in below the top-level
+    /// one: 0 for an item of the top-level list and for any other block.
+    pub(crate) depth: usize,
 }
 
 /// What a block's opening tag says beyond its kind, passed on for the renderer's house style.
@@ -255,24 +271,32 @@ fn split_blocks(source: &str, front_matter: bool, cut: Blocks) -> Vec<Block> {
             top: tops,
             joined: false,
             loose: false,
+            depth: 0,
         };
         match event {
             Event::Start(tag) => {
                 if depth == 0 {
                     open = Some((range.start, kind_of(&tag), opening_of(&tag)));
                     items = Items::of(&tag, cut);
-                } else if depth == 1 {
-                    items.start(&tag, &range);
                 } else {
-                    if depth == 2 {
-                        items.inner(&tag);
+                    if depth == 1 {
+                        items.start(&tag, &range);
+                    } else {
+                        if depth == 2 {
+                            items.inner(&tag);
+                        }
+                        items.nested(&tag, &range);
+                        items.inside(Some(&tag), &range);
                     }
-                    items.inside(Some(&tag), &range);
+                    items.enter(&tag);
                 }
                 depth += 1;
             }
             Event::End(_) => {
                 depth = depth.saturating_sub(1);
+                if depth > 0 {
+                    items.leave();
+                }
                 if depth == 0
                     && let Some((start, kind, opening)) = open.take()
                 {
@@ -283,6 +307,7 @@ fn split_blocks(source: &str, front_matter: bool, cut: Blocks) -> Vec<Block> {
                         top: tops,
                         joined: false,
                         loose: false,
+                        depth: 0,
                     };
                     match items.blocks(source, &whole) {
                         Some(each) => blocks.extend(each),

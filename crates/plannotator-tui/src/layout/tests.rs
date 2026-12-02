@@ -117,16 +117,38 @@ fn split_lists_and_definition_lists_draw_row_for_row_as_whole_ones() {
         // Indented items, and a definition list right above a paragraph.
         "   - a\n     > q\n\n   - b\n     > r\n",
         "Term\n: a\n\nTerm2\n: b\n\nAfter\n",
+        // Deeper lists, for `lists = "nested"`.
+        "- a\n  - a1\n    1. a11\n    2. a12, long enough to wrap at a narrow width\n  - a2\n\n  more of a\n- b\n",
+        "1. a\n\n   - a1\n\n   - a2\n\n     ```rust\n     let n = 42;\n     ```\n\n2. b\n   - b1\n",
+        "- - a\n  - b\n- c\n  > - q1\n  > - q2\n",
+        "- [ ] a\n  - [x] a1\n\t- tab\n- b\n",
     ];
     for source in documents {
-        let split = Document::parse_into(source.to_owned(), crate::doc::Blocks::default());
         let whole = Document::parse_into(source.to_owned(), crate::doc::Blocks::WHOLE);
-        assert!(split.blocks.len() > whole.blocks.len(), "{source:?} is not split");
-        for width in [40, 12] {
-            let (split, whole) = (DocLayout::build(&split, width), DocLayout::build(&whole, width));
-            assert_eq!(drawn(&split), drawn(&whole), "{source:?} at {width} columns");
+        for blocks in [crate::doc::Blocks::default(), nested()] {
+            let split = Document::parse_into(source.to_owned(), blocks);
+            assert!(split.blocks.len() > whole.blocks.len(), "{source:?} is not split");
+            for width in [40, 12] {
+                let (split, whole) = (DocLayout::build(&split, width), DocLayout::build(&whole, width));
+                assert_eq!(drawn(&split), drawn(&whole), "{source:?} cut {blocks:?} at {width} columns");
+            }
         }
     }
+}
+
+/// `[ui.blocks] lists = "nested"`.
+fn nested() -> crate::doc::Blocks {
+    crate::doc::Blocks { lists: crate::doc::Lists::Nested, ..crate::doc::Blocks::default() }
+}
+
+/// Cut with its nested lists, a list's items each draw their own lines: a nested item its
+/// bullet and text, its parent only the text before it.
+#[test]
+fn each_item_of_a_nested_list_draws_its_own_lines() {
+    let doc = Document::parse_into("- a\n  - a1\n    - a11\n  - a2\n- b\n".to_owned(), nested());
+    let layout = DocLayout::build(&doc, 40);
+    let each: Vec<_> = (0..layout.blocks.len()).map(|block| rows(&layout, block)).collect();
+    assert_eq!(each, [["∙ a"], ["  ◦ a1"], ["    ▪ a11"], ["  ◦ a2"], ["∙ b"]]);
 }
 
 /// A whole list indented under the margin draws and reads its later items as the split one
@@ -198,12 +220,14 @@ fn blocks_never_overlap_and_each_draws_only_its_own_source() {
         "> - a\n> - b\n>\n> para\n\n- after the quote\n- and more\n",
         "1. a\n   > q\n\n2. b\n\nText.\n\n3) a\n   ```\n   x\n   ```\n\n4) b\n",
         "# Title\n\nText.\n\n## Section\n\n---\n\n### Sub\n",
+        "- a\n  - a1\n    1. a11\n  - a2\n\n  more of a\n- - b\n  - b1\n- c\n  > - q1\n\nAfter\n",
         TABLE,
         NESTED,
         RUST,
     ];
     for source in documents {
-        for blocks in [crate::doc::Blocks::WHOLE, crate::doc::Blocks::SPLIT] {
+        let nested = crate::doc::Blocks { lists: crate::doc::Lists::Nested, ..crate::doc::Blocks::SPLIT };
+        for blocks in [crate::doc::Blocks::WHOLE, crate::doc::Blocks::SPLIT, nested] {
             let doc = Document::parse_into(source.to_owned(), blocks);
             let ranges: Vec<_> = doc.blocks.iter().map(|b| b.range.clone()).collect();
             let ordered = ranges.windows(2).all(|pair| pair[0].end <= pair[1].start);
@@ -285,6 +309,21 @@ fn a_long_table_cut_into_rows_lays_out_as_one_across_the_first_screens() {
     started.finish();
     assert_eq!(started.blocks.len(), FIRST_ROWS + 101);
     let whole = DocLayout::build(&Document::parse_into(source, crate::doc::Blocks::default()), 12);
+    assert_eq!(drawn(&started), drawn(&whole));
+}
+
+/// A long list cut with its nested lists lays out as one list across the first screens.
+#[test]
+fn a_long_nested_list_lays_out_as_one_across_the_first_screens() {
+    let mut source = String::new();
+    for n in 0..FIRST_ROWS / 2 + 50 {
+        source.push_str(&["- item ", &n.to_string(), "\n  1. sub ", &"w".repeat(n % 7 + 1), "\n"].concat());
+    }
+    let split = Document::parse_into(source.clone(), nested());
+    let mut started = DocLayout::start(&split, 12);
+    started.finish();
+    assert_eq!(started.blocks.len(), 2 * (FIRST_ROWS / 2 + 50));
+    let whole = DocLayout::build(&Document::parse_into(source, crate::doc::Blocks::WHOLE), 12);
     assert_eq!(drawn(&started), drawn(&whole));
 }
 
