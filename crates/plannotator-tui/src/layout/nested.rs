@@ -120,9 +120,13 @@ enum Kind {
 /// beside its lines. A block that `continues` in the next one, an item the next item of its
 /// list follows, keeps the blank row a closing fence on its last line leaves.
 pub(super) fn restyle(decorated: Decorated, nested: &[Nested], continues: bool) -> Decorated {
-    let Decorated { text, offsets, hangs } = decorated;
-    let mut out =
-        Decorated { text: Text::default().style(text.style), offsets: Vec::new(), hangs: Vec::new() };
+    let Decorated { text, offsets, hangs, placed } = decorated;
+    let mut out = Decorated {
+        text: Text::default().style(text.style),
+        offsets: Vec::new(),
+        hangs: Vec::new(),
+        placed: Vec::new(),
+    };
     let bar_style = Style::new().fg(palette().code_comment);
     // Code whose opening fence has gone by and whose closing one has not.
     let mut inside = false;
@@ -130,7 +134,8 @@ pub(super) fn restyle(decorated: Decorated, nested: &[Nested], continues: bool) 
     // A closing fence leaves a blank row, the container prefix alone, unless the block ends
     // there (and does not continue in the next) or a blank row follows anyway.
     let mut gap: Option<(Line<'static>, Hang)> = None;
-    for ((line, offsets), hang) in text.lines.into_iter().zip(offsets).zip(hangs) {
+    let lines = text.lines.into_iter().zip(offsets).zip(hangs).zip(placed);
+    for (((line, offsets), hang), placed) in lines {
         let chars: Vec<(char, Style)> =
             line.spans.iter().flat_map(|span| span.content.chars().map(move |ch| (ch, span.style))).collect();
         let lead = hang.lead.min(chars.len());
@@ -150,6 +155,7 @@ pub(super) fn restyle(decorated: Decorated, nested: &[Nested], continues: bool) 
             out.offsets.push(vec![None; line.width()]);
             out.text.lines.push(line);
             out.hangs.push(hang);
+            out.placed.push(None);
         }
         match kind {
             Kind::Fence => {
@@ -166,6 +172,7 @@ pub(super) fn restyle(decorated: Decorated, nested: &[Nested], continues: bool) 
                 out.text.lines.push(line);
                 out.offsets.push(offsets);
                 out.hangs.push(hang);
+                out.placed.push(placed);
             }
             Kind::Code => {
                 let mut spans: Vec<Span<'static>> = Vec::new();
@@ -181,6 +188,7 @@ pub(super) fn restyle(decorated: Decorated, nested: &[Nested], continues: bool) 
                 out.text.lines.push(Line::from(merge(spans)).style(line.style));
                 out.offsets.push(cells);
                 out.hangs.push(Hang { lead: lead + BAR_WIDTH, rest });
+                out.placed.push(placed);
             }
         }
     }
@@ -188,6 +196,7 @@ pub(super) fn restyle(decorated: Decorated, nested: &[Nested], continues: bool) 
         out.offsets.push(vec![None; line.width()]);
         out.text.lines.push(line);
         out.hangs.push(hang);
+        out.placed.push(None);
     }
     out
 }

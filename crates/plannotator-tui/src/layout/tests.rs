@@ -151,6 +151,46 @@ fn each_item_of_a_nested_list_draws_its_own_lines() {
     assert_eq!(each, [["∙ a"], ["  ◦ a1"], ["    ▪ a11"], ["  ◦ a2"], ["∙ b"]]);
 }
 
+/// Cut with its nested lists, an empty item draws its own bullet row and nothing else, as it
+/// does split: at the top level, nested, numbered, as a task, after code, in a loose list,
+/// one after another and last in the file. Every item draws a row, and the list draws row
+/// for row as it does whole.
+#[test]
+fn an_empty_item_of_a_nested_list_draws_its_own_bullet_row() {
+    let documents: [(&str, &[usize]); 8] = [
+        ("Intro.\n\n- alpha\n-\n  - after empty\n- omega\n\nAfter.\n", &[2]),
+        ("- a\n  - b\n  -\n  - c\n", &[2]),
+        ("1. a\n2.\n   1. b\n3. c\n", &[1]),
+        ("- a\n- [ ]\n  - b\n", &[1]),
+        ("- a\n  ```\n  x\n  ```\n-\n  - b\n", &[1]),
+        ("- a\n\n  - n\n\n-\n\n- b\n", &[2]),
+        ("- a\n  - n\n-\n-\n- b\n", &[2, 3]),
+        ("- a\n  - b\n-", &[2]),
+    ];
+    for (source, empty) in documents {
+        let doc = Document::parse_into(source.to_owned(), nested());
+        let ranges: Vec<_> = doc.blocks.iter().map(|b| b.range.clone()).collect();
+        assert!(ranges.windows(2).all(|pair| pair[0].end <= pair[1].start), "{source:?}: {ranges:?}");
+        let whole = Document::parse_into(source.to_owned(), crate::doc::Blocks::WHOLE);
+        for width in [40, 12] {
+            let layout = DocLayout::build(&doc, width);
+            assert_eq!(drawn(&layout), drawn(&DocLayout::build(&whole, width)), "{source:?} at {width}");
+            for (index, block) in layout.blocks.iter().enumerate() {
+                assert!(!block.rows.is_empty(), "{source:?}: block {index} draws no row");
+            }
+            for &index in empty {
+                let text = doc.block_text(index).trim();
+                assert!(!text.contains(char::is_alphabetic), "{source:?}: block {index} is {text:?}");
+                let rows = &layout.blocks[index].rows;
+                let shown: Vec<_> = rows.iter().map(|row| row.line.to_string()).collect();
+                assert_eq!(rows.len(), 1, "{source:?}: block {index} draws {shown:?}");
+                assert!(!shown[0].contains(char::is_alphabetic), "{source:?}: block {index} draws {shown:?}");
+                assert!(rows[0].cells.iter().all(Option::is_none), "{source:?}: block {index}");
+            }
+        }
+    }
+}
+
 /// A whole list indented under the margin draws and reads its later items as the split one
 /// does: a bullet, not the marker as written.
 #[test]
@@ -221,6 +261,8 @@ fn blocks_never_overlap_and_each_draws_only_its_own_source() {
         "1. a\n   > q\n\n2. b\n\nText.\n\n3) a\n   ```\n   x\n   ```\n\n4) b\n",
         "# Title\n\nText.\n\n## Section\n\n---\n\n### Sub\n",
         "- a\n  - a1\n    1. a11\n  - a2\n\n  more of a\n- - b\n  - b1\n- c\n  > - q1\n\nAfter\n",
+        // A nested item the parser opens on the line above its marker, before a tab.
+        "* c\n      - n3\n\t- tab\n    - n2",
         TABLE,
         NESTED,
         RUST,

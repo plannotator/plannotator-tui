@@ -165,10 +165,13 @@ impl Items {
     /// to the end of its content.
     pub(super) fn blocks(&self, source: &str, whole: &Block) -> Option<Vec<Block>> {
         // An item that opens on its parent's line, as `- - a` does, is part of its parent.
+        // The parser may open a nested item on a line above its marker's, before a tab: it
+        // starts on its marker's line.
         let mut children: Vec<(&Item, Option<usize>)> = Vec::new();
         let mut starts: Vec<usize> = Vec::new();
         for item in &self.children {
-            let start = line_start(source, item.start).max(whole.range.start);
+            let marker = if item.depth > 0 { past_blanks(source, item.start) } else { item.start };
+            let start = line_start(source, marker).max(whole.range.start);
             match children.last_mut() {
                 Some((_, content)) if starts.last().is_some_and(|&before| start <= before) => {
                     *content = (*content).max(item.content);
@@ -217,6 +220,12 @@ impl Items {
         );
         Some(blocks.collect())
     }
+}
+
+/// The first byte from `at` on that is not a space, a tab or a line break.
+fn past_blanks(source: &str, at: usize) -> usize {
+    let rest = source.get(at..).unwrap_or_default();
+    at + rest.len() - rest.trim_start_matches([' ', '\t', '\n', '\r']).len()
 }
 
 fn line_start(source: &str, at: usize) -> usize {

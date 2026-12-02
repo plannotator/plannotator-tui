@@ -260,11 +260,11 @@ export function tuiTargetsFor(file: string, entries: TuiEntry[]): TuiEntry[] {
 // Wire: one JSON line each way over loopback TCP
 
 class WireError extends Error {
-	constructor(
-		readonly code: "refused" | "timeout" | "bad_reply" | "io",
-		message: string,
-	) {
+	readonly code: "refused" | "timeout" | "bad_reply" | "io";
+
+	constructor(code: WireError["code"], message: string) {
 		super(message);
+		this.code = code;
 	}
 }
 
