@@ -38,7 +38,8 @@ impl Screen {
     /// Approve and end the review. Notes left unsent on a review this session switched away
     /// from are named first, and the person confirms, as quitting asks.
     pub(super) fn approve(&mut self) {
-        if !self.gate {
+        // A second press queued behind the first finds the review already ending.
+        if !self.gate || self.quit {
             return;
         }
         self.count_unsent_elsewhere();
@@ -61,6 +62,9 @@ impl Screen {
     /// Deliver the approval to the target now set. A refused delivery keeps the review open,
     /// as a refused send does, and copies nothing.
     pub(super) fn deliver_approval(&mut self) {
+        if self.quit {
+            return;
+        }
         let notes: Vec<&CodeAnnotation> = self.store.pending();
         // The notes as an approval carries them: without the suffix that asks the agent to
         // discuss them before changing code.

@@ -67,6 +67,8 @@ fn approving_with_no_notes_tells_the_agent_and_ends_the_review() {
     assert_eq!(fixture.sent(), [APPROVED]);
     assert!(screen.quit, "the review ends");
     assert_eq!(archived(&fixture)["decision"], "lgtm");
+    keys(&mut screen, "A");
+    assert_eq!(fixture.sent(), [APPROVED], "a second press approves nothing more");
 }
 
 #[test]
@@ -134,7 +136,7 @@ fn with_no_agent_named_or_in_reach_the_approval_is_for_whoever_ran_the_review_an
     let fixture = Fixture::new("approve-caller");
     let mut screen = unnamed(&fixture, None);
     note(&mut screen, 14, "argv may be empty");
-    keys(&mut screen, "A");
+    keys(&mut screen, "AA");
     assert!(screen.quit, "the review ends");
     assert_eq!(test_clipboard::copied(), [] as [String; 0], "a gate never copies");
     let approval = screen.take_for_caller().expect("the approval, for stdout");

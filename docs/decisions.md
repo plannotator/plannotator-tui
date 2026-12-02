@@ -560,8 +560,9 @@ Where it differs from decision 17, and why:
   review follows it; ending on each send would make the person reopen it every round. The
   agent reads the approval from the delivered message, so nothing waits on the pane's exit.
 - No `--json`, `--require-approval` or `--result-file`. The code review draws on the terminal,
-  so stdout is a terminal (it refuses to start otherwise), and a launcher's pane delivers to an
-  agent. These can come when a caller needs them.
+  so stdout is a terminal (it refuses to start otherwise), and a launcher's pane delivers to
+  its agent. A pane opened where no agent is has nobody waiting: its approval is archived and
+  printed into the pane as it closes. These can come when a caller needs them.
 - Quitting delivers, prints and archives nothing, where decision 17 (and the browser's code
   review) archives `dismissed`. Send keeps a gated code review open, so a quit after sends is
   not "closed without feedback"; telling the two apart needs a rule no caller has asked for.
