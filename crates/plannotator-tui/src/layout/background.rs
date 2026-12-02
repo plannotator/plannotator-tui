@@ -1,15 +1,16 @@
 //! Laying out many blocks at once: across the machine's cores, and on a thread of its own
 //! for the part of a long document below the first screen. Blocks are independent, save
-//! the rows of one table, so the work splits by block or table and the results join back
-//! in document order.
+//! the rows of one table and the items of a list cut with its nested lists, so the work
+//! splits by block, table or such a list, and the results join back in document order.
 
+use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
 use super::worker_panic::{as_layout_thread, carry_on};
-use super::{RenderedBlock, table_rows};
+use super::{RenderedBlock, list_items, table_rows};
 use crate::doc::BlockKind;
 use crate::doc::Document;
 
@@ -59,15 +60,24 @@ pub(super) fn lay_out(doc: &Document, range: Range<usize>, width: usize) -> Vec<
     slots.into_iter().flat_map(|(_, blocks)| blocks).collect()
 }
 
-/// Blocks `range` of `doc` in the runs they are laid out in: one block, or all the rows of
-/// a table cut into them, which share the columns the whole table is fitted to.
+/// Blocks `range` of `doc` in the runs they are laid out in: one block, all the rows of a
+/// table cut into them, which share the columns the whole table is fitted to, or all the
+/// items of a list cut with its nested lists, which share the lines the whole list draws.
 pub(super) fn units(doc: &Document, range: Range<usize>) -> Vec<Range<usize>> {
-    let row_of =
-        |index: usize| doc.blocks.get(index).filter(|block| block.kind == BlockKind::Table).map(|b| b.top);
+    let nesting: HashSet<usize> = doc.blocks.iter().filter(|block| block.depth > 0).map(|b| b.top).collect();
+    let shared = |index: usize| {
+        let block = doc.blocks.get(index)?;
+        let shares = match block.kind {
+            BlockKind::Table => true,
+            BlockKind::List => nesting.contains(&block.top),
+            _ => false,
+        };
+        shares.then_some(block.top)
+    };
     let mut units: Vec<Range<usize>> = Vec::new();
     for index in range {
         match units.last_mut() {
-            Some(unit) if row_of(index).is_some() && row_of(unit.start) == row_of(index) => {
+            Some(unit) if shared(index).is_some() && shared(unit.start) == shared(index) => {
                 unit.end = index + 1;
             }
             _ => units.push(index..index + 1),
@@ -78,7 +88,10 @@ pub(super) fn units(doc: &Document, range: Range<usize>) -> Vec<Range<usize>> {
 
 /// Render and wrap the blocks of `unit`, one of [`units`], for `width`.
 pub(super) fn lay_out_unit(doc: &Document, unit: Range<usize>, width: usize) -> Vec<RenderedBlock> {
-    if unit.len() > 1 {
+    let kind = doc.blocks.get(unit.start).map(|block| block.kind);
+    if unit.len() > 1 && kind == Some(BlockKind::List) {
+        list_items(doc, unit, width)
+    } else if unit.len() > 1 {
         table_rows(doc, unit, width)
     } else {
         unit.map(|index| RenderedBlock::new(doc, index, width)).collect()

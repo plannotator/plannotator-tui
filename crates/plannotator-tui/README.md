@@ -82,5 +82,6 @@ document with lists more blocks; the timings have not been measured again since.
 ## Known limits
 
 - Reference-style links and footnotes lose their target when a block is rendered alone.
-- A list is split at its top level only: an item keeps the lists nested in it, so a nested
-  item is reached by roaming (`i`) or the mouse.
+- By default a list is split at its top level only: an item keeps the lists nested in it,
+  so a nested item is reached by roaming (`i`) or the mouse, unless `[ui.blocks]` sets
+  `lists = "nested"`.

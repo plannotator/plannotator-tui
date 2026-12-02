@@ -1,11 +1,12 @@
 //! The items of a top-level list, quote or definition list, or the rows of a top-level
-//! table, as blocks of their own when [`Blocks`] splits that kind.
+//! table, as blocks of their own when [`Blocks`] splits that kind, and the items of the
+//! lists nested in a list's items when it cuts lists [`Lists::Nested`].
 
 use std::ops::Range;
 
 use pulldown_cmark::Tag;
 
-use super::{Block, BlockKind, Blocks, Cut, Opening, kind_of};
+use super::{Block, BlockKind, Blocks, Cut, Lists, Opening, kind_of};
 
 /// The items of the top-level block being walked, when it is a list, quote, definition
 /// list or table its [`Blocks`] splits: each child of a list or quote, each definition list
@@ -19,6 +20,11 @@ pub(super) struct Items {
     /// Whether text sits in a paragraph right in a list item: the parser's word that the
     /// list is loose.
     paragraphs: bool,
+    /// Whether the items of lists nested in the items are items too ([`Lists::Nested`]).
+    nests: bool,
+    /// For each tag open inside the block, whether it and every tag around it is a list or
+    /// an item: an item opened under only those is a nested item.
+    lists_around: Vec<bool>,
     children: Vec<Item>,
     /// Where the parser ends the block's last child.
     last: Option<usize>,
@@ -30,26 +36,34 @@ struct Item {
     /// end may run on over blank lines and the next line's `>`.
     content: Option<usize>,
     opening: Opening,
+    /// How many lists it sits in below the top-level one.
+    depth: usize,
 }
 
 impl Items {
     /// The items of the top-level block `tag` opens, cut as `blocks` says.
     pub(super) fn of(tag: &Tag<'_>, blocks: Blocks) -> Self {
-        let kind = Some(kind_of(tag)).filter(|kind| {
-            let cut = match kind {
-                BlockKind::List => blocks.lists,
-                BlockKind::BlockQuote => blocks.quotes,
-                BlockKind::DefinitionList => blocks.definitions,
-                BlockKind::Table => blocks.tables,
-                _ => Cut::Whole,
-            };
-            cut == Cut::Split
+        let kind = Some(kind_of(tag)).filter(|kind| match kind {
+            BlockKind::List => blocks.lists != Lists::Whole,
+            BlockKind::BlockQuote => blocks.quotes == Cut::Split,
+            BlockKind::DefinitionList => blocks.definitions == Cut::Split,
+            BlockKind::Table => blocks.tables == Cut::Split,
+            _ => false,
         });
         let number = match tag {
             Tag::List(start) => *start,
             _ => None,
         };
-        Self { kind, number, paragraphs: false, children: Vec::new(), last: None }
+        let nests = kind == Some(BlockKind::List) && blocks.lists == Lists::Nested;
+        Self {
+            kind,
+            number,
+            paragraphs: false,
+            nests,
+            lists_around: Vec::new(),
+            children: Vec::new(),
+            last: None,
+        }
     }
 
     /// A child of the block opens at `range`.
@@ -72,8 +86,29 @@ impl Items {
                 return;
             }
         };
-        self.children.push(Item { start: range.start, content: None, opening });
+        self.children.push(Item { start: range.start, content: None, opening, depth: 0 });
         self.inside(Some(tag), range);
+    }
+
+    /// A tag opens inside the block.
+    pub(super) fn enter(&mut self, tag: &Tag<'_>) {
+        let around = self.lists_around.last().copied().unwrap_or(true);
+        self.lists_around.push(around && matches!(tag, Tag::List(_) | Tag::Item));
+    }
+
+    /// A tag inside the block closes.
+    pub(super) fn leave(&mut self) {
+        self.lists_around.pop();
+    }
+
+    /// A tag opens at `range` below a child of the block: an item of a list nested in an
+    /// item is one of the block's items when its lists are cut [`Lists::Nested`].
+    pub(super) fn nested(&mut self, tag: &Tag<'_>, range: &Range<usize>) {
+        let in_lists = self.lists_around.iter().all(|&list| list);
+        if self.nests && in_lists && matches!(tag, Tag::Item) {
+            let depth = self.lists_around.len() / 2;
+            self.children.push(Item { start: range.start, content: None, opening: Opening::Plain, depth });
+        }
     }
 
     /// A grandchild of the block opens: a paragraph right in a list item makes the list loose.
@@ -109,6 +144,7 @@ impl Items {
                 start: range.start,
                 content: Some(range.end),
                 opening: Opening::Plain,
+                depth: 0,
             });
         }
     }
@@ -128,23 +164,38 @@ impl Items {
     /// so its text keeps the marker or `>` before it and parses as the same kind of block,
     /// to the end of its content.
     pub(super) fn blocks(&self, source: &str, whole: &Block) -> Option<Vec<Block>> {
-        if self.children.len() < 2 {
+        // An item that opens on its parent's line, as `- - a` does, is part of its parent.
+        // The parser may open a nested item on a line above its marker's, before a tab: it
+        // starts on its marker's line.
+        let mut children: Vec<(&Item, Option<usize>)> = Vec::new();
+        let mut starts: Vec<usize> = Vec::new();
+        for item in &self.children {
+            let marker = if item.depth > 0 { past_blanks(source, item.start) } else { item.start };
+            let start = line_start(source, marker).max(whole.range.start);
+            match children.last_mut() {
+                Some((_, content)) if starts.last().is_some_and(|&before| start <= before) => {
+                    *content = (*content).max(item.content);
+                }
+                _ => {
+                    children.push((item, item.content));
+                    starts.push(start);
+                }
+            }
+        }
+        if children.len() < 2 {
             return None;
         }
-        let starts: Vec<usize> =
-            self.children.iter().map(|item| line_start(source, item.start).max(whole.range.start)).collect();
-        let ends: Vec<usize> = self
-            .children
+        let ends: Vec<usize> = children
             .iter()
             .zip(&starts)
             .enumerate()
-            .map(|(index, (item, &start))| {
+            .map(|(index, ((_, content), &start))| {
                 let next = starts.get(index + 1).copied().unwrap_or(whole.range.end);
                 // A term keeps its definitions up to the next term, whatever they end in: a
                 // link's reference, an empty quote, a lone `:`. An empty item is its marker line.
                 let end = match self.kind {
                     Some(BlockKind::DefinitionList) => next,
-                    _ => item.content.unwrap_or_else(|| line_end(source, start)),
+                    _ => content.unwrap_or_else(|| line_end(source, start)),
                 };
                 let end = end.clamp(start, next);
                 source.get(start..end).map_or(end, |text| start + text.trim_end_matches(['\n', '\r']).len())
@@ -155,18 +206,25 @@ impl Items {
         // its lines shared out. A quote's blocks keep the row between them.
         let joined =
             matches!(self.kind, Some(BlockKind::List | BlockKind::DefinitionList | BlockKind::Table));
-        let blocks = self.children.iter().zip(starts.iter().zip(&ends)).enumerate().map(
-            |(index, (item, (&start, &end)))| Block {
+        let blocks = children.iter().zip(starts.iter().zip(&ends)).enumerate().map(
+            |(index, ((item, _), (&start, &end)))| Block {
                 range: start..end,
                 kind: whole.kind,
                 opening: item.opening.clone(),
                 top: whole.top,
                 joined: index > 0 && joined,
                 loose: self.paragraphs,
+                depth: item.depth,
             },
         );
         Some(blocks.collect())
     }
+}
+
+/// The first byte from `at` on that is not a space, a tab or a line break.
+fn past_blanks(source: &str, at: usize) -> usize {
+    let rest = source.get(at..).unwrap_or_default();
+    at + rest.len() - rest.trim_start_matches([' ', '\t', '\n', '\r']).len()
 }
 
 fn line_start(source: &str, at: usize) -> usize {
