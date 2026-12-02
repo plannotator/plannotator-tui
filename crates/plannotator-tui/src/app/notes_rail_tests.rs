@@ -267,3 +267,29 @@ fn a_note_on_a_whole_table_is_on_each_row_when_tables_are_split() {
     assert!(app.open.store.placed().is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// `J` on an item makes its list one block, with the note on it still lit, and keeps the
+/// selection on the list; `K` cuts it into items again. Both say so, and say when there is
+/// nothing to do.
+#[test]
+fn j_joins_a_list_into_one_block_and_k_splits_it_again() {
+    let (root, mut app) = whole_list_note_app("rail-join-split");
+    let texts = |app: &App| {
+        (0..app.open.doc.blocks.len()).map(|b| app.open.doc.block_text(b).to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(texts(&app), ["Intro", "- alpha", "- beta", "- gamma", "After"]);
+    app.select_block(2);
+    press(&mut app, 'J');
+    assert_eq!(texts(&app), ["Intro", "- alpha\n- beta\n- gamma", "After"]);
+    assert_eq!((app.selected, app.status.as_deref()), (1, Some("joined into one block")));
+    assert_ne!(border(&mut app, 1), ratatui::style::Color::DarkGray, "the note is on the list");
+    press(&mut app, 'J');
+    assert_eq!(app.status.as_deref(), Some("already one block"));
+    press(&mut app, 'K');
+    assert_eq!(texts(&app), ["Intro", "- alpha", "- beta", "- gamma", "After"]);
+    assert_eq!((app.selected, app.status.as_deref()), (1, Some("split into 3 blocks")));
+    app.select_block(0);
+    press(&mut app, 'K');
+    assert_eq!(app.status.as_deref(), Some("nothing to split here"));
+    let _ = std::fs::remove_dir_all(&root);
+}

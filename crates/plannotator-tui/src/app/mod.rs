@@ -617,6 +617,33 @@ impl App {
         self.ensure_selected_visible();
     }
 
+    /// Make the list, quote, definition list or table the selected block is part of one
+    /// block, or with `split` cut it into its items as the config cuts a split one, until
+    /// the session ends. The selection stays on the text it was on.
+    fn recut_block(&mut self, split: bool) {
+        let Some(start) = self.open.doc.blocks.get(self.selected).map(|block| block.range.start) else {
+            return;
+        };
+        let cut = if split { self.open.doc.cut_of().split() } else { crate::doc::Blocks::WHOLE };
+        if !self.open.doc.recut(self.selected, Some(cut)) {
+            self.status = Some(if split { "nothing to split here" } else { "already one block" }.into());
+            return;
+        }
+        self.open.layout = DocLayout::start(&self.open.doc, self.open.layout.width);
+        self.open.search_index = None;
+        self.open.store.resolve_all(&self.open.doc);
+        let blocks = &self.open.doc.blocks;
+        let block = blocks.iter().position(|block| block.range.end > start).unwrap_or(0);
+        let top = blocks.get(block).map(|block| block.top);
+        let parts = blocks.iter().filter(|block| Some(block.top) == top).count();
+        self.select_block(block);
+        self.status = Some(if parts > 1 {
+            format!("split into {parts} blocks")
+        } else {
+            "joined into one block".into()
+        });
+    }
+
     fn ensure_selected_visible(&mut self) {
         let height = usize::from(self.geometry.doc.height.max(1));
         let Some(block) = self.open.layout.blocks.get(self.selected) else { return };
@@ -782,7 +809,7 @@ impl App {
         self.open.source = read_file(&path)?;
         self.open.disk = disk;
         self.open.disk_noticed = None;
-        self.open.doc = Document::parse(self.open.source.content.clone());
+        self.open.doc = self.open.doc.reparse(self.open.source.content.clone());
         self.open.layout = DocLayout::start(&self.open.doc, self.open.layout.width);
         self.open.search_index = None;
         self.open.search = None;

@@ -7,6 +7,7 @@
 //! Everything downstream (rendering, anchoring, hit-testing) is keyed by block index and byte
 //! range. Nothing here knows what a heading or a list *is*.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::OnceLock;
 
@@ -55,12 +56,18 @@ pub(crate) enum Lists {
 
 impl Blocks {
     /// Every kind whole: a top-level block is always one block.
-    #[cfg(test)]
     pub(crate) const WHOLE: Self =
         Self { lists: Lists::Whole, quotes: Cut::Whole, definitions: Cut::Whole, tables: Cut::Whole };
     /// Every kind split into its items.
     pub(crate) const SPLIT: Self =
         Self { lists: Lists::Split, quotes: Cut::Split, definitions: Cut::Split, tables: Cut::Split };
+
+    /// Every kind split, a list as this cut splits it: with its nested lists when it nests
+    /// them.
+    pub(crate) fn split(self) -> Self {
+        let lists = if self.lists == Lists::Nested { Lists::Nested } else { Lists::Split };
+        Self { lists, ..Self::SPLIT }
+    }
 }
 
 impl Default for Blocks {
@@ -111,6 +118,8 @@ pub(crate) struct Block {
     /// Index of the top-level Markdown block this one is, or is an item or row of.
     /// Annotations keep it as their block hint, so the hint doesn't depend on [`Blocks`].
     pub(crate) top: usize,
+    /// Where that top-level block starts in the source, whatever it is cut into.
+    pub(crate) top_start: usize,
     /// Whether the block is drawn right under the one before it, with no row between: an
     /// item of a list or a term of a definition list after the first, as the whole list
     /// draws them, or a table row after the header.
@@ -150,6 +159,12 @@ fn opening_of(tag: &Tag<'_>) -> Opening {
 pub(crate) struct Document {
     pub(crate) source: String,
     pub(crate) blocks: Vec<Block>,
+    /// Whether YAML front matter at the top is metadata.
+    front_matter: bool,
+    /// How the document is cut.
+    cut: Blocks,
+    /// Top-level blocks cut otherwise, by where they start: `J` and `K` in the document.
+    recut: BTreeMap<usize, Blocks>,
 }
 
 /// The option set `tui-markdown` enables, so block boundaries agree with its renderer.
@@ -175,8 +190,42 @@ impl Document {
 
     /// [`Document::parse`], cut as `blocks` says whatever is installed.
     pub(crate) fn parse_into(source: String, blocks: Blocks) -> Self {
-        let blocks = split_blocks(&source, true, blocks);
-        Self { source, blocks }
+        Self::cut(source, true, blocks, BTreeMap::new())
+    }
+
+    fn cut(source: String, front_matter: bool, cut: Blocks, recut: BTreeMap<usize, Blocks>) -> Self {
+        let blocks = split_blocks(&source, front_matter, cut, &recut);
+        Self { source, blocks, front_matter, cut, recut }
+    }
+
+    /// `source`, a new text of this document, cut as this one is: the top-level blocks cut
+    /// otherwise stay so where they start at the same byte.
+    pub(crate) fn reparse(&self, source: String) -> Self {
+        Self::cut(source, self.front_matter, self.cut, self.recut.clone())
+    }
+
+    /// Cut the top-level block that block `index` is, or is part of, as `blocks` says, or as
+    /// the document is cut for `None`. Whether that changed anything.
+    pub(crate) fn recut(&mut self, index: usize, blocks: Option<Blocks>) -> bool {
+        let Some(start) = self.blocks.get(index).map(|block| block.top_start) else { return false };
+        let mut recut = self.recut.clone();
+        match blocks.filter(|&blocks| blocks != self.cut) {
+            Some(blocks) => recut.insert(start, blocks),
+            None => recut.remove(&start),
+        };
+        let before: Vec<_> = self.blocks.iter().map(|block| block.range.clone()).collect();
+        let blocks = split_blocks(&self.source, self.front_matter, self.cut, &recut);
+        let changed = blocks.len() != before.len() || blocks.iter().zip(&before).any(|(b, r)| b.range != *r);
+        if changed {
+            self.blocks = blocks;
+            self.recut = recut;
+        }
+        changed
+    }
+
+    /// The cut the document is parsed with, before any top-level block is cut otherwise.
+    pub(crate) fn cut_of(&self) -> Blocks {
+        self.cut
     }
 
     /// The document for `source`. Only a file or a Workspaces document can carry front
@@ -184,8 +233,7 @@ impl Document {
     pub(crate) fn of(source: &DocumentSource) -> Self {
         let front_matter =
             matches!(source.provenance, Provenance::File { .. } | Provenance::Workspace { .. });
-        let blocks = split_blocks(&source.content, front_matter, installed());
-        Self { source: source.content.clone(), blocks }
+        Self::cut(source.content.clone(), front_matter, installed(), BTreeMap::new())
     }
 
     /// Source text of block `index`. Empty for an out-of-range index.
@@ -250,9 +298,14 @@ fn front_matter_len(source: &str) -> usize {
 
 /// Walk the event stream and cut the source at depth-zero block boundaries, and at the
 /// items of a top-level list, quote or definition list, or the rows of a top-level table,
-/// when `cut` asks. Front matter, when `front_matter` allows it, is never a block; every
-/// later `---` is Markdown.
-fn split_blocks(source: &str, front_matter: bool, cut: Blocks) -> Vec<Block> {
+/// when `cut` asks, or `recut` for the block that starts at that byte. Front matter, when
+/// `front_matter` allows it, is never a block; every later `---` is Markdown.
+fn split_blocks(
+    source: &str,
+    front_matter: bool,
+    cut: Blocks,
+    recut: &BTreeMap<usize, Blocks>,
+) -> Vec<Block> {
     let mut blocks = Vec::new();
     let mut depth = 0usize;
     let mut open: Option<(usize, BlockKind, Opening)> = None;
@@ -269,6 +322,7 @@ fn split_blocks(source: &str, front_matter: bool, cut: Blocks) -> Vec<Block> {
             kind,
             opening: Opening::Plain,
             top: tops,
+            top_start: range.start,
             joined: false,
             loose: false,
             depth: 0,
@@ -277,7 +331,7 @@ fn split_blocks(source: &str, front_matter: bool, cut: Blocks) -> Vec<Block> {
             Event::Start(tag) => {
                 if depth == 0 {
                     open = Some((range.start, kind_of(&tag), opening_of(&tag)));
-                    items = Items::of(&tag, cut);
+                    items = Items::of(&tag, recut.get(&range.start).copied().unwrap_or(cut));
                 } else {
                     if depth == 1 {
                         items.start(&tag, &range);
@@ -305,6 +359,7 @@ fn split_blocks(source: &str, front_matter: bool, cut: Blocks) -> Vec<Block> {
                         kind,
                         opening,
                         top: tops,
+                        top_start: start,
                         joined: false,
                         loose: false,
                         depth: 0,
