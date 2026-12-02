@@ -139,6 +139,9 @@ pub(crate) enum Action {
     /// Mark the commit under the change picker's cursor, or unmark it: Enter then reviews
     /// the commits from the first mark to the last as one review.
     MarkCommit,
+    /// Ask the agent about the selected lines: the question goes to it as Send goes, and its
+    /// answer shows in a box under the lines.
+    Ask,
 }
 
 use Action::{
@@ -149,11 +152,13 @@ use Action::{
     Top, UndoFinish, Up, Visual, VisualLine, WordBack, WordEnd, WordForward, Yes,
 };
 use Action::{
+    Ask, DiffSettings, MarkCommit, PickChanges, PostToGithub, SplitLeft, SplitRight, ToggleWhitespace,
+};
+use Action::{
     ChangeComment, FileComment, Help, NextFile, NextHunk, NextMatch, NextUnviewed, PreviousFile,
     PreviousHunk, PreviousMatch, PreviousUnviewed, Search, Suggest, ToggleFiles, ToggleLayout, ToggleViewed,
     ToggleWrap, WholeBase, WholeFile,
 };
-use Action::{DiffSettings, MarkCommit, PickChanges, PostToGithub, SplitLeft, SplitRight, ToggleWhitespace};
 use Action::{FilterFiles, FilterKinds, GoToDefinition, HideViewed, JumpBack, JumpForward};
 use Action::{NarrowColumn, NarrowFiles, NarrowNotes, ToggleNotes, WidenColumn, WidenFiles, WidenNotes};
 
@@ -257,6 +262,7 @@ pub(crate) const DIFF: &[Action] = &[
     Comment,
     Suggest,
     FileComment,
+    Ask,
     Down,
     Up,
     PageDown,
@@ -581,15 +587,17 @@ const DEFAULTS: &[(Action, &[Key])] = &[
     // G for GitHub; free in every code review context.
     (PostToGithub, &[ctrl('g')]),
     (MarkCommit, &[ch(' ')]),
+    (Ask, &[ch('a')]),
 ];
 
 /// Actions added after configs were written: `approve` (live only in a gated review), `copy`
 /// (on a waiting selection), `word-end`, `visual-line`, the code review's own, the reading
-/// column's, `toggle-notes` and search. The newest come first (`mark-commit`, then
+/// column's, `toggle-notes` and search. The newest come first (`ask`, then `mark-commit`, then
 /// `post-to-github`, then `pick-changes`, then `toggle-whitespace`, then `diff-settings`,
 /// `split-left` and `split-right`, then `copy-lines`), so they yield a key before an older
 /// action does.
 const LATE: &[Action] = &[
+    Ask,
     MarkCommit,
     PostToGithub,
     PickChanges,
@@ -842,6 +850,7 @@ impl Action {
             Self::PickChanges => "pick-changes",
             Self::PostToGithub => "post-to-github",
             Self::MarkCommit => "mark-commit",
+            Self::Ask => "ask",
         }
     }
 }
