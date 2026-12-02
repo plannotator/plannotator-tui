@@ -244,7 +244,7 @@ PLANNOTATOR_TUI_FILE            file or folder to open (launcher → pane)
 PLANNOTATOR_TUI_DELIVER_TO      pane id feedback goes to (launcher → pane)
 PLANNOTATOR_TUI_DELIVER_AGENT   agent name for the label, e.g. "claude" (launcher → pane)
 PLANNOTATOR_TUI_PLACEMENT       overlay | split | popup; beats the config file
-PLANNOTATOR_TUI_GATE            1: a gated review with Approve (launcher → pane; decision 17)
+PLANNOTATOR_TUI_GATE            1: a gated review with Approve (launcher → pane; decisions 17, 18)
 PLANNOTATOR_TUI_RESULT_FILE     where a gated review publishes its decision (launcher → pane)
 PLANNOTATOR_TUI_CONFIG          path of the config file; beats XDG
 HERDR_*                   as above; HERDR_PANE_ID inside the pane is plannotator-tui's OWN pane

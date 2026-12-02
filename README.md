@@ -269,6 +269,13 @@ pull request review, see [Posting to GitHub](#posting-to-github)), `R` resend al
 finish review, `U` undo. `U` also brings back the last note removed in this session, where
 it was.
 
+`review --gate` adds **Approve** (`A`, and an `Approve (A)` button before Send) for an agent
+waiting on your sign-off. It tells the agent the change is approved, with Plannotator's code
+review wording, and closes the review. Notes not yet sent ride along as non-blocking approval
+notes (`Approve with 2 notes (A)`). Send keeps its meaning: the review stays open across sends
+while the agent works. The launchers take `--gate` too (`herdr review`, `rex review`,
+`hc review`).
+
 `o` shows the whole file under the cursor as it is now, scrolled to the same line; `O`
 shows it as it was before the change (the base), at the matching old line. The header says
 `Whole file · new` or `Whole file · base (1a2b3c4)`, a bar in the gutter marks the lines the
@@ -817,7 +824,7 @@ added in a later release leaves its default key to whatever your file already bo
 | `quit` `interrupt` | `q` `ctrl+c` | quit |
 | `cycle-focus` | `Tab` | tree · document · notes |
 | `send` `send-and-close` | `E` `S` | send; send and close a reply review |
-| `approve` | `A` | approve a gated review (`--gate`) |
+| `approve` | `A` | approve a gated review (`--gate`), a document's or a diff's |
 | `toggle-tree` `reload` `pick-message` | `t` `r` `p` | show/hide the tree; reload; choose another reply |
 | `open-in-editor` | `o` | edit the open file in `$VISUAL` or `$EDITOR`, then reload it |
 | `quick-open` | `ctrl+p` | find a file by name in a folder review |

@@ -34,6 +34,7 @@ fn opener(fixture: &Fixture) -> Opener {
         notice: None,
         delivery: Box::new(move || Box::new(agent.clone())),
         live: false,
+        gate: false,
     }
 }
 

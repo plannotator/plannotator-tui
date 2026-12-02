@@ -120,7 +120,7 @@ fn review_terminal(args: &[String]) -> Result<()> {
         }
     }
     let refusal = "hc review takes no folder: it reviews the terminal's repository";
-    let request = crate::review::scope::request(&scope, refusal)?;
+    let (request, gate) = crate::review::scope::request(&scope, refusal)?;
     let target = target_terminal(terminal)?;
     let config = Config::load()?;
     let hc = Hc::from_lookup(|k| std::env::var(k).ok());
@@ -128,7 +128,8 @@ fn review_terminal(args: &[String]) -> Result<()> {
     let folder = fg.cwd.clone().with_context(|| format!("{target} reports no folder"))?;
     let (repo, scope) = crate::review::scope::changes(&folder, &request)?;
     let placement = placement.unwrap_or(config.herdr.placement);
-    launch::start(&hc, &target, &fg, &Review::Code { scope, repo }, placement, config.herdr.split_direction)
+    let review = Review::Code { scope, repo, gate };
+    launch::start(&hc, &target, &fg, &review, placement, config.herdr.split_direction)
 }
 
 /// The review terminal's entry point. hc removes the terminal when this exits, so an error
@@ -156,8 +157,11 @@ fn pane(args: &[String]) -> Result<()> {
             )),
         },
         Some("review") => match args.get(1..).unwrap_or_default() {
-            [scope, repo] => review_pane(scope, Some(std::path::Path::new(repo))),
-            _ => Err(anyhow::anyhow!("hc pane review takes a scope and a repository\n{USAGE}")),
+            [scope, repo] => review_pane(scope, Some(std::path::Path::new(repo)), false),
+            [scope, repo, gate] if gate == "--gate" => {
+                review_pane(scope, Some(std::path::Path::new(repo)), true)
+            }
+            _ => Err(anyhow::anyhow!("hc pane review takes a scope and a repository, then --gate\n{USAGE}")),
         },
         _ => Err(anyhow::anyhow!(USAGE)),
     };

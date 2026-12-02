@@ -232,6 +232,10 @@ impl Screen {
                 self.send_and_quit();
                 return Ok(());
             }
+            Some(Action::Approve) if self.gate => {
+                self.approve();
+                return Ok(());
+            }
             Some(Action::ReviewMenu) => {
                 self.mode = Mode::Menu(0);
                 return Ok(());
@@ -439,12 +443,14 @@ impl Screen {
         Ok(())
     }
 
-    /// A click on the header's Send button, menus, switches or chip does what it says. False
+    /// A click on the header's Send or Approve button, menus, switches or chip does what it says. False
     /// when it is on none of them.
     fn header_click(&mut self, at: Position) -> bool {
         let inside = |rect: Option<Rect>| rect.is_some_and(|r| r.contains(at));
         if inside(self.geometry.send_button) {
             self.send(false);
+        } else if inside(self.geometry.approve_button) {
+            self.approve();
         } else if inside(self.geometry.review_button) {
             self.mode = Mode::Menu(0);
         } else if inside(self.geometry.settings_button) {

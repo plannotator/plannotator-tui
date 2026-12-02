@@ -28,9 +28,9 @@ pub(crate) enum Review {
     /// turns it into an `Open`.
     Find { lines: u32 },
     /// A code review of the repository at `repo`, already checked to have changes in `scope`
-    /// (as [`crate::review::scope`] writes it).
+    /// (as [`crate::review::scope`] writes it); `gate` adds Approve.
     #[cfg_attr(not(unix), allow(dead_code, reason = "code review is unix only"))]
-    Code { scope: String, repo: PathBuf },
+    Code { scope: String, repo: PathBuf, gate: bool },
 }
 
 /// `rex open --gate`: Approve beside Send, and where the decision is published.
@@ -127,8 +127,11 @@ pub(crate) fn argv(
             args.push(lines.to_string());
         }
         Review::Find { .. } => anyhow::bail!("a find review is resolved to an open before the split"),
-        Review::Code { scope, repo } => {
+        Review::Code { scope, repo, gate } => {
             args.extend(["review".to_owned(), scope.clone(), repo.display().to_string()]);
+            if *gate {
+                args.push("--gate".to_owned());
+            }
         }
     }
     Ok(args)
@@ -376,7 +379,11 @@ mod tests {
 
     #[test]
     fn a_code_review_names_its_scope_and_repository_and_sends_to_the_blocks_agent() {
-        let review = Review::Code { scope: "base:origin/main".to_owned(), repo: PathBuf::from("/p/repo") };
+        let review = Review::Code {
+            scope: "base:origin/main".to_owned(),
+            repo: PathBuf::from("/p/repo"),
+            gate: false,
+        };
         let args =
             argv(Path::new("/bin/pt"), "block:b", &parse(CLAUDE), &review, Handoff::Send).expect("argv");
         assert_eq!(
@@ -393,6 +400,14 @@ mod tests {
                 "base:origin/main",
                 "/p/repo"
             ]
+        );
+        let gated =
+            Review::Code { scope: "base:origin/main".to_owned(), repo: PathBuf::from("/p/repo"), gate: true };
+        let args =
+            argv(Path::new("/bin/pt"), "block:b", &parse(CLAUDE), &gated, Handoff::Send).expect("argv");
+        assert!(
+            args.ends_with(&["/p/repo".to_owned(), "--gate".to_owned()]),
+            "the pane shows Approve: {args:?}"
         );
         let shell =
             argv(Path::new("/bin/pt"), "block:b", &parse(SHELL), &review, Handoff::Send).expect("argv");
@@ -440,7 +455,8 @@ mod tests {
         assert_eq!(tab_label(&parse(CLAUDE), &open(Some("/Users/me/project/plan.md"))), "Annotate · plan.md");
         assert_eq!(tab_label(&parse(CLAUDE), &open(None)), "Annotate · project");
         assert_eq!(tab_label(&parse(CLAUDE), &Review::Last { newest: false }), "Annotate · claude");
-        let code = Review::Code { scope: "uncommitted".to_owned(), repo: PathBuf::from("/p/repo") };
+        let code =
+            Review::Code { scope: "uncommitted".to_owned(), repo: PathBuf::from("/p/repo"), gate: false };
         assert_eq!(tab_label(&parse(CLAUDE), &code), "Annotate · claude");
         assert_eq!(tab_label(&parse(SHELL), &code), "Annotate · repo");
         assert_eq!(tab_label(&parse(SHELL), &Review::Terminal { lines: 80 }), "Annotate · me");

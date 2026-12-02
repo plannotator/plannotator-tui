@@ -18,7 +18,8 @@
 //!   comment box opens; [`inline`]: notes drawn in the diff. [`divider`]: dragging the lines between the panes and between a split
 //!   diff's sides.
 //! - [`settings`]: how the diff is drawn (`[review]`), its menu, and remembering the choices.
-//! - [`send`]: send, resend, finish and undo. [`pi`]: the Pi link.
+//! - [`send`]: send, resend, finish and undo. [`approve`]: Approve, under `--gate`. [`pi`]:
+//!   the Pi link.
 //! - [`pick`]: the change picker (`p`, `review --pick`): what to review, and switching to it.
 //! - [`watch`]: noticing that the diff changed on disk, for the footer.
 //! - [`whole`]: the whole-file view (`o`, `O`), a second diffs-rs engine.
@@ -32,6 +33,7 @@
 //! agent as any review does. It can also post the notes to the PR as one GitHub review
 //! ([`post`]), only after the person confirms a summary of what it posts.
 
+mod approve;
 pub(crate) mod cli;
 mod compose_at;
 mod diff;
@@ -141,6 +143,8 @@ struct Geometry {
     /// The file list's rows drawn last frame: their screen row and key.
     file_rows: Vec<(u16, String)>,
     send_button: Option<Rect>,
+    /// Approve, under `--gate`.
+    approve_button: Option<Rect>,
     review_button: Option<Rect>,
     settings_button: Option<Rect>,
     /// The layout switch's two halves: `true` for Split.
@@ -249,6 +253,8 @@ pub(crate) struct Screen {
     switched: pick::shown::Switched,
     /// A `gh` call for the post summary under way: the PR check, or the post.
     post_job: Option<post::Job>,
+    /// `--gate`: Approve beside Send ([`approve`]).
+    gate: bool,
     quit: bool,
 }
 
@@ -342,6 +348,7 @@ impl Screen {
             pick_request: false,
             switched: pick::shown::Switched::default(),
             post_job: None,
+            gate: false,
             quit: false,
         };
         screen.notes_rail.settle(!screen.store.annotations().is_empty());

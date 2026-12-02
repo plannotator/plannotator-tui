@@ -76,6 +76,21 @@ fn an_approval_with_notes_uses_the_browsers_framing_and_names_the_target() {
 }
 
 #[test]
+fn a_code_review_approval_is_the_browsers_code_review_wording() {
+    assert_eq!(
+        review_approval_message(" \n"),
+        "# Code Review\n\nCode review completed — no changes requested."
+    );
+    assert_eq!(
+        review_approval_message("# Code Review Feedback\n\n## a.rs:3\n\nn\n"),
+        "# Code Review — Approved with Notes\n\nCode review completed — the changes are approved. The notes \
+         below are non-blocking guidance, not a request for another revision.\n\n# Code Review Feedback\n\n\
+         ## a.rs:3\n\nn\n\nDo not revise or reopen the reviewed changes solely because of these notes unless \
+         the user explicitly requests it. Carry them into subsequent work where applicable."
+    );
+}
+
+#[test]
 fn only_an_approval_succeeds_under_require_approval() {
     assert_eq!(approved("", 0).exit_code(true), 0);
     assert_eq!(approved("n", 1).exit_code(true), 0);

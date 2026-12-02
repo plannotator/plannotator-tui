@@ -96,7 +96,7 @@ impl Screen {
         let retry = if all { 'R' } else { 'E' };
         match self.delivery.deliver(&text) {
             Ok(()) => {
-                self.archive(&text, records, ids.len());
+                self.archive(&text, records, ids.len(), "feedback");
                 let saved = self.store.record_delivery(&target, &ids);
                 self.last_send = LastSend::to(self.delivery.is_agent());
                 let verb = if self.delivery.is_agent() { "sent" } else { "copied" };
@@ -122,8 +122,15 @@ impl Screen {
         }
     }
 
-    /// The shared feedback archive, as the browser's code review writes it.
-    fn archive(&self, text: &str, annotations: Vec<AnnotationRecord>, count: usize) {
+    /// The shared feedback archive, as the browser's code review writes it: `decision` is
+    /// `feedback` for a send, `lgtm` or `approved-with-notes` for an approval.
+    pub(super) fn archive(
+        &self,
+        text: &str,
+        annotations: Vec<AnnotationRecord>,
+        count: usize,
+        decision: &str,
+    ) {
         if !archive::enabled(|key| std::env::var(key).ok(), &self.data_dir) {
             return;
         }
@@ -151,7 +158,7 @@ impl Screen {
             data_dir: &self.data_dir,
             project: &self.project,
             surface: "review",
-            decision: "feedback",
+            decision,
             origin,
             target: Target::review(review),
             feedback: text,
@@ -279,7 +286,7 @@ impl Screen {
 }
 
 /// A note as the archive records it.
-fn record(note: &CodeAnnotation) -> AnnotationRecord {
+pub(super) fn record(note: &CodeAnnotation) -> AnnotationRecord {
     let line = note.scope == NoteScope::Line;
     AnnotationRecord {
         id: Some(note.id.clone()),

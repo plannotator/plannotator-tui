@@ -46,6 +46,15 @@ non-blocking guidance, not a request for another revision.\n\n{context}{feedback
 reopen the artifact solely because of these notes unless the user explicitly requests it. Carry the \
 notes into subsequent work where applicable.";
 
+/// Plannotator's code review approval, byte for byte (`DEFAULT_REVIEW_APPROVED_PROMPT`).
+const REVIEW_APPROVED: &str = "# Code Review\n\nCode review completed — no changes requested.";
+
+/// Plannotator's code review `approvedWithNotes` prompt.
+const REVIEW_APPROVED_WITH_NOTES: &str = "# Code Review — Approved with Notes\n\nCode review completed — the \
+changes are approved. The notes below are non-blocking guidance, not a request for another revision.\n\n\
+{feedback}\n\nDo not revise or reopen the reviewed changes solely because of these notes unless the user \
+explicitly requests it. Carry them into subsequent work where applicable.";
+
 /// The exit code for a failure of the gate itself under a strict flag: bad flags, a document
 /// that cannot be opened, a result file that cannot be published. Never a reviewer outcome.
 pub(crate) const GATE_ERROR_EXIT: u8 = 2;
@@ -152,6 +161,16 @@ pub(crate) fn approval_message(feedback: &str, context: &str) -> String {
     }
     let context = if context.is_empty() { String::new() } else { format!("{context}\n\n") };
     APPROVED_WITH_NOTES.replace("{context}", &context).replace("{feedback}", feedback)
+}
+
+/// What approving a code review tells the agent: Plannotator's code review approval, or its
+/// approved-with-notes message when notes ride along (`composeReviewApprovedMessage`).
+pub(crate) fn review_approval_message(feedback: &str) -> String {
+    let feedback = feedback.trim();
+    if feedback.is_empty() {
+        return REVIEW_APPROVED.to_owned();
+    }
+    REVIEW_APPROVED_WITH_NOTES.replace("{feedback}", feedback)
 }
 
 /// The `File: <path>` or `Folder: <path>` line an approval with notes names its target by.

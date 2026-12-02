@@ -86,6 +86,7 @@ impl Screen {
                     (key(&[Action::ToggleNotes]), "hide the notes, or show them again"),
                     (key(&[Action::Send]), "send new and edited notes"),
                     (key(&[Action::SendAndClose]), "send and close"),
+                    (if self.gate { key(&[Action::Approve]) } else { String::new() }, "approve and close"),
                     (key(&[Action::ChangeComment, Action::PostToGithub]), CHANGE_AND_POST),
                     (
                         key(&[Action::ReviewMenu, Action::UndoFinish]),

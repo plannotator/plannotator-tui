@@ -26,6 +26,9 @@ const TICK: Duration = Duration::from_millis(100);
 pub(crate) struct ReviewArgs {
     pub(crate) target: Target,
     pub(crate) dir: Option<PathBuf>,
+    /// `--gate`: Approve beside Send, which tells the agent the change is approved and ends
+    /// the review.
+    pub(crate) gate: bool,
 }
 
 /// One review, or the change picker.
@@ -47,6 +50,7 @@ impl ReviewArgs {
     pub(crate) fn parse(args: &[String]) -> Result<Self> {
         let mut request = None;
         let mut dir = None;
+        let mut gate = false;
         let mut rest = args.iter();
         let set = |next: Target, request: &mut Option<Target>| {
             match (&*request, &next) {
@@ -73,6 +77,7 @@ impl ReviewArgs {
                 "--staged" => set(review(Request::Staged), &mut request)?,
                 "--unstaged" => set(review(Request::Unstaged), &mut request)?,
                 "--pick" => set(Target::Pick, &mut request)?,
+                "--gate" => gate = true,
                 "--base" => {
                     let base = rest.next().filter(|v| !v.starts_with("--")).context("--base needs a ref")?;
                     set(review(Request::Branch { base: Some(base.clone()) }), &mut request)?;
@@ -103,7 +108,8 @@ impl ReviewArgs {
                 extra => anyhow::bail!("unexpected argument {extra:?}\n{}", crate::cli::USAGE),
             }
         }
-        Ok(Self { target: request.unwrap_or(Target::Review(Request::Uncommitted { base: None })), dir })
+        let target = request.unwrap_or(Target::Review(Request::Uncommitted { base: None }));
+        Ok(Self { target, dir, gate })
     }
 }
 
@@ -143,6 +149,7 @@ pub(super) fn open(args: ReviewArgs) -> Result<()> {
             notice: session.config_notice,
             delivery: Box::new(|| crate::cli::delivery(true)),
             live: true,
+            gate: args.gate,
         };
         let mut shown = Shown::start(start, opener)?;
         let events = read_events(wake)?;

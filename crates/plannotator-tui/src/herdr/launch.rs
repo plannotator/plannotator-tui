@@ -19,7 +19,7 @@ pub(crate) struct OpenArgs {
     pub(crate) deliver_to: Option<String>,
     /// `last` only: open the newest reply without offering the picker first.
     pub(crate) newest: bool,
-    /// `open` only: a gated review, with Approve beside Send (decision 17).
+    /// `open` and `review`: a gated review, with Approve beside Send (decisions 17 and 18).
     pub(crate) gate: bool,
     /// `open --gate` only: where the pane publishes the decision; absolute.
     pub(crate) result_file: Option<PathBuf>,
@@ -326,8 +326,7 @@ pub(crate) fn plan_review(
     root: &Path,
     scope: String,
 ) -> Result<Launch> {
-    let args =
-        OpenArgs { path: Some(root.to_path_buf()), newest: false, gate: false, result_file: None, ..args };
+    let args = OpenArgs { path: Some(root.to_path_buf()), newest: false, result_file: None, ..args };
     let mut launch = plan(env, config, args, root)?;
     launch.cwd = root.to_path_buf();
     launch.review = Some(scope);
@@ -383,6 +382,9 @@ pub(crate) fn argv(launch: &Launch) -> Vec<String> {
         (None, None) if let Some(scope) = &launch.review => {
             out.extend(["--env".to_owned(), format!("PLANNOTATOR_TUI_REVIEW={scope}")]);
             out.extend(["--env".to_owned(), format!("PLANNOTATOR_TUI_REPO={}", launch.file.display())]);
+            if launch.gate {
+                out.extend(["--env".to_owned(), "PLANNOTATOR_TUI_GATE=1".to_owned()]);
+            }
         }
         (None, None) => {
             out.extend(["--env".to_owned(), format!("PLANNOTATOR_TUI_FILE={}", launch.file.display())]);

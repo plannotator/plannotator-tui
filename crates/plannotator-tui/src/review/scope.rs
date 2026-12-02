@@ -17,12 +17,13 @@ use super::cli::{self, ReviewArgs, Target};
 const PICK: &str = "pick";
 
 /// The scope `args` asks for (`--staged`, `--unstaged`, `--base REF`, `--commit SHA`, a pull
-/// request as `--pr PR` or a bare link, `N` or `#N`, `--pick`, else uncommitted). A launcher
-/// reviews its pane's repository, so a folder is refused, with `refusal` as the reason.
-pub(crate) fn request(args: &[String], refusal: &str) -> Result<Target> {
-    let ReviewArgs { target, dir } = ReviewArgs::parse(args)?;
+/// request as `--pr PR` or a bare link, `N` or `#N`, `--pick`, else uncommitted), and whether
+/// `--gate` asks for Approve. A launcher reviews its pane's repository, so a folder is
+/// refused, with `refusal` as the reason.
+pub(crate) fn request(args: &[String], refusal: &str) -> Result<(Target, bool)> {
+    let ReviewArgs { target, dir, gate } = ReviewArgs::parse(args)?;
     anyhow::ensure!(dir.is_none(), "{refusal}");
-    Ok(target)
+    Ok((target, gate))
 }
 
 /// The root of the repository `dir` is in and `target` as the pane is told it, once there is
@@ -48,9 +49,9 @@ pub(crate) fn changes(dir: &Path, target: &Target) -> Result<(PathBuf, String)> 
     Ok((repo.workdir().to_path_buf(), scope))
 }
 
-/// The pane: open the code review the launcher named.
-pub(crate) fn pane(scope: &str, repo: Option<&Path>) -> Result<()> {
-    cli::open(ReviewArgs { target: parse_scope(scope)?, dir: repo.map(Path::to_path_buf) })
+/// The pane: open the code review the launcher named, with Approve when `gate`.
+pub(crate) fn pane(scope: &str, repo: Option<&Path>, gate: bool) -> Result<()> {
+    cli::open(ReviewArgs { target: parse_scope(scope)?, dir: repo.map(Path::to_path_buf), gate })
 }
 
 /// A scope as the pane is told it.
@@ -122,9 +123,13 @@ mod tests {
         let args = |list: &[&str]| list.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
         assert_eq!(
             request(&args(&["--staged"]), "no folder").expect("staged"),
-            Target::Review(Request::Staged)
+            (Target::Review(Request::Staged), false)
         );
-        assert_eq!(request(&args(&["--pick"]), "no folder").expect("pick"), Target::Pick);
+        assert_eq!(request(&args(&["--pick"]), "no folder").expect("pick"), (Target::Pick, false));
+        assert_eq!(
+            request(&args(&["--gate", "--base", "main"]), "no folder").expect("gated"),
+            (Target::Review(Request::Branch { base: Some("main".into()) }), true)
+        );
         assert!(request(&args(&["--pick", "--staged"]), "no folder").is_err(), "--pick takes no scope");
         let err = request(&args(&["../other"]), "rex review takes no folder").expect_err("refused");
         assert_eq!(err.to_string(), "rex review takes no folder");

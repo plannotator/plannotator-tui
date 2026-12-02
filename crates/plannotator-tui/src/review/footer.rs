@@ -217,12 +217,20 @@ impl Screen {
         })
     }
 
-    /// How many of `hints`, from the end, are the ones that always stay: send, help, quit.
+    /// The hints that always stay, last in the footer: approve under `--gate`, send, help, quit.
+    fn footer_tail(&self) -> [Option<String>; 4] {
+        let key = |action, label| self.keys.labelled(action, label);
+        [
+            self.gate.then(|| key(Action::Approve, "approve")).flatten(),
+            key(Action::Send, "send"),
+            key(Action::Help, "help"),
+            key(Action::Quit, "quit"),
+        ]
+    }
+
+    /// How many of `hints`, from the end, are [`Self::footer_tail`]'s.
     fn footer_tail_len(&self, hints: &[String]) -> usize {
-        let tail: Vec<String> = [(Action::Send, "send"), (Action::Help, "help"), (Action::Quit, "quit")]
-            .into_iter()
-            .filter_map(|(action, label)| self.keys.labelled(action, label))
-            .collect();
+        let tail: Vec<String> = self.footer_tail().into_iter().flatten().collect();
         hints.iter().rev().take_while(|hint| tail.contains(hint)).count()
     }
 
@@ -236,7 +244,7 @@ impl Screen {
                 [a, b].map(|x| self.keys.hint(x)).into_iter().filter(|k| !k.is_empty()).collect();
             (!keys.is_empty()).then(|| format!("{} {label}", keys.join("/")))
         };
-        let tail = [key(Action::Send, "send"), key(Action::Help, "help"), key(Action::Quit, "quit")];
+        let tail = self.footer_tail();
         if let (Some(whole), Focus::Diff) = (&self.whole, self.focus) {
             let current = whole.version == super::whole::Version::Current;
             let back: Vec<String> = [Action::WholeFile, Action::WholeBase, Action::Back]

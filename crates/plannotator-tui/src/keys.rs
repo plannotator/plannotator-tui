@@ -243,6 +243,7 @@ pub(crate) const REVIEW_GLOBAL: &[Action] = &[
     CycleFocus,
     Send,
     SendAndClose,
+    Approve,
     ReviewMenu,
     ResendAll,
     FinishReview,

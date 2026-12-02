@@ -1,7 +1,7 @@
 //! The header row: what is reviewed on the left; on the right the layout switch
 //! (`Split │ Unified`, the one in force lit), the wrap switch, the `no ws` chip while
 //! whitespace changes are hidden, the Settings and Review menus, and the Send button on the
-//! edge. Each is clickable.
+//! edge, with Approve before it under `--gate`. Each is clickable.
 //!
 //! A narrow header gives way in steps, the richest arrangement that fits winning. What stays
 //! longest: Send, then the `no ws` chip (nobody should review with changes hidden without
@@ -154,7 +154,7 @@ impl Screen {
     }
 
     /// `Uncommitted · 4 files +120 −30 · 2/4 viewed` on the left, the switches and menus on
-    /// the right, Send on the edge.
+    /// the right, Send on the edge and Approve before it.
     pub(super) fn draw_header(&mut self, frame: &mut Frame, area: Rect) {
         let files = self.capture.files.len();
         // While a filter hides files, the counts are of the files the diff shows.
@@ -172,10 +172,14 @@ impl Screen {
         };
         let send = format!(" {} ", self.send_label());
         let send_width = (send.width() as u16).min(area.width);
+        let approve = self.approve_label().map(|label| format!(" {label} "));
+        // Approve and its gap, beside Send.
+        let approve_width =
+            approve.as_ref().map_or(0, |a| (a.width() as u16 + 1).min(area.width - send_width));
         let labels = self.header_labels();
         let (title, chips) = arrange(
             usize::from(area.width),
-            usize::from(send_width) + 1,
+            usize::from(send_width + approve_width) + 1,
             (&full, &short),
             &labels,
             (self.whole.is_none(), self.settings.now.whitespace != crate::config::review::Whitespace::Show),
@@ -191,8 +195,14 @@ impl Screen {
         let style = send_button::style(&self.send_state, self.store.pending().len());
         buf.set_span(send_rect.x, send_rect.y, &Span::styled(send, style), send_rect.width);
         self.geometry.send_button = Some(send_rect);
+        let edge = send_rect.x - approve_width;
+        if let Some(approve) = approve.filter(|_| approve_width > 1) {
+            let rect = Rect { x: edge, y: area.y, width: approve_width - 1, height: 1 };
+            buf.set_span(rect.x, rect.y, &Span::styled(approve, chips::chips().approve), rect.width);
+            self.geometry.approve_button = Some(rect);
+        }
         let chips_width: usize = chips.iter().map(|chip| chip.width() + 1).sum();
-        let mut x = send_rect.x.saturating_sub(chips_width as u16);
+        let mut x = edge.saturating_sub(chips_width as u16);
         let on = chips::chips().switch_on;
         let off = Style::new().fg(chips::chips().switch_off_fg).bg(palette().toolbar_bg);
         let menu = Style::new().fg(chips::chips().menu_fg).bg(palette().toolbar_bg);
