@@ -179,7 +179,7 @@ fn render_block(doc: &Document, index: usize) -> RenderedBlock {
     let sibling = doc.blocks.get(index).filter(|b| b.loose).and_then(|_| loose_sibling(source));
     let text = markdown(source, kind, sibling.as_deref());
     let plain: Vec<String> = text.lines.iter().map(ToString::to_string).collect();
-    let block = |Decorated { text, offsets, hangs }, nested| RenderedBlock {
+    let block = |Decorated { text, offsets, hangs, .. }, nested| RenderedBlock {
         text,
         offsets,
         kind,
@@ -215,11 +215,13 @@ fn render_block(doc: &Document, index: usize) -> RenderedBlock {
             let offsets = align(&plain, source, base);
             let definitions = definitions::ranges(source, base);
             let (lines, offsets, hangs) = definitions::indent(text.lines, offsets, &definitions);
-            block(Decorated { text: Text::from(lines).style(text.style), offsets, hangs }, Vec::new())
+            let text = Text::from(lines).style(text.style);
+            block(Decorated { text, offsets, hangs, placed: Vec::new() }, Vec::new())
         }
         _ => {
             let offsets = align(&plain, source, base);
-            let mut rendered = block(Decorated { text, offsets, hangs: Vec::new() }, Vec::new());
+            let decorated = Decorated { text, offsets, hangs: Vec::new(), placed: Vec::new() };
+            let mut rendered = block(decorated, Vec::new());
             if kind == BlockKind::Table {
                 rendered.table = Some(Table::of(&rendered.text.lines, &rendered.offsets));
             }
@@ -255,8 +257,9 @@ fn container(
 
 /// The items of a list cut with the lists nested in it, `parts` of `doc`, laid out `width`
 /// columns wide. The whole list is rendered once and its lines dealt out by the source they
-/// show, a line that shows none going with the item above it, so the items draw the whole
-/// list.
+/// show, so the items draw the whole list. A line that shows none goes with the item its
+/// prefix was drawn for, but no further than the next item: an empty item's bullet with that
+/// item, a blank row with the item above it.
 fn list_items(doc: &Document, parts: Range<usize>, width: usize) -> Vec<RenderedBlock> {
     let parts = doc.blocks.get(parts).unwrap_or_default();
     let (Some(first), Some(last)) = (parts.first(), parts.last()) else { return Vec::new() };
@@ -264,18 +267,29 @@ fn list_items(doc: &Document, parts: Range<usize>, width: usize) -> Vec<Rendered
     let source = doc.source.get(base..last.range.end).unwrap_or_default();
     let text = markdown(source, BlockKind::List, None);
     let style = text.style;
-    let (Decorated { text, offsets, hangs }, nested) = container(source, base, text, None, false);
+    let (Decorated { text, offsets, hangs, placed }, nested) = container(source, base, text, None, false);
     let part_of = |offset: usize| parts.partition_point(|b| b.range.start <= offset).saturating_sub(1);
     let mut dealt: Vec<(Decorated, Vec<Nested>)> = parts
         .iter()
-        .map(|_| (Decorated { text: Text::default(), offsets: Vec::new(), hangs: Vec::new() }, Vec::new()))
+        .map(|_| {
+            let empty = Decorated {
+                text: Text::default(),
+                offsets: Vec::new(),
+                hangs: Vec::new(),
+                placed: Vec::new(),
+            };
+            (empty, Vec::new())
+        })
         .collect();
     let mut part = 0;
     let mut hangs = hangs.into_iter();
+    let mut placed = placed.into_iter();
     for (line, offsets) in text.lines.into_iter().zip(offsets) {
-        if let Some(&offset) = offsets.iter().flatten().next() {
-            part = part_of(offset);
-        }
+        let placed = placed.next().flatten();
+        part = match offsets.iter().flatten().next() {
+            Some(&offset) => part_of(offset),
+            None => part.max(placed.map_or(part, part_of).min(part + 1)),
+        };
         let hang = hangs.next();
         if let Some((decorated, _)) = dealt.get_mut(part) {
             decorated.text.lines.push(line);
@@ -291,7 +305,7 @@ fn list_items(doc: &Document, parts: Range<usize>, width: usize) -> Vec<Rendered
     parts
         .iter()
         .zip(dealt)
-        .map(|(block, (Decorated { text, offsets, hangs }, nested))| {
+        .map(|(block, (Decorated { text, offsets, hangs, .. }, nested))| {
             let mut rendered = RenderedBlock {
                 text: text.style(style),
                 offsets,

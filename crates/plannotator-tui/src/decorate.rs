@@ -39,6 +39,9 @@ pub(crate) struct Decorated {
     pub(crate) text: Text<'static>,
     pub(crate) offsets: Vec<LineOffsets>,
     pub(crate) hangs: Vec<Hang>,
+    /// Per line, the source byte its prefix was built for: its text, a line of syntax alone
+    /// its last mark (an empty item's marker), a line with no source the line before it.
+    pub(crate) placed: Vec<Option<usize>>,
 }
 
 /// Decorate the rendered lines of a block whose source is `source`, at absolute `base`.
@@ -51,8 +54,12 @@ pub(crate) fn decorate(
 ) -> Decorated {
     let mut started = vec![false; syntax.containers.len()];
     let mut context = None;
-    let mut out =
-        Decorated { text: Text::default().style(text.style), offsets: Vec::new(), hangs: Vec::new() };
+    let mut out = Decorated {
+        text: Text::default().style(text.style),
+        offsets: Vec::new(),
+        hangs: Vec::new(),
+        placed: Vec::new(),
+    };
     for (line, offsets) in text.lines.into_iter().zip(offsets) {
         let chars = styled_chars(&line, &offsets);
         let (line, offsets, hang) =
@@ -66,6 +73,7 @@ pub(crate) fn decorate(
         out.text.lines.push(line);
         out.offsets.push(offsets);
         out.hangs.push(hang);
+        out.placed.push(context);
     }
     out
 }
