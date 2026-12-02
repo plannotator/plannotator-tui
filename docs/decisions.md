@@ -463,9 +463,9 @@ default, with rendering unchanged:
   output, rows, styles and source cells, over tight, loose and nested lists, code, a table
   or HTML in an item, ordered and task lists, definition lists and a list in a quote.
 - **`lists = "nested"` cuts the lists in items too.** The whole list is rendered once and
-  its lines dealt out to the items by the source they show, as a table's rows are; a line
-  that shows none, such as an empty item's bullet, goes with the item it was drawn for, so
-  every item owns at least its own row.
+  its lines dealt out to the items by the source they show; a line that shows none, such
+  as an empty item's bullet, goes with the item it was drawn for, so an empty item owns its
+  bullet row. A nested item starts on its marker's line, wherever the parser opens it.
 - **Saved notes don't move or go missing.** A note's block hint is still the index of the
   top-level block, whatever the cut. `x`, the rail's highlight and the image keys match a
   note to every block it covers, not only the block its range starts in, so a note made on
