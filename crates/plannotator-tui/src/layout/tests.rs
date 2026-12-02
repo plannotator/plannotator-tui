@@ -94,6 +94,7 @@ fn split_lists_and_definition_lists_draw_row_for_row_as_whole_ones() {
         "- a\n  - a1\n    - a11\n  - a2\n- b\n  1. b1\n  2. b2\n",
         "1. one\n1. two\n1. three\n\nText.\n\n9. nine\n10. ten\n11. eleven, wrapped at a narrow width\n",
         "- [ ] open\n- [x] done\n  - [ ] sub\n\n1. [x] first\n2. [ ] second\n",
+        "- [ ] open\n- [x] done\n  ---\n- [ ] after\n\n1. [ ] a\n\n2. [x] b\n   ===\n",
         "Intro\n\nTerm\n: def one\n\nTerm2\n: def two, long enough to wrap at a narrow width\n: another\n",
         "> - a\n> - b\n>\n> para\n\n- after the quote\n- and more\n",
         // A block right under an item's first line, in a loose list and in a tight one: drawn
@@ -161,6 +162,57 @@ fn tab_indented_and_empty_items_of_a_loose_list_draw_their_bullets() {
             let drawn = screen(&DocLayout::build(&doc, 40));
             let rows: Vec<_> = drawn.iter().map(|r| r.trim()).filter(|r| !r.is_empty()).collect();
             assert_eq!(rows, bullets, "{source:?} cut {blocks:?}: {drawn:?}");
+        }
+    }
+}
+
+/// `- [x] done` with `---` or `===` under it is a heading with the task box inside it.
+/// Every such item draws the box and the text on its row or right under it, and every other
+/// shape a task box opens draws the box above its text, whole and split.
+#[test]
+fn a_task_box_draws_whatever_block_its_item_opens_with() {
+    let in_heading = [
+        ("- [x] done\n  ---\n  text after\n", "☑"),
+        ("- [ ] done\n  ===\n", "☐"),
+        ("- [x] not yet\n  done\n  ---\n", "☑"),
+        ("- [X] done {#id}\n  ---\n", "☑"),
+        ("1. [x] done\n   ---\n", "1. ☑"),
+        ("3) [ ] done\n   ===\n", "3. ☐"),
+        ("- [x] done\n  ---\n\n- [ ] b\n", "☑"),
+        ("- [ ] a\n\n- [x] done\n  ---\n", "☑"),
+        ("- a\n  - [x] done\n    ---\n", "☑"),
+        ("> - [x] done\n>   ---\n", "☑"),
+        ("> 1. [ ] done\n>    ===\n", "1. ☐"),
+        ("Term\n: - [x] done\n    ---\n", "[x]"),
+        ("Text[^1].\n\n[^1]: - [x] done\n      ---\n", "[x]"),
+    ];
+    // The box is the first paragraph's, or on a line of its own above the item's first block.
+    let other = [
+        ("- [x] # done\n", "☑"),
+        ("- [x]\n  # done\n", "☑"),
+        ("- [x]\n  done\n  ---\n", "☑"),
+        ("- [x]\n  ```\n  done\n  ```\n", "☑"),
+        ("- [x]\n  > done\n", "☑"),
+        ("- [x]\n  - done\n", "☑"),
+        ("- [x]\n  <div>done</div>\n", "☑"),
+        ("- [x] ![done](d.png)\n", "☑"),
+        ("- [x]\n\n  done\n", "☑"),
+        ("- [x] done\n  ***\n", "☑"),
+        ("- [x] done\n---\n", "☑"),
+        ("- [x] done\n  : definition\n", "☑"),
+        ("- [x] done\n  : definition\n- [ ] b\n", "☑"),
+    ];
+    let items = in_heading.map(|(source, task)| (source, task, true)).into_iter();
+    for (source, task, heading) in items.chain(other.map(|(source, task)| (source, task, false))) {
+        for blocks in [crate::doc::Blocks::WHOLE, crate::doc::Blocks::default(), crate::doc::Blocks::SPLIT] {
+            let doc = Document::parse_into(source.to_owned(), blocks);
+            let drawn = screen(&DocLayout::build(&doc, 40));
+            let at = |text: &str| drawn.iter().position(|row| row.contains(text));
+            // The rows the text is below the box.
+            let below =
+                at(task).zip(at("done")).and_then(|(task_row, text_row)| text_row.checked_sub(task_row));
+            let close = below.is_some_and(|rows| !heading || rows <= 1);
+            assert!(close, "{source:?} cut {blocks:?}: {drawn:?}");
         }
     }
 }

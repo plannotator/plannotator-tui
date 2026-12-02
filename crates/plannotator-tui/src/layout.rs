@@ -11,6 +11,7 @@
 mod code;
 mod definitions;
 mod nested;
+mod task_heading;
 #[cfg(test)]
 mod tests;
 
@@ -151,9 +152,10 @@ impl RenderedBlock {
 
 /// `source`, the text of a block of `kind`, through the Markdown renderer. With `sibling`,
 /// the line of an empty list item, `source` is rendered after it and a blank line, and the
-/// sibling's line is dropped.
+/// sibling's line is dropped. A task box inside a heading is escaped (`task_heading`).
 fn markdown(source: &str, kind: BlockKind, sibling: Option<&str>) -> Text<'static> {
-    let protected = protect(source);
+    let escaped = task_heading::escape_boxes(source);
+    let protected = protect(&escaped);
     let options = Options::new(Styles { fences: kind != BlockKind::CodeBlock });
     let text = match sibling {
         Some(sibling) => {
