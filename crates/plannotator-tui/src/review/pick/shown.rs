@@ -239,17 +239,11 @@ impl Shown {
         Ok(())
     }
 
-    /// While the screen runs: the review waiting on the person, or the picker on a choice.
-    pub(crate) fn program_status(&self) -> Status {
-        match &self.screen {
-            Some(screen) => screen.program_status(),
-            None => Status::Blocked("Pick changes to review".to_owned()),
-        }
-    }
-
-    /// Once the screen quits: how the review on it ended; idle when none was open.
-    pub(crate) fn ending_status(&self) -> Status {
-        self.screen.as_ref().map_or(Status::Idle, Screen::ending_status)
+    /// While the screen runs: the review waiting on the person, the picker over it included.
+    /// `None` for the picker alone, before any review: nothing is waiting on the person yet,
+    /// so the terminal hears nothing (decision 19).
+    pub(crate) fn program_status(&self) -> Option<Status> {
+        self.screen.as_ref().map(Screen::program_status)
     }
 
     /// Stop the review's workers; see [`Screen::close`].

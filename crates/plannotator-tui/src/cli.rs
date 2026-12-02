@@ -729,14 +729,14 @@ fn run_editor(
 }
 
 /// [`run_events`], with the terminal told what the review is doing ([`crate::program_status`]):
-/// waiting on the person while it runs, and how it ended.
+/// waiting on the person while it runs. Its end clears that, as the reporter drops, or
+/// reports the failure.
 fn event_loop(terminal: &mut ratatui::DefaultTerminal, mut app: App) -> Result<Option<Decision>> {
     let mut status = Reporter::default();
     let decision = run_events(terminal, &mut app, &mut status);
-    status.report(match &decision {
-        Ok(decision) => app.ending_status(decision.as_ref()),
-        Err(err) => Status::Error(format!("{err}")),
-    });
+    if let Err(err) = &decision {
+        status.report(Status::Error(format!("{err}")));
+    }
     decision
 }
 

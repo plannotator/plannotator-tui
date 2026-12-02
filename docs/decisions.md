@@ -568,3 +568,39 @@ Where it differs from decision 17, and why:
 - Quitting delivers, prints and archives nothing, where decision 17 (and the browser's code
   review) archives `dismissed`. Send keeps a gated code review open, so a quit after sends is
   not "closed without feedback". Telling the two apart needs a rule no caller has asked for.
+
+## 19. A review tells the terminal it waits on the person (2026-12-02)
+
+A review in a tab out of sight waits without a sign. Rex's Program Status Protocol (OSC 7501,
+<https://www.superlogical.com/rex/docs/build/program-status>) lets a program tell its terminal
+what it is doing, and Rex marks the tab. Both reviews now use it
+(`crates/plannotator-tui/src/program_status.rs`).
+
+What is reported, and when:
+
+- While a review is open, `state=blocked:kind=permission`, with a line that says what for:
+  `Review a.md`, `Review 3 files · Uncommitted`. Under `--gate`, in either review, the line
+  says `Approve` instead. A report goes out only when the line changes.
+- When the review ends, `state=clear`, whatever it sent or approved, and whether the loop
+  ended normally or a panic unwound it.
+- When the event loop fails, `state=error` with the error, in place of the clear. A panic
+  reports `error` too. The spec keeps `error` after the process exits, so the person sees it.
+
+To whom: every report carries `id=plannotator` (and `app=plannotator`), so it goes to a record
+of its own, a child of the root record. A program that runs the review in its own terminal, as
+Pi does, keeps the root record for itself, and the review never touches it. The clear always
+carries the id: a clear without one removes every record on the terminal.
+
+The report is written only when stdout is a terminal, between frames. tmux and Herdr do not
+pass OSC 7501 on, so a review inside them reports nothing that reaches Rex. Terminals that do
+not know the sequence ignore it.
+
+Every open review is flagged, gated or not: an open review is the person's turn, and an agent
+behind it usually waits for the result. The change picker on its own is not flagged, and reports
+nothing: no review is open yet, and the person is choosing what to review. The picker over an
+open review keeps the review's mark.
+
+The mark is cleared at the end, not left as `done` or `idle`. The spec drops `blocked` when the
+process at the prompt exits. Under Pi that process is Pi, which goes on running, so the mark
+would stay. A `done` would stay as well, and mark a tab for a review the person has already
+finished.

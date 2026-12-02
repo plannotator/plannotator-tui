@@ -191,6 +191,28 @@ fn enter_reviews_the_row_exactly_and_an_empty_row_only_says_so() {
 }
 
 #[test]
+fn the_picker_alone_tells_the_terminal_nothing_and_a_review_it_opens_waits_on_the_person() {
+    use crate::program_status::{Reporter, Status};
+
+    let fixture = Fixture::new("pick-status");
+    let mut shown = picking(&fixture);
+    settle(&mut shown, 120, 20);
+    assert_eq!(shown.program_status(), None, "nothing waits on the person yet");
+    let picked = Reporter::default();
+    assert_eq!(picked.ending(false), None, "quitting the picker alone reports nothing either");
+
+    keys(&mut shown, "j"); // Unstaged
+    press(&mut shown, KeyCode::Enter);
+    until_open(&mut shown);
+    let Some(Status::Blocked(line)) = shown.program_status() else { panic!("the review waits") };
+    assert!(line.starts_with("Review 1 file \u{b7} "), "{line}");
+    // The picker over the review: the review still waits.
+    keys(&mut shown, "p");
+    assert!(shown.picker_mut().is_some());
+    assert!(matches!(shown.program_status(), Some(Status::Blocked(_))));
+}
+
+#[test]
 fn esc_on_its_own_says_q_quits_and_q_quits() {
     let fixture = Fixture::new("pick-esc");
     let mut shown = picking(&fixture);

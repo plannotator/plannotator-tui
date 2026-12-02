@@ -947,9 +947,10 @@ keep that.
 
 While a review is open it reports itself waiting on you with Rex's [Program Status
 Protocol](https://www.superlogical.com/rex/docs/build/program-status) (OSC 7501), so Rex marks
-its tab while you are looking elsewhere. Approving or sending reports it done; closing with
-nothing sent reports it idle. Any terminal that knows OSC 7501 hears the same, and the rest
-ignore it.
+its tab while you are looking elsewhere. When the review ends, it takes the mark away. The
+change picker on its own reports nothing. Only a terminal that the review draws on directly
+gets the report: tmux and Herdr do not pass it on. Terminals that do not know OSC 7501 ignore
+it.
 
 Everything goes through the Rex server, so the app's Remote Control setting can stay off.
 

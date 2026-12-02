@@ -208,7 +208,8 @@ fn read_events(wake: SyncSender<()>) -> Result<Receiver<Event>> {
 }
 
 /// [`run_events`], with the terminal told what the review is doing ([`crate::program_status`]):
-/// waiting on the person while it runs, and how it ended.
+/// waiting on the person while a review is open, nothing while the picker is alone. Its end
+/// clears that, as the reporter drops, or reports the failure.
 fn event_loop(
     terminal: &mut ratatui::DefaultTerminal,
     screen: &mut Shown,
@@ -217,10 +218,9 @@ fn event_loop(
 ) -> Result<()> {
     let mut status = Reporter::default();
     let result = run_events(terminal, screen, ready, events, &mut status);
-    status.report(match &result {
-        Ok(()) => screen.ending_status(),
-        Err(err) => Status::Error(format!("{err}")),
-    });
+    if let Err(err) = &result {
+        status.report(Status::Error(format!("{err}")));
+    }
     result
 }
 
@@ -233,7 +233,9 @@ fn run_events(
 ) -> Result<()> {
     let mut dirty = true;
     while !screen.wants_quit() {
-        status.report(screen.program_status());
+        if let Some(waiting) = screen.program_status() {
+            status.report(waiting);
+        }
         // Clear the wake token before draining, so work that lands after it wakes us again.
         let _ = ready.try_recv();
         dirty |= screen.tick()?;
