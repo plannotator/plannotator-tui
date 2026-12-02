@@ -1,11 +1,12 @@
 // `/plannotator-review`'s runner, without Pi: a fake TUI records stop/start, a fake process
 // stands in for Pi's (its signals are emitted, not sent), and /bin/sh plays the review.
 //
-//   node --experimental-transform-types integrations/pi/run-in-place.test.mjs
+//   node --experimental-strip-types integrations/pi/run-in-place.test.mjs
 //
-// Needs Node 22.7 or later (the extension has a parameter property, which plain type
-// stripping refuses). The extension's only runtime import outside Node, `typebox`, is
-// stubbed. `cargo test` runs this when such a Node is on PATH.
+// Needs Node 22.6 or later, which loads the extension by stripping its types, so the
+// extension keeps to erasable TypeScript (no parameter properties or enums). The extension's
+// only runtime import outside Node, `typebox`, is stubbed. `cargo test` runs this when such
+// a Node is on PATH.
 
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
