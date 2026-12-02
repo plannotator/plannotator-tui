@@ -529,3 +529,42 @@ result path first so a taken name fails before anyone reviews.
 
 `approve` is a new rebindable action. Its default key yields when a config already gives
 `A` to an action that is live at the same time, so a config that loaded before still loads.
+
+## 18. Approve in the code review (2026-12-02)
+
+A code review that an agent waits on had no way to say "approved": quitting reads as closed,
+and Send carries notes. `review --gate` (and `herdr review`, `rex review`, `hc review`, which
+hand it to the pane) adds the same Approve as decision 17: `A`, rebindable as `approve`, and a
+header button before Send. It delivers Plannotator's code review wording, not annotate's:
+`DEFAULT_REVIEW_APPROVED_PROMPT`, or `DEFAULT_REVIEW_APPROVED_WITH_NOTES_PROMPT` when unsent
+notes ride along (`composeReviewApprovedMessage` in `packages/shared/prompts.ts`). The archive
+records `lgtm` or `approved-with-notes`, as the browser's code review does
+(`packages/server/review.ts`). The notes it carries count as sent. They are Send's feedback,
+`Review directory:` line included, without the review suffix that asks the agent to discuss
+findings before changing code: the browser adds that suffix only when the review is not
+approved (`apps/hook/server/review-output.ts`). The archive gets them the same way.
+
+Approve goes where Send goes, through the same agent picker when nothing named a target and an
+agent is within reach, so the two buttons never disagree about the agent. Where Send would fall
+back to the clipboard, Approve copies nothing (a gate never does, decision 17): the approval is
+for whoever ran the review, printed on stdout once the screen is restored, exit 0, as a gated
+document review prints its plaintext decision. The picker's first row says so. Notes left
+unsent on another scope this session showed are named first, as quitting names them.
+
+Approve sits before Send in both reviews, and the document review moved its button off the edge to match. Send keeps the edge, where it has been in every review. On a narrow code review header Approve gives way after every chip but `no ws`.
+
+`approve` is in no code review key context: a key given to it never takes one from a code
+review action, and a gated review keeps only the `approve` keys they leave free.
+
+Where it differs from decision 17, and why:
+
+- Send does not end a gated code review. The diff moves as the agent answers notes, and the
+  review follows it. Ending on each send would make the person reopen it every round. The
+  agent reads the approval from the delivered message, so nothing waits on the pane's exit.
+- No `--json`, `--require-approval` or `--result-file`. The code review draws on the terminal,
+  so stdout is a terminal (it refuses to start otherwise), and a launcher's pane delivers to
+  its agent. A pane opened where no agent is has nobody waiting: its approval is archived and
+  printed into the pane as it closes. These can come when a caller needs them.
+- Quitting delivers, prints and archives nothing, where decision 17 (and the browser's code
+  review) archives `dismissed`. Send keeps a gated code review open, so a quit after sends is
+  not "closed without feedback". Telling the two apart needs a rule no caller has asked for.

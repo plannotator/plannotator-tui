@@ -274,6 +274,9 @@ pub(crate) struct AgentPicker {
     /// Opened by Send with no target: the first row copies to the clipboard instead, and
     /// the cursor starts on the first agent.
     pub(crate) copy_row: bool,
+    /// Opened by Approve in a gated code review: that first row gives the approval to
+    /// whoever ran the review instead, since a gate never copies.
+    pub(crate) approving: bool,
 }
 
 /// What a key did in the picker.
@@ -321,13 +324,19 @@ impl AgentPicker {
     /// Not by activity: that changes each time an agent goes busy or idle, and rows would
     /// swap under the cursor.
     pub(crate) fn open(reach: &Reach, folder: &Path) -> Self {
-        Self { agents: reach.find(folder), cursor: 0, copy_row: false }
+        Self { agents: reach.find(folder), cursor: 0, copy_row: false, approving: false }
     }
 
     /// Send with no target: `agents`, below a row that copies instead.
     pub(crate) fn for_send(agents: Vec<Reachable>) -> Self {
         let cursor = usize::from(!agents.is_empty());
-        Self { agents, cursor, copy_row: true }
+        Self { agents, cursor, copy_row: true, approving: false }
+    }
+
+    /// [`Self::for_send`] for Approve: the first row leaves the approval for the caller.
+    #[cfg_attr(not(unix), allow(dead_code, reason = "only the code review, Unix-only, approves here"))]
+    pub(crate) fn approving(self) -> Self {
+        Self { approving: true, ..self }
     }
 
     fn row(&self, index: usize, has_start: bool) -> Option<Row<'_>> {
@@ -423,7 +432,14 @@ impl AgentPicker {
         let widths = [width(&cells, 0), width(&cells, 1), width(&cells, 2)];
         let mut rows: Vec<String> = Vec::new();
         if self.copy_row {
-            rows.push(" Copy to clipboard ".to_owned());
+            rows.push(
+                if self.approving {
+                    " No agent: tell whoever ran the review "
+                } else {
+                    " Copy to clipboard "
+                }
+                .to_owned(),
+            );
         }
         rows.extend(cells.iter().map(|[label, cwd, state, place]| {
             let [a, b, c] = widths;
@@ -469,7 +485,10 @@ impl AgentPicker {
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .border_style(Style::new().fg(palette().accent))
-            .title(Span::styled(" send to which agent? ", Style::new().dim()))
+            .title(Span::styled(
+                if self.approving { " approve to which agent? " } else { " send to which agent? " },
+                Style::new().dim(),
+            ))
             .title_bottom(Span::styled(help, Style::new().dim()));
         let inner = boxed.inner(rect);
         frame.render_widget(boxed, rect);

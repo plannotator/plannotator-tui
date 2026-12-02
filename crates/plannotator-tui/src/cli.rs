@@ -38,7 +38,7 @@ pub(crate) const USAGE: &str = "usage:
   plannotator-tui --annotate <file.md> <quote> <text> [comment|looks_good|delete] [--occurrence N]
   plannotator-tui --annotate-block <file.md> <block> <text> [comment|looks_good|delete]
   plannotator-tui --snapshot <file.md> [cols rows scroll] [select-quote] [menu]
-  plannotator-tui review [--staged | --unstaged | --base REF | --commit SHA | PR | --pick] [DIR]
+  plannotator-tui review [--staged | --unstaged | --base REF | --commit SHA | PR | --pick] [--gate] [DIR]
   plannotator-tui config
   plannotator-tui --version
   plannotator-tui herdr open [file.md | folder] [--placement overlay|split|popup] [--deliver-to <pane>]
@@ -46,7 +46,7 @@ pub(crate) const USAGE: &str = "usage:
   plannotator-tui herdr last [--placement P] [--deliver-to <pane>] [--newest]
   plannotator-tui herdr terminal [--lines N] [--placement P] [--deliver-to <pane>] [--print]
   plannotator-tui herdr review [--staged | --unstaged | --base REF | --commit SHA | PR | --pick] [--placement P]
-                               [--deliver-to <pane>]
+                               [--deliver-to <pane>] [--gate]
   plannotator-tui herdr pane
   plannotator-tui rex open [file.md | folder] [--block <id>] [--session <id>] [--paste]
                            [--placement split|popup|tab] [--gate] [--result-file <path>]
@@ -54,10 +54,10 @@ pub(crate) const USAGE: &str = "usage:
   plannotator-tui rex terminal [--block <id>] [--session <id>] [--lines N] [--paste] [--placement P] [--print]
   plannotator-tui rex find [--block <id>] [--session <id>] [--lines N] [--paste] [--placement P]
   plannotator-tui rex review [--staged | --unstaged | --base REF | --commit SHA | PR | --pick] [--block <id>]
-                             [--session <id>] [--paste] [--placement P]
+                             [--session <id>] [--paste] [--placement P] [--gate]
   plannotator-tui rex install [--dry-run | --print]
   plannotator-tui rex pane (open <path> [--gate [--result-file <path>]] | last <last args>
-                            | terminal --block <id> [--lines N] | review <scope> <repo>)
+                            | terminal --block <id> [--lines N] | review <scope> <repo> [--gate])
   plannotator-tui pi list [--json]
   plannotator-tui pi send --session <id or name> < feedback.md
   plannotator-tui pi install [--dry-run | --print]
@@ -65,8 +65,9 @@ pub(crate) const USAGE: &str = "usage:
                           [--gate] [--result-file <path>]
   plannotator-tui hc last [--terminal <t>] [--placement P] [--newest] [--session <transcript>]
   plannotator-tui hc review [--staged | --unstaged | --base REF | --commit SHA | PR | --pick] [--terminal <t>]
-                            [--placement P]
-  plannotator-tui hc pane (open <path> [--gate [--result-file <path>]] | last <last args> | review <scope> <repo>)
+                            [--placement P] [--gate]
+  plannotator-tui hc pane (open <path> [--gate [--result-file <path>]] | last <last args>
+                           | review <scope> <repo> [--gate])
   plannotator-tui last [--host claude|codex|pi|omp|copilot|droid|hermes|opencode|cmd|agy] [--pid N] [--session <transcript>]
                        [--session-id <id>] [--stdin] [--print] [--pick N] [--newest]";
 
@@ -479,14 +480,14 @@ fn herdr_review(args: &[String]) -> Result<()> {
 }
 
 /// The pane side of a code-review launcher (`herdr review`, `rex review`, `hc review`).
-pub(crate) fn review_pane(scope: &str, repo: Option<&Path>) -> Result<()> {
+pub(crate) fn review_pane(scope: &str, repo: Option<&Path>, gate: bool) -> Result<()> {
     #[cfg(unix)]
     {
-        crate::review::scope::pane(scope, repo)
+        crate::review::scope::pane(scope, repo, gate)
     }
     #[cfg(not(unix))]
     {
-        let _ = (scope, repo);
+        let _ = (scope, repo, gate);
         anyhow::bail!("code review is not available on Windows yet")
     }
 }
@@ -507,7 +508,7 @@ fn herdr_pane() -> Result<()> {
             ..crate::last::LastOptions::default()
         })
     } else if let Some(scope) = &env.review {
-        review_pane(scope, env.repo.as_deref())
+        review_pane(scope, env.repo.as_deref(), env.gate)
     } else {
         let path = env.file.clone().unwrap_or(std::env::current_dir().context("current directory")?);
         if env.gate { gated_pane(&path, env.result_file.as_deref()) } else { interactive(&path) }

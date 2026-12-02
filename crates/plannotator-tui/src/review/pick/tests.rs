@@ -34,6 +34,7 @@ fn opener(fixture: &Fixture) -> Opener {
         notice: None,
         delivery: Box::new(move || Box::new(agent.clone())),
         live: false,
+        gate: false,
     }
 }
 
@@ -713,6 +714,45 @@ fn quitting_counts_the_notes_left_unsent_on_another_review_and_can_go_to_it() {
     );
     keys(&mut shown, "n");
     assert!(shown.wants_quit());
+}
+
+#[test]
+fn approving_names_the_notes_left_unsent_on_another_review_and_asks_first() {
+    let fixture = Fixture::new("pick-approve-elsewhere");
+    commit(&fixture, "second");
+    fixture.write("app.py", crate::review::tests::AFTER.replace("import sys", "import os").as_str());
+    let (repo, capture) =
+        crate::review::capture(&fixture.repo(), &plannotator_tui_review::Request::Uncommitted { base: None })
+            .expect("capture");
+    let gated = Opener { gate: true, ..opener(&fixture) };
+    let mut shown = Shown::start(Start::Review(repo, Box::new(capture)), gated).expect("review");
+    {
+        let screen = shown.screen_mut().expect("review");
+        crate::review::tests::settle(screen);
+        at(screen, 1);
+        crate::review::tests::keys(screen, "c");
+        type_and_save(screen, "why os?");
+    }
+    keys(&mut shown, "p");
+    settle(&mut shown, 120, 30);
+    keys(&mut shown, "jjj"); // the commit `second`
+    press(&mut shown, KeyCode::Enter);
+    until_open(&mut shown);
+    keys(&mut shown, "A");
+    assert!(!shown.wants_quit() && fixture.sent().is_empty(), "it asks first");
+    let rows = draw(&mut shown, 160, 30);
+    let prompt = rows.last().expect("footer");
+    assert!(
+        prompt.contains(
+            "approve? 1 unsent note on Uncommitted, not in this approval (esc go to it) \u{b7} y approve \u{b7} n cancel"
+        ),
+        "{prompt}"
+    );
+    keys(&mut shown, "n");
+    assert!(!shown.wants_quit() && fixture.sent().is_empty(), "n cancels");
+    keys(&mut shown, "Ay");
+    assert!(shown.wants_quit());
+    assert_eq!(fixture.sent(), ["# Code Review\n\nCode review completed — no changes requested."]);
 }
 
 #[test]

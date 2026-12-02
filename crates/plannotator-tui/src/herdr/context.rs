@@ -61,7 +61,7 @@ pub(crate) struct HerdrEnv {
     pub(crate) terminal_pane: Option<String>,
     /// `PLANNOTATOR_TUI_TERMINAL_LINES`: how many recent lines to read from that pane.
     pub(crate) terminal_lines: Option<u32>,
-    /// `PLANNOTATOR_TUI_GATE=1`: a gated review, from `herdr open --gate`.
+    /// `PLANNOTATOR_TUI_GATE=1`: a gated review, from `herdr open --gate` or `herdr review --gate`.
     pub(crate) gate: bool,
     /// `PLANNOTATOR_TUI_RESULT_FILE`: where a gated review publishes its decision.
     pub(crate) result_file: Option<PathBuf>,

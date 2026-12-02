@@ -25,9 +25,9 @@ pub(crate) enum Review {
     /// be approved, as `herdr open --gate` does.
     Open(Option<PathBuf>, Option<Gate>),
     /// A code review of the repository at `repo`, already checked to have changes in `scope`
-    /// (as [`crate::review::scope`] writes it).
+    /// (as [`crate::review::scope`] writes it). `gate` adds Approve.
     #[cfg_attr(not(unix), allow(dead_code, reason = "code review is unix only"))]
-    Code { scope: String, repo: PathBuf },
+    Code { scope: String, repo: PathBuf, gate: bool },
 }
 
 /// `hc open --gate`: Approve beside Send, and where the decision is published.
@@ -97,8 +97,11 @@ pub(crate) fn argv(
                 }
             }
         }
-        Review::Code { scope, repo } => {
+        Review::Code { scope, repo, gate } => {
             args.extend(["review".to_owned(), scope.clone(), repo.display().to_string()]);
+            if *gate {
+                args.push("--gate".to_owned());
+            }
         }
     }
     Ok(args)
@@ -288,13 +291,17 @@ mod tests {
     #[test]
     fn a_code_review_names_its_scope_and_repository_and_sends_to_the_terminals_agent() {
         let exe = Path::new("/bin/plannotator-tui");
-        let review = Review::Code { scope: "staged".to_owned(), repo: PathBuf::from("/work/app") };
+        let review =
+            Review::Code { scope: "staged".to_owned(), repo: PathBuf::from("/work/app"), gate: false };
         let args = argv(exe, Path::new("/opt/hc"), "t7", &pi(), &review).expect("an argv");
         assert!(args.contains(&"PLANNOTATOR_TUI_HC_TERMINAL=t7".to_owned()), "{args:?}");
         assert!(
             args.ends_with(&strs(&["hc", "pane", "--held", "review", "staged", "/work/app"])),
             "{args:?}"
         );
+        let gated = Review::Code { scope: "staged".to_owned(), repo: PathBuf::from("/work/app"), gate: true };
+        let args = argv(exe, Path::new("/opt/hc"), "t7", &pi(), &gated).expect("an argv");
+        assert!(args.ends_with(&strs(&["review", "staged", "/work/app", "--gate"])), "{args:?}");
     }
 
     #[test]
