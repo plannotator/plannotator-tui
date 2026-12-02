@@ -7,7 +7,7 @@
 use plannotator_tui_schema::Kind;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent};
 
-use super::review_test_support::{draw, file_app, folder_app, press, whole_list_note_app};
+use super::review_test_support::{draw, file_app, folder_app, press, reopen, whole_list_note_app};
 use super::{App, Focus};
 use crate::notes_rail::{NotesRail, RailStart};
 
@@ -239,7 +239,7 @@ fn a_note_on_a_whole_table_is_on_each_row_when_tables_are_split() {
     let (root, mut app, _) = file_app("rail-whole-table");
     let table = "| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |";
     std::fs::write(root.join("docs/a.md"), format!("Intro\n\n{table}\n\nAfter\n")).expect("document");
-    super::review_test_support::reopen(&mut app);
+    reopen(&mut app);
     app.add_quote_annotation(table, Kind::Comment, "on the table".to_owned()).expect("note");
     // Cut the same file into rows, as `[ui.blocks] tables = "split"` opens it.
     let rows = crate::doc::Blocks { tables: crate::doc::Cut::Split, ..crate::doc::Blocks::default() };
@@ -268,28 +268,63 @@ fn a_note_on_a_whole_table_is_on_each_row_when_tables_are_split() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+fn texts(app: &App) -> Vec<String> {
+    (0..app.open.doc.blocks.len()).map(|b| app.open.doc.block_text(b).to_owned()).collect()
+}
+
 /// `J` on an item makes its list one block, with the note on it still lit, and keeps the
-/// selection on the list; `K` cuts it into items again. Both say so, and say when there is
-/// nothing to do.
+/// selection on the list; `K` cuts it into items again and selects the item `J` was
+/// pressed on. Both say so and name the key back, and say when there is nothing to do.
 #[test]
 fn j_joins_a_list_into_one_block_and_k_splits_it_again() {
     let (root, mut app) = whole_list_note_app("rail-join-split");
-    let texts = |app: &App| {
-        (0..app.open.doc.blocks.len()).map(|b| app.open.doc.block_text(b).to_owned()).collect::<Vec<_>>()
-    };
     assert_eq!(texts(&app), ["Intro", "- alpha", "- beta", "- gamma", "After"]);
-    app.select_block(2);
+    app.select_block(3);
     press(&mut app, 'J');
     assert_eq!(texts(&app), ["Intro", "- alpha\n- beta\n- gamma", "After"]);
-    assert_eq!((app.selected, app.status.as_deref()), (1, Some("joined into one block")));
+    assert_eq!((app.selected, app.status.as_deref()), (1, Some("joined into one block · K splits it")));
     assert_ne!(border(&mut app, 1), ratatui::style::Color::DarkGray, "the note is on the list");
     press(&mut app, 'J');
     assert_eq!(app.status.as_deref(), Some("already one block"));
     press(&mut app, 'K');
     assert_eq!(texts(&app), ["Intro", "- alpha", "- beta", "- gamma", "After"]);
-    assert_eq!((app.selected, app.status.as_deref()), (1, Some("split into 3 blocks")));
+    assert_eq!((app.selected, app.status.as_deref()), (3, Some("split into 3 blocks · J joins them")));
     app.select_block(0);
     press(&mut app, 'K');
     assert_eq!(app.status.as_deref(), Some("nothing to split here"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The way back is named by the key the config gives it, and left out when it has none.
+#[test]
+fn join_and_split_name_the_bound_key_back_or_none() {
+    let (root, mut app) = whole_list_note_app("rail-join-split-keys");
+    app.keys = toml::from_str("join-block = [\"ctrl+j\"]\n").expect("keys");
+    let ctrl_j = KeyEvent::new(KeyCode::Char('j'), ratatui::crossterm::event::KeyModifiers::CONTROL);
+    app.select_block(1);
+    app.handle_event(&Event::Key(ctrl_j)).expect("ctrl+j");
+    press(&mut app, 'K');
+    assert_eq!(app.status.as_deref(), Some("split into 3 blocks · ctrl+j joins them"));
+    app.keys = toml::from_str("join-block = [\"ctrl+j\"]\nsplit-block = []\n").expect("keys");
+    app.handle_event(&Event::Key(ctrl_j)).expect("ctrl+j");
+    assert_eq!(app.status.as_deref(), Some("joined into one block"), "K is unbound");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A cut follows its block through `r`: the file rewritten with the table above the quote
+/// keeps the quote `K` split split and the table, never touched, whole.
+#[test]
+fn a_split_quote_stays_split_through_a_reload_that_moves_it() {
+    let (root, mut app, _) = file_app("rail-recut-reload");
+    let (quote, table) = ("> q1\n>\n> q2", "| a | b |\n|---|---|\n| 1 | 2 |");
+    let path = root.join("docs/a.md");
+    std::fs::write(&path, format!("Intro\n\n{quote}\n\n{table}\n")).expect("document");
+    reopen(&mut app);
+    app.select_block(1);
+    press(&mut app, 'K');
+    assert_eq!(texts(&app), ["Intro", "> q1", "> q2", table]);
+    std::fs::write(&path, format!("Intro\n\n{table}\n\n{quote}\n")).expect("rewrite");
+    press(&mut app, 'r');
+    assert_eq!(texts(&app), ["Intro", table, "> q1", "> q2"]);
     let _ = std::fs::remove_dir_all(&root);
 }

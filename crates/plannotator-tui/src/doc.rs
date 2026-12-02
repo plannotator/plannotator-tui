@@ -164,7 +164,18 @@ pub(crate) struct Document {
     /// How the document is cut.
     cut: Blocks,
     /// Top-level blocks cut otherwise, by where they start: `J` and `K` in the document.
-    recut: BTreeMap<usize, Blocks>,
+    recut: BTreeMap<usize, Recut>,
+}
+
+/// A top-level block cut otherwise than the document, and which block that is: its kind,
+/// its text and how many blocks of that kind and text come before it. A new text of the
+/// document moves the cut to the block that still matches, or drops it.
+#[derive(Debug, Clone)]
+struct Recut {
+    blocks: Blocks,
+    kind: BlockKind,
+    text: String,
+    nth: usize,
 }
 
 /// The option set `tui-markdown` enables, so block boundaries agree with its renderer.
@@ -193,15 +204,26 @@ impl Document {
         Self::cut(source, true, blocks, BTreeMap::new())
     }
 
-    fn cut(source: String, front_matter: bool, cut: Blocks, recut: BTreeMap<usize, Blocks>) -> Self {
+    fn cut(source: String, front_matter: bool, cut: Blocks, recut: BTreeMap<usize, Recut>) -> Self {
         let blocks = split_blocks(&source, front_matter, cut, &recut);
         Self { source, blocks, front_matter, cut, recut }
     }
 
-    /// `source`, a new text of this document, cut as this one is: the top-level blocks cut
-    /// otherwise stay so where they start at the same byte.
+    /// `source`, a new text of this document, cut as this one is. A top-level block cut
+    /// otherwise keeps its cut wherever it now starts: the cut goes to the block of the same
+    /// kind and text, the nth of those as it was the nth before. A block edited, or no longer
+    /// there, loses it.
     pub(crate) fn reparse(&self, source: String) -> Self {
-        Self::cut(source, self.front_matter, self.cut, self.recut.clone())
+        let tops = if self.recut.is_empty() { Vec::new() } else { tops(&source, self.front_matter) };
+        let recut = self
+            .recut
+            .values()
+            .filter_map(|recut| {
+                let mut same = tops.iter().filter(|top| top.kind == recut.kind && top.text == recut.text);
+                Some((same.nth(recut.nth)?.start, recut.clone()))
+            })
+            .collect();
+        Self::cut(source, self.front_matter, self.cut, recut)
     }
 
     /// Cut the top-level block that block `index` is, or is part of, as `blocks` says, or as
@@ -210,9 +232,19 @@ impl Document {
         let Some(start) = self.blocks.get(index).map(|block| block.top_start) else { return false };
         let mut recut = self.recut.clone();
         match blocks.filter(|&blocks| blocks != self.cut) {
-            Some(blocks) => recut.insert(start, blocks),
-            None => recut.remove(&start),
-        };
+            Some(blocks) => {
+                let tops = tops(&self.source, self.front_matter);
+                let Some((at, top)) = tops.iter().enumerate().find(|(_, top)| top.start == start) else {
+                    return false;
+                };
+                let nth = tops.iter().take(at).filter(|t| t.kind == top.kind && t.text == top.text).count();
+                let text = top.text.to_owned();
+                recut.insert(start, Recut { blocks, kind: top.kind, text, nth });
+            }
+            None => {
+                recut.remove(&start);
+            }
+        }
         let before: Vec<_> = self.blocks.iter().map(|block| block.range.clone()).collect();
         let blocks = split_blocks(&self.source, self.front_matter, self.cut, &recut);
         let changed = blocks.len() != before.len() || blocks.iter().zip(&before).any(|(b, r)| b.range != *r);
@@ -269,6 +301,26 @@ impl Document {
     }
 }
 
+/// A top-level block of a text, whole: where it starts, its kind and its text.
+struct Top<'a> {
+    start: usize,
+    kind: BlockKind,
+    text: &'a str,
+}
+
+/// The top-level blocks of `source`, each whole, as [`Recut`] tells them apart.
+fn tops(source: &str, front_matter: bool) -> Vec<Top<'_>> {
+    let blocks = split_blocks(source, front_matter, Blocks::WHOLE, &BTreeMap::new());
+    blocks
+        .into_iter()
+        .map(|block| Top {
+            start: block.range.start,
+            kind: block.kind,
+            text: source.get(block.range).unwrap_or_default(),
+        })
+        .collect()
+}
+
 fn kind_of(tag: &Tag<'_>) -> BlockKind {
     match tag {
         Tag::Heading { .. } => BlockKind::Heading,
@@ -300,12 +352,7 @@ fn front_matter_len(source: &str) -> usize {
 /// items of a top-level list, quote or definition list, or the rows of a top-level table,
 /// when `cut` asks, or `recut` for the block that starts at that byte. Front matter, when
 /// `front_matter` allows it, is never a block; every later `---` is Markdown.
-fn split_blocks(
-    source: &str,
-    front_matter: bool,
-    cut: Blocks,
-    recut: &BTreeMap<usize, Blocks>,
-) -> Vec<Block> {
+fn split_blocks(source: &str, front_matter: bool, cut: Blocks, recut: &BTreeMap<usize, Recut>) -> Vec<Block> {
     let mut blocks = Vec::new();
     let mut depth = 0usize;
     let mut open: Option<(usize, BlockKind, Opening)> = None;
@@ -331,7 +378,7 @@ fn split_blocks(
             Event::Start(tag) => {
                 if depth == 0 {
                     open = Some((range.start, kind_of(&tag), opening_of(&tag)));
-                    items = Items::of(&tag, recut.get(&range.start).copied().unwrap_or(cut));
+                    items = Items::of(&tag, recut.get(&range.start).map_or(cut, |recut| recut.blocks));
                 } else {
                     if depth == 1 {
                         items.start(&tag, &range);
