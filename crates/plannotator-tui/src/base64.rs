@@ -1,4 +1,4 @@
-//! Standard base64 without padding tricks, for OSC 52. Small enough not to be a dependency.
+//! Standard base64 without padding tricks, for OSC 52 and OSC 7501. Small enough not to be a dependency.
 
 pub(crate) fn encode(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

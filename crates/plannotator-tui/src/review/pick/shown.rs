@@ -18,6 +18,7 @@ use crate::config::review::ReviewConfig;
 use crate::delivery::{Delivery, Discard};
 use crate::keys::Keymap;
 use crate::notes_rail::RailStart;
+use crate::program_status::Status;
 use crate::review::{Screen, settings};
 
 /// How the review opens: what the session's config says, and whether it is the real thing
@@ -232,6 +233,19 @@ impl Shown {
             }
         }
         Ok(())
+    }
+
+    /// While the screen runs: the review waiting on the person, or the picker on a choice.
+    pub(crate) fn program_status(&self) -> Status {
+        match &self.screen {
+            Some(screen) => screen.program_status(),
+            None => Status::Blocked("Pick changes to review".to_owned()),
+        }
+    }
+
+    /// Once the screen quits: how the review on it ended; idle when none was open.
+    pub(crate) fn ending_status(&self) -> Status {
+        self.screen.as_ref().map_or(Status::Idle, Screen::ending_status)
     }
 
     /// Stop the review's workers; see [`Screen::close`].

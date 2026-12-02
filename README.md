@@ -932,6 +932,12 @@ its tab and plannotator-tui shows the pane it was opened from again, unless you 
 another tab by then. Earlier releases opened a split by default; set `placement = "split"` to
 keep that.
 
+While a review is open it reports itself waiting on you with Rex's [Program Status
+Protocol](https://www.superlogical.com/rex/docs/build/program-status) (OSC 7501), so Rex marks
+its tab while you are looking elsewhere. Approving or sending reports it done; closing with
+nothing sent reports it idle. Any terminal that knows OSC 7501 hears the same, and the rest
+ignore it.
+
 Everything goes through the Rex server, so the app's Remote Control setting can stay off.
 
 ### Launchers

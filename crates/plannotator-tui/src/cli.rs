@@ -27,6 +27,7 @@ use crate::gate::{self, Decision, GateError, ReviewArgs};
 use crate::hc::agent::HcAgent;
 use crate::herdr::context::HerdrEnv;
 use crate::layout::DocLayout;
+use crate::program_status::{Reporter, Status};
 use crate::rex::agent::RexAgent;
 
 pub(crate) const USAGE: &str = "usage:
@@ -726,11 +727,28 @@ fn run_editor(
     Ok(outcome)
 }
 
+/// [`run_events`], with the terminal told what the review is doing ([`crate::program_status`]):
+/// waiting on the person while it runs, and how it ended.
 fn event_loop(terminal: &mut ratatui::DefaultTerminal, mut app: App) -> Result<Option<Decision>> {
+    let mut status = Reporter::default();
+    let decision = run_events(terminal, &mut app, &mut status);
+    status.report(match &decision {
+        Ok(decision) => app.ending_status(decision.as_ref()),
+        Err(err) => Status::Error(format!("{err}")),
+    });
+    decision
+}
+
+fn run_events(
+    terminal: &mut ratatui::DefaultTerminal,
+    app: &mut App,
+    status: &mut Reporter,
+) -> Result<Option<Decision>> {
     app.clipboard = true;
     app.start_pi_link();
     let mut dirty = true;
     while !app.quit {
+        status.report(app.program_status());
         if let Some(request) = app.take_editor_request() {
             let outcome = run_editor(terminal, app.shift_enter, &request)?;
             app.editor_returned(&request, outcome);

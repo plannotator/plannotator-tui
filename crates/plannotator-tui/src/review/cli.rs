@@ -17,6 +17,7 @@ use plannotator_tui_review::{PrSpec, Repo, Request};
 use ratatui::crossterm::event::{self, Event};
 
 use super::pick::shown::{Opener, Shown, Start};
+use crate::program_status::{Reporter, Status};
 
 /// The longest the loop sleeps without work.
 const TICK: Duration = Duration::from_millis(100);
@@ -190,14 +191,33 @@ fn read_events(wake: SyncSender<()>) -> Result<Receiver<Event>> {
     Ok(events)
 }
 
+/// [`run_events`], with the terminal told what the review is doing ([`crate::program_status`]):
+/// waiting on the person while it runs, and how it ended.
 fn event_loop(
     terminal: &mut ratatui::DefaultTerminal,
     screen: &mut Shown,
     ready: &Receiver<()>,
     events: &Receiver<Event>,
 ) -> Result<()> {
+    let mut status = Reporter::default();
+    let result = run_events(terminal, screen, ready, events, &mut status);
+    status.report(match &result {
+        Ok(()) => screen.ending_status(),
+        Err(err) => Status::Error(format!("{err}")),
+    });
+    result
+}
+
+fn run_events(
+    terminal: &mut ratatui::DefaultTerminal,
+    screen: &mut Shown,
+    ready: &Receiver<()>,
+    events: &Receiver<Event>,
+    status: &mut Reporter,
+) -> Result<()> {
     let mut dirty = true;
     while !screen.wants_quit() {
+        status.report(screen.program_status());
         // Clear the wake token before draining, so work that lands after it wakes us again.
         let _ = ready.try_recv();
         dirty |= screen.tick()?;
