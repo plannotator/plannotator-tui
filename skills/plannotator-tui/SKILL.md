@@ -48,6 +48,20 @@ In a code review (`plannotator-tui review`), a comment on code arrives as
 `**Highlighted text:**`. Those are the lines the human selected, with `v` or by dragging
 with the mouse.
 
+To ask for sign-off on your changes, open a gated code review of your pane's repository
+(`plannotator-tui rex review --gate` or `plannotator-tui hc review --gate` in those hosts; the
+same scopes as `review`, such as `--staged`):
+
+```bash
+plannotator-tui herdr review --gate
+```
+
+End your turn as above. Feedback keeps arriving while the review stays open: verify each
+finding before you change code. An approval ends it and arrives as `# Code Review` (`Code
+review completed — no changes requested.`) or as `# Code Review — Approved with Notes`, whose
+notes are non-blocking guidance: do not revise because of them. It approves to you only, not a
+pull request on GitHub. No message means they closed it without approving.
+
 When you list files you want the human to open, print them as `file://` hyperlinks (OSC 8)
 so Ctrl-click in Herdr opens them in plannotator-tui:
 

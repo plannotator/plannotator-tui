@@ -109,6 +109,7 @@ fn picking_a_pi_moves_send_and_the_last_row_moves_it_back() {
         ],
         cursor: 0,
         copy_row: false,
+        approving: false,
     };
     app.choose_target(1).expect("choose");
     assert_eq!(app.delivery.describe(), "pi · web");

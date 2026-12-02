@@ -1,6 +1,6 @@
 //! `plannotator-tui herdr review [--staged | --unstaged | --base REF | --commit SHA | PR |
-//! --pick] [--placement P] [--deliver-to PANE]`: a code review of the focused pane's
-//! repository in a Herdr pane.
+//! --pick] [--placement P] [--deliver-to PANE] [--gate]`: a code review of the focused pane's
+//! repository in a Herdr pane, with Approve under `--gate` (`PLANNOTATOR_TUI_GATE`).
 //!
 //! The launcher captures the diff before asking Herdr for a pane, so a folder that is no
 //! repository, or a scope named with nothing to review, fails where the person can read it.
@@ -34,7 +34,8 @@ pub(crate) fn launch(args: &[String]) -> Result<()> {
         }
     }
     let refusal = "herdr review takes no folder: it reviews the focused pane's repository";
-    let request = super::scope::request(&scope, refusal)?;
+    let (request, gate) = super::scope::request(&scope, refusal)?;
+    open.gate = gate;
     let env = HerdrEnv::from_env();
     let config = Config::load()?;
     let cwd = std::env::current_dir().context("current directory")?;

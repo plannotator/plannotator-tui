@@ -22,6 +22,7 @@ use crate::review::{Screen, settings};
 
 /// How the review opens: what the session's config says, and whether it is the real thing
 /// (the clipboard, the Pi link and the person's delivery target) or a test's.
+#[allow(clippy::struct_excessive_bools, reason = "independent settings, none of them a state machine")]
 pub(crate) struct Opener {
     pub(crate) data_dir: PathBuf,
     pub(crate) wake: SyncSender<()>,
@@ -37,6 +38,8 @@ pub(crate) struct Opener {
     pub(crate) delivery: Box<dyn Fn() -> Box<dyn Delivery>>,
     /// The clipboard and the Pi link; off in tests.
     pub(crate) live: bool,
+    /// `--gate`: each review shows Approve.
+    pub(crate) gate: bool,
 }
 
 impl Opener {
@@ -51,6 +54,7 @@ impl Opener {
             screen.enable_clipboard();
         }
         screen.set_copy_on_select(self.copy_on_select);
+        screen.gate = self.gate;
         if self.live {
             screen.start_pi_link();
         }
@@ -238,6 +242,12 @@ impl Shown {
     pub(crate) fn close(&mut self) -> Result<()> {
         self.screen.as_mut().map_or(Ok(()), Screen::close)
     }
+
+    /// The approval for whoever ran the review, when it ended with one that had no agent to
+    /// tell.
+    pub(crate) fn take_for_caller(&mut self) -> Option<String> {
+        self.screen.as_mut().and_then(Screen::take_for_caller)
+    }
 }
 
 /// A review this session showed and then left, by the record its notes are saved in.
@@ -375,7 +385,7 @@ impl Screen {
     }
 
     /// The review of `capture` that takes this one's place: the same delivery target and
-    /// agent picked for Send, diff settings, keys, mouse and clipboard choices, notes rail
+    /// agent picked for Send, diff settings, keys, mouse and clipboard choices, gate, notes rail
     /// and Pi link. The notes this one has not sent stay saved on its scope; the footer says
     /// so.
     fn successor(&mut self, repo: Repo, capture: Capture) -> Result<Self> {
@@ -391,6 +401,7 @@ impl Screen {
         next.start_delivery = self.start_delivery.take();
         next.set_keys(self.keys.clone(), self.shift_enter);
         next.clipboard = self.clipboard;
+        next.gate = self.gate;
         next.on_release = self.on_release;
         next.notes_rail = std::mem::take(&mut self.notes_rail);
         next.notes_rail.settle(!next.store.annotations().is_empty());

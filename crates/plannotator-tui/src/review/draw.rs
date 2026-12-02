@@ -143,7 +143,7 @@ impl Screen {
             }
             Mode::Browse => self.draw_toolbar(frame, diff, selected),
             Mode::Kinds(cursor) => self.draw_kinds(frame, *cursor),
-            Mode::ConfirmQuit | Mode::FilterFiles => {}
+            Mode::ConfirmQuit | Mode::ConfirmApprove | Mode::FilterFiles => {}
         }
         // Last, so whatever was drawn over the line between the sides (the toolbar, a box)
         // keeps its cells and takes their clicks.

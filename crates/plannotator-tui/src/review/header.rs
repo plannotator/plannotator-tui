@@ -1,11 +1,11 @@
 //! The header row: what is reviewed on the left; on the right the layout switch
 //! (`Split │ Unified`, the one in force lit), the wrap switch, the `no ws` chip while
 //! whitespace changes are hidden, the Settings and Review menus, and the Send button on the
-//! edge. Each is clickable.
+//! edge, with Approve before it under `--gate`. Each is clickable.
 //!
 //! A narrow header gives way in steps, the richest arrangement that fits winning. What stays
 //! longest: Send, then the `no ws` chip (nobody should review with changes hidden without
-//! seeing it), the layout switch, the Review menu, the Settings menu, the wrap switch and last
+//! seeing it), Approve under `--gate`, the layout switch, the Review menu, the Settings menu, the wrap switch and last
 //! the key hints in the menus. On the way the Settings label shrinks to `≡`, the
 //! title loses its viewed count and then its tail (cut with `…`), and the switch can shrink
 //! to `S │ U`.
@@ -80,17 +80,18 @@ fn ellipsize(text: &str, width: usize) -> String {
     out
 }
 
-/// The title and the chips that fit `width` cells beside a Send button `send` cells wide:
-/// the first arrangement, richest first, whose title and chips fit. `layout` is false while
-/// the layout switch does not apply (the whole-file view), `hidden` true while whitespace
-/// changes are hidden. `short` is the title without its viewed count.
+/// The title, the chips and whether Approve shows, fitting `width` cells beside a Send button
+/// `send` cells wide and an Approve button `approve` cells wide (0 without `--gate`): the
+/// first arrangement, richest first, whose title and chips fit. `layout` is false while the
+/// layout switch does not apply (the whole-file view), `hidden` true while whitespace changes
+/// are hidden. `short` is the title without its viewed count.
 pub(super) fn arrange(
     width: usize,
-    send: usize,
+    (send, approve): (usize, usize),
     (full, short): (&str, &str),
     labels: &Labels,
     (layout, hidden): (bool, bool),
-) -> (String, Vec<Chip>) {
+) -> (String, Vec<Chip>, bool) {
     let [settings, settings_short, settings_tiny] = &labels.settings;
     let [review, review_short] = &labels.review;
     let switch = |compact| layout.then_some(Chip::Layout { compact });
@@ -118,22 +119,34 @@ pub(super) fn arrange(
         (None, [compact, None, None, None]),
         (None, [None, None, None, None]),
     ];
-    for (title, chips) in candidates {
+    let with_whitespace = |chips: [Option<Chip>; 4]| {
         let mut chips: Vec<Chip> = chips.into_iter().flatten().collect();
         // Beside the wrap switch, or after the layout switch when the wrap switch gave way.
         if hidden {
             let at = chips.iter().take_while(|c| matches!(c, Chip::Layout { .. } | Chip::Wrap)).count();
             chips.insert(at, Chip::Whitespace);
         }
-        let used: usize = chips.iter().map(|chip| chip.width() + 1).sum::<usize>() + send;
+        chips
+    };
+    let fit = |title: Option<&str>, chips: Vec<Chip>, used: usize| {
+        let used = used + chips.iter().map(|chip| chip.width() + 1).sum::<usize>();
         let room = width.saturating_sub(used);
         match title {
-            Some(title) if title.width() < room => return (title.to_owned(), chips),
-            None if room > TITLE_MIN => return (ellipsize(full, room - 1), chips),
-            Some(_) | None => {}
+            Some(title) if title.width() < room => Some((title.to_owned(), chips)),
+            None if room > TITLE_MIN => Some((ellipsize(full, room - 1), chips)),
+            Some(_) | None => None,
+        }
+    };
+    for (title, chips) in candidates {
+        if let Some((title, chips)) = fit(title, with_whitespace(chips), send + approve) {
+            return (title, chips, approve > 0);
         }
     }
-    (ellipsize(full, width.saturating_sub(send + 1)), Vec::new())
+    // Approve gives way only after every chip but `no ws`.
+    if let Some((title, chips)) = fit(None, with_whitespace([None, None, None, None]), send) {
+        return (title, chips, false);
+    }
+    (ellipsize(full, width.saturating_sub(send + 1)), Vec::new(), false)
 }
 
 impl Screen {
@@ -154,7 +167,7 @@ impl Screen {
     }
 
     /// `Uncommitted · 4 files +120 −30 · 2/4 viewed` on the left, the switches and menus on
-    /// the right, Send on the edge.
+    /// the right, Send on the edge and Approve before it.
     pub(super) fn draw_header(&mut self, frame: &mut Frame, area: Rect) {
         let files = self.capture.files.len();
         // While a filter hides files, the counts are of the files the diff shows.
@@ -172,10 +185,14 @@ impl Screen {
         };
         let send = format!(" {} ", self.send_label());
         let send_width = (send.width() as u16).min(area.width);
+        let approve = self.approve_label().map(|label| format!(" {label} "));
+        // Approve and its gap, beside Send.
+        let approve_width =
+            approve.as_ref().map_or(0, |a| (a.width() as u16 + 1).min(area.width - send_width));
         let labels = self.header_labels();
-        let (title, chips) = arrange(
+        let (title, chips, approve_shown) = arrange(
             usize::from(area.width),
-            usize::from(send_width) + 1,
+            (usize::from(send_width) + 1, usize::from(approve_width)),
             (&full, &short),
             &labels,
             (self.whole.is_none(), self.settings.now.whitespace != crate::config::review::Whitespace::Show),
@@ -191,8 +208,15 @@ impl Screen {
         let style = send_button::style(&self.send_state, self.store.pending().len());
         buf.set_span(send_rect.x, send_rect.y, &Span::styled(send, style), send_rect.width);
         self.geometry.send_button = Some(send_rect);
+        let approve_width = if approve_shown { approve_width } else { 0 };
+        let edge = send_rect.x - approve_width;
+        if let Some(approve) = approve.filter(|_| approve_width > 1) {
+            let rect = Rect { x: edge, y: area.y, width: approve_width - 1, height: 1 };
+            buf.set_span(rect.x, rect.y, &Span::styled(approve, chips::chips().approve), rect.width);
+            self.geometry.approve_button = Some(rect);
+        }
         let chips_width: usize = chips.iter().map(|chip| chip.width() + 1).sum();
-        let mut x = send_rect.x.saturating_sub(chips_width as u16);
+        let mut x = edge.saturating_sub(chips_width as u16);
         let on = chips::chips().switch_on;
         let off = Style::new().fg(chips::chips().switch_off_fg).bg(palette().toolbar_bg);
         let menu = Style::new().fg(chips::chips().menu_fg).bg(palette().toolbar_bg);
@@ -244,7 +268,8 @@ mod tests {
     const SENDS: [usize; 2] = [17, 30];
 
     fn shown(width: usize, send: usize) -> (String, Vec<Chip>) {
-        arrange(width, send, (FULL, SHORT), &labels(), (true, false))
+        let (title, chips, _) = arrange(width, (send, 0), (FULL, SHORT), &labels(), (true, false));
+        (title, chips)
     }
 
     /// Each chip's rank: what stays longest first.
@@ -305,7 +330,7 @@ mod tests {
         }
         // At 80 with a long Send label the title keeps its counts: the switch shrinks first.
         let (full, short) = (" Uncommitted · 1 file +7 −3 · 0/1 viewed ", " Uncommitted · 1 file +7 −3 ");
-        let (title, chips) = arrange(80, 30, (full, short), &labels(), (true, false));
+        let (title, chips, _) = arrange(80, (30, 0), (full, short), &labels(), (true, false));
         assert_eq!(title, short);
         assert_eq!(chips, [Chip::Layout { compact: true }, Chip::Review(" Review ▾ ".into())]);
         let (_, chips) = shown(120, 17);
@@ -314,16 +339,19 @@ mod tests {
 
     #[test]
     fn the_whole_file_view_has_no_layout_switch() {
-        let (_, chips) = arrange(200, 24, (FULL, FULL), &labels(), (false, false));
+        let (_, chips, _) = arrange(200, (24, 0), (FULL, FULL), &labels(), (false, false));
         assert!(!chips.iter().any(|c| matches!(c, Chip::Layout { .. })), "{chips:?}");
         assert!(chips.contains(&Chip::Wrap));
-        let (_, chips) = arrange(200, 24, (FULL, FULL), &labels(), (false, true));
+        let (_, chips, _) = arrange(200, (24, 0), (FULL, FULL), &labels(), (false, true));
         assert_eq!(chips.get(1), Some(&Chip::Whitespace), "the whole file's diff hides it: {chips:?}");
     }
 
     #[test]
     fn hidden_whitespace_shows_beside_wrap_and_stays_longest_down_to_60_columns() {
-        let hidden = |width, send| arrange(width, send, (FULL, SHORT), &labels(), (true, true));
+        let hidden = |width, send| {
+            let (title, chips, _) = arrange(width, (send, 0), (FULL, SHORT), &labels(), (true, true));
+            (title, chips)
+        };
         let (_, chips) = hidden(200, 17);
         assert_eq!(chips.get(1..3), Some(&[Chip::Wrap, Chip::Whitespace][..]), "{chips:?}");
         for send in SENDS {
@@ -337,6 +365,32 @@ mod tests {
             let (_, chips) = hidden(60, send);
             assert!(chips.iter().any(|c| matches!(c, Chip::Layout { .. })), "{send}: {chips:?}");
         }
+    }
+
+    #[test]
+    fn approve_gives_way_after_every_chip_but_hidden_whitespace() {
+        // ` Approve with 2 notes (A) ` and its gap.
+        const APPROVE: usize = 27;
+        for hidden in [false, true] {
+            for send in SENDS {
+                for width in 30..=200 {
+                    let (title, chips, approve) =
+                        arrange(width, (send, APPROVE), (FULL, SHORT), &labels(), (true, hidden));
+                    let used = title.width()
+                        + chips.iter().map(|c| c.width() + 1).sum::<usize>()
+                        + send
+                        + if approve { APPROVE } else { 0 };
+                    assert!(used <= width, "{width}/{send}: {title:?} {chips:?} {approve}");
+                    let others = chips.iter().any(|c| *c != Chip::Whitespace);
+                    assert!(approve || !others, "{width}/{send}: a chip outlasted Approve: {chips:?}");
+                    if hidden && approve {
+                        assert!(chips.contains(&Chip::Whitespace), "{width}/{send}: no ws gave way first");
+                    }
+                }
+            }
+        }
+        let (_, chips, approve) = arrange(60, (30, APPROVE), (FULL, SHORT), &labels(), (true, true));
+        assert_eq!((chips, approve), (vec![Chip::Whitespace], false), "at 60 columns no ws outlasts Approve");
     }
 
     #[test]

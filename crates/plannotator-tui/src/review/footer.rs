@@ -64,12 +64,17 @@ impl Screen {
     }
 
     pub(super) fn footer_height(&self, width: u16) -> u16 {
-        if self.mode == Mode::ConfirmQuit { 1 } else { self.footer_text(width).1.len().max(1) as u16 }
+        if matches!(self.mode, Mode::ConfirmQuit | Mode::ConfirmApprove) {
+            1
+        } else {
+            self.footer_text(width).1.len().max(1) as u16
+        }
     }
 
     pub(super) fn draw_footer(&self, frame: &mut Frame, area: Rect) {
-        if self.mode == Mode::ConfirmQuit {
-            let question = self.quit_question();
+        if matches!(self.mode, Mode::ConfirmQuit | Mode::ConfirmApprove) {
+            let question =
+                if self.mode == Mode::ConfirmQuit { self.quit_question() } else { self.approve_question() };
             frame.render_widget(Paragraph::new(Line::from(Span::raw(question).bold())), area);
             return;
         }
@@ -217,12 +222,20 @@ impl Screen {
         })
     }
 
-    /// How many of `hints`, from the end, are the ones that always stay: send, help, quit.
+    /// The hints that always stay, last in the footer: approve under `--gate`, send, help, quit.
+    fn footer_tail(&self) -> [Option<String>; 4] {
+        let key = |action, label| self.keys.labelled(action, label);
+        [
+            Some(self.approve_hint()).filter(|k| self.gate && !k.is_empty()).map(|k| format!("{k} approve")),
+            key(Action::Send, "send"),
+            key(Action::Help, "help"),
+            key(Action::Quit, "quit"),
+        ]
+    }
+
+    /// How many of `hints`, from the end, are [`Self::footer_tail`]'s.
     fn footer_tail_len(&self, hints: &[String]) -> usize {
-        let tail: Vec<String> = [(Action::Send, "send"), (Action::Help, "help"), (Action::Quit, "quit")]
-            .into_iter()
-            .filter_map(|(action, label)| self.keys.labelled(action, label))
-            .collect();
+        let tail: Vec<String> = self.footer_tail().into_iter().flatten().collect();
         hints.iter().rev().take_while(|hint| tail.contains(hint)).count()
     }
 
@@ -236,7 +249,7 @@ impl Screen {
                 [a, b].map(|x| self.keys.hint(x)).into_iter().filter(|k| !k.is_empty()).collect();
             (!keys.is_empty()).then(|| format!("{} {label}", keys.join("/")))
         };
-        let tail = [key(Action::Send, "send"), key(Action::Help, "help"), key(Action::Quit, "quit")];
+        let tail = self.footer_tail();
         if let (Some(whole), Focus::Diff) = (&self.whole, self.focus) {
             let current = whole.version == super::whole::Version::Current;
             let back: Vec<String> = [Action::WholeFile, Action::WholeBase, Action::Back]

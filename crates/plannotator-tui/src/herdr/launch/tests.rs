@@ -529,5 +529,10 @@ fn a_review_opens_the_doc_pane_on_the_repository_with_its_scope() {
         plan_review(&env(Some("w1:p9"), None), &config, popup, &root, "staged".into()).expect("plans");
     assert_eq!(launch.placement, Placement::Popup, "--placement wins, as for open");
     assert_eq!(launch.deliver, Some(Target { pane: "w3:p2".into(), agent: None }), "--deliver-to wins");
+
+    let gated = OpenArgs { gate: true, ..OpenArgs::default() };
+    let launch =
+        plan_review(&env(Some("w1:p9"), None), &config, gated, &root, "staged".into()).expect("plans");
+    assert!(argv(&launch).contains(&"PLANNOTATOR_TUI_GATE=1".to_owned()), "the pane shows Approve");
     std::fs::remove_dir_all(&root).expect("cleanup");
 }

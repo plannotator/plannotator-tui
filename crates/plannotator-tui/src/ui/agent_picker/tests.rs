@@ -92,7 +92,7 @@ fn herdr_agents_and_pis_share_one_steady_order_folder_first() {
 fn picking_a_herdr_agent_moves_send_there_and_back_returns_to_the_start() {
     let mut agents = mixed();
     order(&mut agents, Path::new("/nowhere/repo"));
-    let picker = AgentPicker { agents, cursor: 0, copy_row: false };
+    let picker = AgentPicker { agents, cursor: 0, copy_row: false, approving: false };
     let mut delivery: Box<dyn Delivery> = Box::new(Clipboard);
     let mut start = None;
     assert_eq!(picker.rows(false), 6);
@@ -182,7 +182,7 @@ fn proof(name: &str, text: &str) {
 fn rows_name_the_agent_its_folder_state_and_where_it_runs() {
     let mut agents = mixed();
     order(&mut agents, Path::new("/nowhere/repo"));
-    let p = AgentPicker { agents, cursor: 0, copy_row: false };
+    let p = AgentPicker { agents, cursor: 0, copy_row: false, approving: false };
     let text = render(&p, None, 90, 12);
     proof("p-picker.txt", &text);
     assert!(text.contains("send to which agent?"), "{text}");
@@ -229,7 +229,7 @@ fn a_folder_too_long_for_the_pane_keeps_its_end() {
     // Rows that do not fit shorten the folders, so the state and the place stay on screen.
     let mut agents = mixed();
     order(&mut agents, Path::new("/nowhere/repo"));
-    let p = AgentPicker { agents, cursor: 0, copy_row: false };
+    let p = AgentPicker { agents, cursor: 0, copy_row: false, approving: false };
     let text = render(&p, None, 54, 12);
     proof("p-picker-narrow.txt", &text);
     assert!(text.lines().any(|l| l.contains("…ere/web  idle     web › main · w2:p1")), "{text}");

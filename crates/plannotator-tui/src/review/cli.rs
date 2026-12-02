@@ -1,13 +1,14 @@
 //! `plannotator-tui review [--staged | --unstaged | --base REF | --commit SHA | PR | --pick]
-//! [DIR]`, and the event loop that hosts the diff viewer and the change picker. `PR` is a
-//! GitHub PR link, `N` or `#N` (also `--pr PR`). `--pick` opens the picker
-//! ([`super::pick`]); so does a bare `review` with nothing to show, on a terminal.
+//! [--gate] [DIR]`, and the event loop that hosts the diff viewer and the change picker. `PR`
+//! is a GitHub PR link, `N` or `#N` (also `--pr PR`). `--pick` opens the picker
+//! ([`super::pick`]); so does a bare `review` with nothing to show, on a terminal. `--gate`
+//! adds Approve.
 //!
 //! The viewer works on its own threads and says so on a wake channel; keys arrive on a
 //! reader thread that pokes the same channel. The loop waits on it, with a 100 ms tick so
 //! the viewer's progressive drawing and the Pi link are never starved.
 
-use std::io::IsTerminal as _;
+use std::io::{IsTerminal as _, Write as _};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::Duration;
@@ -26,6 +27,9 @@ const TICK: Duration = Duration::from_millis(100);
 pub(crate) struct ReviewArgs {
     pub(crate) target: Target,
     pub(crate) dir: Option<PathBuf>,
+    /// `--gate`: Approve beside Send, which tells the agent the change is approved and ends
+    /// the review.
+    pub(crate) gate: bool,
 }
 
 /// One review, or the change picker.
@@ -47,6 +51,7 @@ impl ReviewArgs {
     pub(crate) fn parse(args: &[String]) -> Result<Self> {
         let mut request = None;
         let mut dir = None;
+        let mut gate = false;
         let mut rest = args.iter();
         let set = |next: Target, request: &mut Option<Target>| {
             match (&*request, &next) {
@@ -73,6 +78,7 @@ impl ReviewArgs {
                 "--staged" => set(review(Request::Staged), &mut request)?,
                 "--unstaged" => set(review(Request::Unstaged), &mut request)?,
                 "--pick" => set(Target::Pick, &mut request)?,
+                "--gate" => gate = true,
                 "--base" => {
                     let base = rest.next().filter(|v| !v.starts_with("--")).context("--base needs a ref")?;
                     set(review(Request::Branch { base: Some(base.clone()) }), &mut request)?;
@@ -103,7 +109,8 @@ impl ReviewArgs {
                 extra => anyhow::bail!("unexpected argument {extra:?}\n{}", crate::cli::USAGE),
             }
         }
-        Ok(Self { target: request.unwrap_or(Target::Review(Request::Uncommitted { base: None })), dir })
+        let target = request.unwrap_or(Target::Review(Request::Uncommitted { base: None }));
+        Ok(Self { target, dir, gate })
     }
 }
 
@@ -127,7 +134,7 @@ pub(super) fn open(args: ReviewArgs) -> Result<()> {
         "the code review is drawn on the terminal, and stdout is not one"
     );
     let data_dir = crate::workspace_paths::data_dir();
-    crate::cli::with_terminal(|terminal, session| {
+    let for_caller = crate::cli::with_terminal(|terminal, session| {
         let (wake, ready) = mpsc::sync_channel(1);
         // The diff draws as `[review]` says, with the choices remembered from the last review
         // over it; the review remembers its own in the data folder.
@@ -143,6 +150,7 @@ pub(super) fn open(args: ReviewArgs) -> Result<()> {
             notice: session.config_notice,
             delivery: Box::new(|| crate::cli::delivery(true)),
             live: true,
+            gate: args.gate,
         };
         let mut shown = Shown::start(start, opener)?;
         let events = read_events(wake)?;
@@ -150,8 +158,16 @@ pub(super) fn open(args: ReviewArgs) -> Result<()> {
         // Join the viewer's workers either way, and report their failure only when the
         // loop itself did not fail first.
         let closed = shown.close();
-        result.and(closed)
-    })
+        result.and(closed).map(|()| shown.take_for_caller())
+    })?;
+    // A gated review approved with no agent to tell: the approval is for whoever ran it, on
+    // stdout once the screen is theirs again, as a gated document review's decision is.
+    if let Some(approval) = for_caller {
+        let mut out = std::io::stdout().lock();
+        writeln!(out, "{approval}")?;
+        out.flush()?;
+    }
+    Ok(())
 }
 
 /// What the screen opens on: the review `target` names, or the picker. A folder outside a

@@ -236,7 +236,8 @@ pub(crate) const PICK: &[Action] = &[Down, Up, PageDown, PageUp, Top, Bottom, Co
 pub(crate) const PICK_TARGET: &[Action] = &[Down, Up, Confirm, Back, PickTarget, Interrupt];
 pub(crate) const ARCHIVE: &[Action] = &[Down, Up, Confirm, Back, Archive, Quit, Interrupt];
 
-/// A code review, before the focused pane gets the key.
+/// A code review, before the focused pane gets the key. `approve` is not here: it is live
+/// only in a gated review, where it keeps only the keys these contexts leave free.
 pub(crate) const REVIEW_GLOBAL: &[Action] = &[
     Quit,
     Interrupt,
@@ -362,6 +363,11 @@ pub(crate) const PICK_CHANGES: &[Action] = &[
 ];
 /// The code review's key help: the motions scroll it when it does not fit; the rest close it.
 pub(crate) const HELP: &[Action] = &[Back, Help, Quit, Interrupt, Down, Up, PageDown, PageUp];
+
+/// What reads a keypress while browsing a code review, which a gated review's `approve`
+/// yields to.
+#[cfg_attr(not(unix), allow(dead_code, reason = "only the code review, Unix-only, asks"))]
+const REVIEW_BROWSING: [&[Action]; 4] = [REVIEW_GLOBAL, DIFF, NOTES, FILES];
 
 /// Contexts that read the same keypress: the global keys come first while browsing, and
 /// roaming tries the motions before the document's own keys.
@@ -709,6 +715,24 @@ impl Keymap {
         let taken =
             |key: &Key| context.iter().any(|&other| other != action && self.keys(other).contains(key));
         self.keys(action).iter().find(|key| !taken(key)).map(|key| key.hint()).unwrap_or_default()
+    }
+
+    /// Whether `key` approves a gated code review: an `approve` key that no other code review
+    /// action takes. `approve` is in no code review context, so a key given to it never
+    /// takes one from them in a review that is not gated (decision 18).
+    #[cfg_attr(not(unix), allow(dead_code, reason = "only the code review, Unix-only, asks"))]
+    pub(crate) fn approves_in_review(&self, key: &KeyEvent) -> bool {
+        self.is(Approve, key) && !REVIEW_BROWSING.iter().copied().flatten().any(|&other| self.is(other, key))
+    }
+
+    /// The first `approve` key a gated code review keeps ([`Self::approves_in_review`]), as
+    /// the hints spell it; empty when there is none.
+    #[cfg_attr(not(unix), allow(dead_code, reason = "only the code review, Unix-only, asks"))]
+    pub(crate) fn approve_hint_in_review(&self) -> String {
+        let taken = |key: &Key| {
+            REVIEW_BROWSING.iter().copied().flatten().any(|&other| self.keys(other).contains(key))
+        };
+        self.keys(Approve).iter().find(|key| !taken(key)).map(|key| key.hint()).unwrap_or_default()
     }
 
     /// `key label` for a hint line, or nothing when the action is unbound, so an unbound
