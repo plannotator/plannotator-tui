@@ -8,6 +8,7 @@ use ratatui::crossterm::event::{Event, KeyEvent, KeyEventKind, MouseButton, Mous
 use ratatui::layout::{Position, Rect};
 
 use super::diff::Diff;
+use super::send::PickThen;
 use super::whole::Version;
 use super::{Focus, Mode, Screen};
 use crate::keys::{self, Action};
@@ -155,6 +156,21 @@ impl Screen {
                 }
                 Ok(())
             }
+            Mode::ConfirmApprove => {
+                match self.keys.action(&key, keys::CONFIRM_QUIT) {
+                    Some(Action::Yes | Action::Confirm) => {
+                        self.mode = Mode::Browse;
+                        self.approve_asking();
+                    }
+                    Some(Action::No) => self.mode = Mode::Browse,
+                    Some(Action::Back) => {
+                        self.mode = Mode::Browse;
+                        self.go_to_unsent_elsewhere();
+                    }
+                    _ => {}
+                }
+                Ok(())
+            }
             Mode::Menu(cursor) => self.menu_key(key, cursor),
             Mode::Settings(cursor) => {
                 self.settings_key(key, cursor);
@@ -165,8 +181,10 @@ impl Screen {
                     PickerKey::Stay => {}
                     PickerKey::Close => {
                         self.mode = Mode::Browse;
-                        if self.pick_then.take().is_some() {
-                            self.status = Some("nothing sent".into());
+                        match self.pick_then.take() {
+                            Some(PickThen::Approve) => self.status = Some("not approved".into()),
+                            Some(PickThen::Send { .. }) => self.status = Some("nothing sent".into()),
+                            None => {}
                         }
                     }
                     PickerKey::Chose(row) => {
@@ -232,10 +250,6 @@ impl Screen {
                 self.send_and_quit();
                 return Ok(());
             }
-            Some(Action::Approve) if self.gate => {
-                self.approve();
-                return Ok(());
-            }
             Some(Action::ReviewMenu) => {
                 self.mode = Mode::Menu(0);
                 return Ok(());
@@ -274,6 +288,10 @@ impl Screen {
                 return Ok(());
             }
             _ => {}
+        }
+        if self.gate && self.keys.approves_in_review(&key) {
+            self.approve();
+            return Ok(());
         }
         if self.focus != Focus::Diff && self.whitespace_key(&key) {
             self.toggle_whitespace();

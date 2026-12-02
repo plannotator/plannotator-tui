@@ -50,8 +50,8 @@ pub use capture::{
 pub use children::{Stop, shutdown};
 pub use error::{Error, Result};
 pub use export::{
-    OUTDATED_ANNOTATION_LABEL, OUTSIDE_DIFF_ANNOTATION_LABEL, REVIEW_SUFFIX, agent_feedback,
-    pull_agent_feedback, pull_feedback, review_feedback,
+    OUTDATED_ANNOTATION_LABEL, OUTSIDE_DIFF_ANNOTATION_LABEL, REVIEW_SUFFIX, agent_feedback, approval_notes,
+    pull_agent_feedback, pull_approval_notes, pull_feedback, review_feedback,
 };
 pub use github::{Gh, PrRepo, PrSpec, PrView};
 pub use listing::{Commit, DiffStat};

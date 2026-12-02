@@ -107,6 +107,9 @@ enum Mode {
     Compose(Draft),
     /// Quit was asked for while notes are unsent; the footer asks first.
     ConfirmQuit,
+    /// Approve was asked for while notes wait on reviews this session left; the footer asks
+    /// first.
+    ConfirmApprove,
     /// The Review menu, with its highlighted row.
     Menu(usize),
     PickTarget,
@@ -255,6 +258,8 @@ pub(crate) struct Screen {
     post_job: Option<post::Job>,
     /// `--gate`: Approve beside Send ([`approve`]).
     gate: bool,
+    /// The approval for whoever ran the review, when it had no agent to tell.
+    for_caller: Option<String>,
     quit: bool,
 }
 
@@ -349,6 +354,7 @@ impl Screen {
             switched: pick::shown::Switched::default(),
             post_job: None,
             gate: false,
+            for_caller: None,
             quit: false,
         };
         screen.notes_rail.settle(!screen.store.annotations().is_empty());

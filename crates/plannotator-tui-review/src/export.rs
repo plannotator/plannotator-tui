@@ -16,7 +16,8 @@
 //! heading ends with `(not in the diff)` and its code follows as a `**Code:**` block.
 //!
 //! Files are sorted by path. [`agent_feedback`] adds the `Review directory:` header the
-//! browser's CLI writes (`withReviewDirectory`) and appends the review suffix unchanged.
+//! browser's CLI writes (`withReviewDirectory`) and appends the review suffix unchanged;
+//! [`approval_notes`] is the same without the suffix, which the browser leaves off an approval.
 //!
 //! A pull request review ([`pull_agent_feedback`]) opens with the browser's PR header
 //! instead of `# Code Review Feedback` and the `**Diff:**` line: `# PR Review: owner/repo#N`,
@@ -54,14 +55,25 @@ pub const HIGHLIGHT_MAX_LINES: usize = 40;
 /// What the agent receives: `Review directory: <root>`, the feedback, and the suffix.
 /// `diff` is the `**Diff:**` description ([`crate::Scope::describe`]).
 pub fn agent_feedback(repo_root: &str, diff: &str, notes: &[&CodeAnnotation]) -> String {
-    format!("Review directory: {repo_root}\n\n{}{REVIEW_SUFFIX}", review_feedback(notes, Some(diff)))
+    format!("{}{REVIEW_SUFFIX}", approval_notes(repo_root, diff, notes))
+}
+
+/// [`agent_feedback`] without the suffix: the notes an approval carries. The browser adds
+/// the suffix only to feedback that is not an approval.
+pub fn approval_notes(repo_root: &str, diff: &str, notes: &[&CodeAnnotation]) -> String {
+    format!("Review directory: {repo_root}\n\n{}", review_feedback(notes, Some(diff)))
 }
 
 /// What the agent receives for a pull request: `Review directory: <clone>` when the PR was
 /// fetched into the person's clone, the browser's PR feedback, and the suffix.
 pub fn pull_agent_feedback(pull: &PrView, clone: Option<&str>, notes: &[&CodeAnnotation]) -> String {
+    format!("{}{REVIEW_SUFFIX}", pull_approval_notes(pull, clone, notes))
+}
+
+/// [`pull_agent_feedback`] without the suffix, as [`approval_notes`].
+pub fn pull_approval_notes(pull: &PrView, clone: Option<&str>, notes: &[&CodeAnnotation]) -> String {
     let directory = clone.map(|root| format!("Review directory: {root}\n\n")).unwrap_or_default();
-    format!("{directory}{}{REVIEW_SUFFIX}", pull_feedback(pull, notes))
+    format!("{directory}{}", pull_feedback(pull, notes))
 }
 
 /// The browser's `exportReviewFeedback(notes, prMeta)` for a GitHub PR, with the two

@@ -5,7 +5,9 @@
 use std::fmt::Write as _;
 
 use anyhow::Result;
-use plannotator_tui_review::{CodeAnnotation, NoteScope, agent_feedback, pull_agent_feedback};
+use plannotator_tui_review::{
+    CodeAnnotation, NoteScope, agent_feedback, approval_notes, pull_agent_feedback, pull_approval_notes,
+};
 
 use super::{Mode, Screen};
 use crate::archive::{self, AnnotationRecord, ReviewTarget, Submission, Target};
@@ -16,12 +18,12 @@ use crate::ui::send_button::{LastSend, SendState};
 /// reviews stay far below this; a larger one is refused rather than cut.
 pub(super) const MAX_SEND_BYTES: usize = 256 * 1024;
 
-/// A send waiting on the agent picker that Send opened: every note or the new ones, and
-/// whether to close after.
+/// What waits on the agent picker that Send or Approve opened: a send of every note or the
+/// new ones, and whether to close after; or an approval.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PickThen {
-    all: bool,
-    close: bool,
+pub(crate) enum PickThen {
+    Send { all: bool, close: bool },
+    Approve,
 }
 
 /// One thing `undo-finish` can take back.
@@ -44,34 +46,58 @@ impl Screen {
         agent_feedback(&self.root().display().to_string(), &diff, notes)
     }
 
+    /// [`Self::feedback`] without the review suffix, which asks the agent to discuss before it
+    /// changes code: what an approval carries, as the browser's does.
+    pub(super) fn approval_notes(&self, notes: &[&CodeAnnotation]) -> String {
+        if let Some(pull) = &self.capture.pull {
+            let clone = pull.clone.as_ref().map(|root| root.display().to_string());
+            return pull_approval_notes(&pull.view, clone.as_deref(), notes);
+        }
+        let diff = self.capture.describe();
+        approval_notes(&self.root().display().to_string(), &diff, notes)
+    }
+
     /// Send new and edited notes, or with `all` every note. When nothing named a target and
     /// an agent is within reach, ask which one first.
     pub(super) fn send(&mut self, all: bool) {
-        self.send_asking(PickThen { all, close: false });
+        self.send_asking(all, false);
     }
 
-    /// Send what the picker that Send opened was waiting for, to the target now chosen.
+    /// Send or approve as the picker that Send or Approve opened was waiting for, to the
+    /// target now chosen.
     pub(super) fn send_picked(&mut self, then: PickThen) {
-        self.deliver_notes(then.all);
-        if then.close {
-            self.quit = !self.has_unsent();
+        match then {
+            PickThen::Send { all, close } => {
+                self.deliver_notes(all);
+                if close {
+                    self.quit = !self.has_unsent();
+                }
+            }
+            PickThen::Approve => self.deliver_approval(),
         }
     }
 
     /// Open the agent picker when Send should ask first and there is something to send;
     /// else send at once. True when the picker opened.
-    fn send_asking(&mut self, then: PickThen) -> bool {
-        let empty =
-            if then.all { self.store.annotations().is_empty() } else { self.store.pending().is_empty() };
-        if !empty && let Some(picker) = self.reach.picker_for_send(self.delivery.as_ref(), &self.real_root())
-        {
-            self.picker = picker;
-            self.pick_then = Some(then);
-            self.mode = Mode::PickTarget;
+    fn send_asking(&mut self, all: bool, close: bool) -> bool {
+        let empty = if all { self.store.annotations().is_empty() } else { self.store.pending().is_empty() };
+        if !empty && self.ask_first(PickThen::Send { all, close }) {
             return true;
         }
-        self.deliver_notes(then.all);
+        self.deliver_notes(all);
         false
+    }
+
+    /// Open the agent picker for `then` when nothing named a target and an agent is within
+    /// reach. True when it opened.
+    pub(super) fn ask_first(&mut self, then: PickThen) -> bool {
+        let Some(picker) = self.reach.picker_for_send(self.delivery.as_ref(), &self.real_root()) else {
+            return false;
+        };
+        self.picker = if then == PickThen::Approve { picker.approving() } else { picker };
+        self.pick_then = Some(then);
+        self.mode = Mode::PickTarget;
+        true
     }
 
     fn deliver_notes(&mut self, all: bool) {
@@ -190,7 +216,7 @@ impl Screen {
     /// open so the footer can say why.
     /// When Send asks which agent first, the quit waits for that choice.
     pub(super) fn send_and_quit(&mut self) {
-        if !self.store.pending().is_empty() && self.send_asking(PickThen { all: false, close: true }) {
+        if !self.store.pending().is_empty() && self.send_asking(false, true) {
             return;
         }
         self.quit = !self.has_unsent();

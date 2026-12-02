@@ -242,6 +242,12 @@ impl Shown {
     pub(crate) fn close(&mut self) -> Result<()> {
         self.screen.as_mut().map_or(Ok(()), Screen::close)
     }
+
+    /// The approval for whoever ran the review, when it ended with one that had no agent to
+    /// tell.
+    pub(crate) fn take_for_caller(&mut self) -> Option<String> {
+        self.screen.as_mut().and_then(Screen::take_for_caller)
+    }
 }
 
 /// A review this session showed and then left, by the record its notes are saved in.

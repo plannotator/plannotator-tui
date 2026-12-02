@@ -539,14 +539,30 @@ header button before Send. It delivers Plannotator's code review wording, not an
 `DEFAULT_REVIEW_APPROVED_PROMPT`, or `DEFAULT_REVIEW_APPROVED_WITH_NOTES_PROMPT` when unsent
 notes ride along (`composeReviewApprovedMessage` in `packages/shared/prompts.ts`). The archive
 records `lgtm` or `approved-with-notes`, as the browser's code review does
-(`packages/server/review.ts`). The notes it carries count as sent.
+(`packages/server/review.ts`). The notes it carries count as sent. They are Send's feedback,
+`Review directory:` line included, without the review suffix that asks the agent to discuss
+findings before changing code: the browser adds that suffix only when the review is not
+approved (`apps/hook/server/review-output.ts`). The archive gets them the same way.
+
+Approve goes where Send goes, through the same agent picker when nothing named a target and an
+agent is within reach, so the two buttons never disagree about the agent. Where Send would fall
+back to the clipboard, Approve copies nothing (a gate never does, decision 17): the approval is
+for whoever ran the review, printed on stdout once the screen is restored, exit 0, as a gated
+document review prints its plaintext decision. The picker's first row says so. Notes left
+unsent on another scope this session showed are named first, as quitting names them.
+
+`approve` is in no code review key context: a key given to it never takes one from a code
+review action, and a gated review keeps only the `approve` keys they leave free.
 
 Where it differs from decision 17, and why:
 
 - Send does not end a gated code review. The diff moves as the agent answers notes, and the
   review follows it; ending on each send would make the person reopen it every round. The
   agent reads the approval from the delivered message, so nothing waits on the pane's exit.
-- No `--json`, `--require-approval` or `--result-file`, and quitting delivers nothing. The code
-  review draws on the terminal and delivers to an agent; no script reads its output. These can
-  come when a caller needs them.
+- No `--json`, `--require-approval` or `--result-file`. The code review draws on the terminal,
+  so stdout is a terminal (it refuses to start otherwise), and a launcher's pane delivers to an
+  agent. These can come when a caller needs them.
+- Quitting delivers, prints and archives nothing, where decision 17 (and the browser's code
+  review) archives `dismissed`. Send keeps a gated code review open, so a quit after sends is
+  not "closed without feedback"; telling the two apart needs a rule no caller has asked for.
 

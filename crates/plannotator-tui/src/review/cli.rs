@@ -7,7 +7,7 @@
 //! reader thread that pokes the same channel. The loop waits on it, with a 100 ms tick so
 //! the viewer's progressive drawing and the Pi link are never starved.
 
-use std::io::IsTerminal as _;
+use std::io::{IsTerminal as _, Write as _};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::Duration;
@@ -133,7 +133,7 @@ pub(super) fn open(args: ReviewArgs) -> Result<()> {
         "the code review is drawn on the terminal, and stdout is not one"
     );
     let data_dir = crate::workspace_paths::data_dir();
-    crate::cli::with_terminal(|terminal, session| {
+    let for_caller = crate::cli::with_terminal(|terminal, session| {
         let (wake, ready) = mpsc::sync_channel(1);
         // The diff draws as `[review]` says, with the choices remembered from the last review
         // over it; the review remembers its own in the data folder.
@@ -157,8 +157,16 @@ pub(super) fn open(args: ReviewArgs) -> Result<()> {
         // Join the viewer's workers either way, and report their failure only when the
         // loop itself did not fail first.
         let closed = shown.close();
-        result.and(closed)
-    })
+        result.and(closed).map(|()| shown.take_for_caller())
+    })?;
+    // A gated review approved with no agent to tell: the approval is for whoever ran it, on
+    // stdout once the screen is theirs again, as a gated document review's decision is.
+    if let Some(approval) = for_caller {
+        let mut out = std::io::stdout().lock();
+        writeln!(out, "{approval}")?;
+        out.flush()?;
+    }
+    Ok(())
 }
 
 /// What the screen opens on: the review `target` names, or the picker. A folder outside a

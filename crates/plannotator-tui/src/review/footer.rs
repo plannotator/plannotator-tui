@@ -64,12 +64,17 @@ impl Screen {
     }
 
     pub(super) fn footer_height(&self, width: u16) -> u16 {
-        if self.mode == Mode::ConfirmQuit { 1 } else { self.footer_text(width).1.len().max(1) as u16 }
+        if matches!(self.mode, Mode::ConfirmQuit | Mode::ConfirmApprove) {
+            1
+        } else {
+            self.footer_text(width).1.len().max(1) as u16
+        }
     }
 
     pub(super) fn draw_footer(&self, frame: &mut Frame, area: Rect) {
-        if self.mode == Mode::ConfirmQuit {
-            let question = self.quit_question();
+        if matches!(self.mode, Mode::ConfirmQuit | Mode::ConfirmApprove) {
+            let question =
+                if self.mode == Mode::ConfirmQuit { self.quit_question() } else { self.approve_question() };
             frame.render_widget(Paragraph::new(Line::from(Span::raw(question).bold())), area);
             return;
         }
@@ -221,7 +226,7 @@ impl Screen {
     fn footer_tail(&self) -> [Option<String>; 4] {
         let key = |action, label| self.keys.labelled(action, label);
         [
-            self.gate.then(|| key(Action::Approve, "approve")).flatten(),
+            Some(self.approve_hint()).filter(|k| self.gate && !k.is_empty()).map(|k| format!("{k} approve")),
             key(Action::Send, "send"),
             key(Action::Help, "help"),
             key(Action::Quit, "quit"),

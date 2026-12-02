@@ -202,6 +202,7 @@ plannotator-tui review --commit 1a2b3c # one commit
 plannotator-tui review ../other-repo   # another repository
 plannotator-tui review 123             # pull request #123 of this repository (also #123)
 plannotator-tui review https://github.com/owner/repo/pull/123
+plannotator-tui review --gate          # with Approve, for an agent waiting on your sign-off
 ```
 
 `review` opens a git diff. With nothing uncommitted (and nothing on the branch), it opens
@@ -272,9 +273,14 @@ it was.
 `review --gate` adds **Approve** (`A`, and an `Approve (A)` button before Send) for an agent
 waiting on your sign-off. It tells the agent the change is approved, with Plannotator's code
 review wording, and closes the review. Notes not yet sent ride along as non-blocking approval
-notes (`Approve with 2 notes (A)`). Send keeps its meaning: the review stays open across sends
-while the agent works. The launchers take `--gate` too (`herdr review`, `rex review`,
-`hc review`).
+notes (`Approve with 2 notes (A)`), without the request to discuss findings before changing
+code that a send carries. Approve goes where Send goes, and asks which agent first when Send
+would; it never copies. With no agent at all, the review prints the approval on stdout when it
+closes, for whoever ran it. Quitting sends and prints nothing. Send keeps its meaning: the
+review stays open across sends while the agent works. In a pull request review `A` tells the
+agent only; it does not approve the pull request on GitHub (the `ctrl+g` summary's verdict
+does). A key you give `approve` that a code review action also has stays with that action. The
+launchers take `--gate` too (`herdr review`, `rex review`, `hc review`).
 
 `o` shows the whole file under the cursor as it is now, scrolled to the same line; `O`
 shows it as it was before the change (the base), at the matching old line. The header says
@@ -560,7 +566,7 @@ code block. Send goes to the agent in that pane, as it does for a reply; a pane 
 copies instead. `--print` writes the document to stdout instead of opening a pane. Herdr
 Annotate ships it as the `annotate.terminal` action with no default key.
 
-`plannotator-tui herdr review [--staged | --unstaged | --base REF | --commit SHA | PR | --pick]`
+`plannotator-tui herdr review [--staged | --unstaged | --base REF | --commit SHA | PR | --pick] [--gate]`
 opens a [code review](#code-review) of the focused pane's git repository (else the
 workspace's folder) in a pane. Send goes to the agent in that pane. A folder that is not in a
 repository, or a scope you named with no changes to review, fails before any pane opens; with
@@ -950,7 +956,7 @@ plannotator-tui rex last [--newest]         # the agent's replies
 plannotator-tui rex open [file.md | folder] # a document, or the pane's folder
 plannotator-tui rex terminal [--lines N]    # the pane's recent output; --print writes it out
 plannotator-tui rex find [--lines N]        # the newest .md file the pane's output names
-plannotator-tui rex review [--staged | --unstaged | --base REF | --commit SHA | PR | --pick] # a code review of the pane's repository
+plannotator-tui rex review [--staged | --unstaged | --base REF | --commit SHA | PR | --pick] [--gate] # a code review of the pane's repository
 ```
 
 The pane is `--block <id>`, else `REX_BLOCK`, so an agent that runs a launcher in its own
@@ -989,7 +995,7 @@ plannotator-tui is started by a command rather than a manifest. Run it in an hc 
 plannotator-tui hc last [--newest] [--session <transcript>]   # the agent's replies
 plannotator-tui hc open [file.md | folder]                    # a document, or the terminal's folder
 plannotator-tui hc open plan.md --gate [--result-file <path>] # adds Approve, as `herdr open --gate`
-plannotator-tui hc review [--staged | --unstaged | --base REF | --commit SHA | PR | --pick] # a code review of the terminal's repository
+plannotator-tui hc review [--staged | --unstaged | --base REF | --commit SHA | PR | --pick] [--gate] # a code review of the terminal's repository
 ```
 
 Each starts plannotator-tui in a terminal of its own, `annotate-<terminal>`, and shows it in
@@ -1137,8 +1143,10 @@ names it by its first word: `Send 3 new ▸ cmd · tmux (E)`.
   leaves running in the background (`cmd &`) does not hold the review up.
 - **Where it sits:** a target that a Herdr, Rex or herdr-core launcher named for this review
   comes first, because it names one agent for one review. The command replaces the clipboard
-  everywhere else. A gated review (`--gate`) with no launcher still gives its decision to
-  whoever ran it, and `P` can still switch Send to another agent.
+  everywhere else. A gated document review (`--gate`) with no launcher still gives its
+  decision to whoever ran it, and `P` can still switch Send to another agent. A gated code
+  review (`review --gate`) sends its approval to the command, as it sends notes; only with no
+  command does it print the approval for whoever ran it.
 
 For Pi, `plannotator-tui pi send` is already such a command (see [Pi](#pi)):
 

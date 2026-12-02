@@ -143,6 +143,22 @@ fn a_config_that_gave_approves_key_away_still_loads() {
 }
 
 #[test]
+fn approves_key_takes_nothing_from_the_code_review_and_yields_to_it_in_a_gated_one() {
+    let shift_a = press(KeyCode::Char('A'), KeyModifiers::SHIFT);
+    let keymap = Keymap::default();
+    assert!(keymap.approves_in_review(&shift_a));
+    assert_eq!(keymap.approve_hint_in_review(), "A");
+    // Given a code review key, approve keeps it for documents; suggest keeps it everywhere.
+    let keymap = parse("approve = [\"s\", \"Y\"]\n").expect("approve is in no code review context");
+    let s = press(KeyCode::Char('s'), KeyModifiers::NONE);
+    assert_eq!(keymap.action(&s, DIFF), Some(Suggest));
+    assert!(!keymap.approves_in_review(&s), "s still suggests in a gated review");
+    assert!(keymap.approves_in_review(&press(KeyCode::Char('Y'), KeyModifiers::SHIFT)));
+    assert_eq!(keymap.approve_hint_in_review(), "Y");
+    assert_eq!(parse("approve = [\"s\"]\n").expect("loads").approve_hint_in_review(), "");
+}
+
+#[test]
 fn word_end_and_visual_line_yield_to_an_older_config() {
     let keymap = Keymap::default();
     assert_eq!(keymap.action(&press(KeyCode::Char('e'), KeyModifiers::NONE), MOTION), Some(WordEnd));
