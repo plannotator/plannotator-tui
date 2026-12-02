@@ -199,6 +199,8 @@ fn a_task_box_draws_whatever_block_its_item_opens_with() {
         ("- [x]\n\n  done\n", "☑"),
         ("- [x] done\n  ***\n", "☑"),
         ("- [x] done\n---\n", "☑"),
+        ("- [x] done\n  : definition\n", "☑"),
+        ("- [x] done\n  : definition\n- [ ] b\n", "☑"),
     ];
     let items = in_heading.map(|(source, task)| (source, task, true)).into_iter();
     for (source, task, heading) in items.chain(other.map(|(source, task)| (source, task, false))) {
