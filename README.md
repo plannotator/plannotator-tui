@@ -699,7 +699,8 @@ block, and `K` splits it into its items, whatever `[ui.blocks]` says for its kin
 into its nested items too when `lists = "nested"`. The cut changes neither the drawing nor
 the notes, and lasts until you close the file: quit, or open another file in a folder review.
 It follows its block when the file changes and you reload, wherever the block moves, and is
-dropped once the block's own text changes.
+dropped once the block's own text changes. Blocks with the very same text are told apart
+only by their order.
 
 A mouse selection is copied to the clipboard when you release the button, in a document and
 in the code review (the selected lines' code). To leave the clipboard alone, as with Herdr's
