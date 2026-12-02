@@ -414,3 +414,30 @@ fn mark_commit_is_space_in_the_change_picker_only_and_yields_to_an_older_config_
         assert_eq!(keymap.hint(MarkCommit), key, "mark-commit in {config:?}");
     }
 }
+
+#[test]
+fn join_and_split_block_are_shift_j_and_shift_k_in_the_document_and_yield_to_an_older_config() {
+    let (j, k) =
+        (press(KeyCode::Char('J'), KeyModifiers::SHIFT), press(KeyCode::Char('K'), KeyModifiers::SHIFT));
+    let keymap = Keymap::default();
+    assert_eq!(keymap.action(&j, DOCUMENT), Some(JoinBlock));
+    assert_eq!(keymap.action(&k, DOCUMENT), Some(SplitBlock));
+    assert_eq!(keymap.action(&j, DIFF), None, "the document's only");
+    // (config, `join-block`, `split-block`)
+    let table = [
+        ("", "J", "K"),
+        ("down = [\"J\"]\n", "", "K"),
+        ("send = [\"K\"]\n", "J", ""),
+        ("join-block = [\"ctrl+j\"]\n", "ctrl+j", "K"),
+        ("split-block = []\n", "J", ""),
+    ];
+    for (config, join, split) in table {
+        let keymap = parse(config).unwrap_or_else(|err| panic!("{config:?} loads: {err}"));
+        assert_eq!(keymap.check(), Ok(()), "{config:?}");
+        assert_eq!(
+            (keymap.hint(JoinBlock), keymap.hint(SplitBlock)),
+            (join.into(), split.into()),
+            "{config:?}"
+        );
+    }
+}

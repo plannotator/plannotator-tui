@@ -157,6 +157,9 @@ struct Open {
     search_index: Option<crate::doc_search::Index>,
     /// The search the document shows; it belongs to this document alone.
     search: Option<doc_search::Search>,
+    /// Where the block selected when `J` joined its list, quote or table starts, so `K`
+    /// selects that part again.
+    joined_at: Option<usize>,
 }
 
 impl Open {
@@ -170,7 +173,17 @@ impl Open {
             }
             _ => Store::transient(),
         };
-        Ok(Self { source, doc, layout, store, disk, disk_noticed: None, search_index: None, search: None })
+        Ok(Self {
+            source,
+            doc,
+            layout,
+            store,
+            disk,
+            disk_noticed: None,
+            search_index: None,
+            search: None,
+            joined_at: None,
+        })
     }
 }
 
@@ -617,6 +630,41 @@ impl App {
         self.ensure_selected_visible();
     }
 
+    /// Make the list, quote, definition list or table the selected block is part of one
+    /// block, or with `split` cut it into its items as the config cuts a split one, until
+    /// the document is closed. The selection stays on the text it was on: after a split, on
+    /// the part it was on when the block was joined.
+    fn recut_block(&mut self, split: bool) {
+        let Some(range) = self.open.doc.blocks.get(self.selected).map(|block| block.range.clone()) else {
+            return;
+        };
+        let cut = if split { self.open.doc.cut_of().split() } else { crate::doc::Blocks::WHOLE };
+        if !self.open.doc.recut(self.selected, Some(cut)) {
+            self.status = Some(if split { "nothing to split here" } else { "already one block" }.into());
+            return;
+        }
+        self.open.layout = DocLayout::start(&self.open.doc, self.open.layout.width);
+        self.open.search_index = None;
+        self.open.store.resolve_all(&self.open.doc);
+        let joined_at = self.open.joined_at.take().filter(|at| split && range.contains(at));
+        let start = joined_at.unwrap_or(range.start);
+        let blocks = &self.open.doc.blocks;
+        let block = blocks.iter().position(|block| block.range.end > start).unwrap_or(0);
+        let top = blocks.get(block).map(|block| block.top);
+        let parts = blocks.iter().filter(|block| Some(block.top) == top).count();
+        self.select_block(block);
+        let (done, back) = if parts > 1 {
+            (format!("split into {parts} blocks"), self.keys.labelled(Action::JoinBlock, "joins them"))
+        } else {
+            self.open.joined_at = Some(range.start);
+            ("joined into one block".to_owned(), self.keys.labelled(Action::SplitBlock, "splits it"))
+        };
+        self.status = Some(match back {
+            Some(back) => format!("{done} \u{b7} {back}"),
+            None => done,
+        });
+    }
+
     fn ensure_selected_visible(&mut self) {
         let height = usize::from(self.geometry.doc.height.max(1));
         let Some(block) = self.open.layout.blocks.get(self.selected) else { return };
@@ -782,10 +830,11 @@ impl App {
         self.open.source = read_file(&path)?;
         self.open.disk = disk;
         self.open.disk_noticed = None;
-        self.open.doc = Document::parse(self.open.source.content.clone());
+        self.open.doc = self.open.doc.reparse(self.open.source.content.clone());
         self.open.layout = DocLayout::start(&self.open.doc, self.open.layout.width);
         self.open.search_index = None;
         self.open.search = None;
+        self.open.joined_at = None;
         self.open.store =
             Store::load(&Location::for_file(&self.data_dir, &self.project, &path), &self.open.doc)?;
         self.refresh_review_counts();

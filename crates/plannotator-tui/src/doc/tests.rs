@@ -230,6 +230,8 @@ fn each_item_of_a_nested_list_is_a_block_when_lists_are_nested() {
     assert_eq!(joined, [false, true, true, true, true, true, true, false]);
     let tops: Vec<_> = doc.blocks.iter().map(|b| b.top).collect();
     assert_eq!(tops, [0, 0, 0, 0, 0, 0, 0, 1]);
+    let starts: Vec<_> = doc.blocks.iter().map(|b| b.top_start).collect();
+    assert_eq!(starts[..7], [0; 7], "every item knows where its list starts");
     let split = Document::parse_into(source.to_owned(), Blocks { lists: Lists::Split, ..Blocks::WHOLE });
     assert_eq!(split.blocks.len(), 4, "split keeps nested lists in their items");
 }
@@ -329,4 +331,58 @@ fn by_default_lists_and_definitions_are_split_and_a_quote_is_whole() {
         texts(&doc),
         ["- a", "- b", "> one\n>\n> two", "Term\n: one", "Other\n: two", "| a |\n|---|\n| x |"]
     );
+}
+
+/// `J` and `K` cut one top-level block otherwise: the rest keep the document's cut, `None`
+/// gives the block back its cut, and a new text of the document keeps the block's cut.
+#[test]
+fn a_top_level_block_can_be_joined_or_split_on_its_own() {
+    let source = "- a\n- b\n\n> q\n>\n> r\n\n- c\n- d\n";
+    let mut doc = Document::parse_into(source.to_owned(), Blocks::default());
+    assert_eq!(texts(&doc), ["- a", "- b", "> q\n>\n> r", "- c", "- d"]);
+    assert!(doc.recut(1, Some(Blocks::WHOLE)), "the first list joins");
+    assert_eq!(texts(&doc), ["- a\n- b", "> q\n>\n> r", "- c", "- d"]);
+    assert!(!doc.recut(0, Some(Blocks::WHOLE)), "already one block");
+    assert!(doc.recut(1, Some(doc.cut_of().split())), "the quote splits");
+    assert_eq!(texts(&doc), ["- a\n- b", "> q", "> r", "- c", "- d"]);
+    let tops: Vec<_> = doc.blocks.iter().map(|b| b.top).collect();
+    assert_eq!(tops, [0, 1, 1, 2, 2]);
+    let edited = doc.reparse(format!("{source}\nMore\n"));
+    assert_eq!(texts(&edited), ["- a\n- b", "> q", "> r", "- c", "- d", "More"]);
+    assert!(doc.recut(2, None), "the quote is whole again");
+    assert_eq!(texts(&doc), ["- a\n- b", "> q\n>\n> r", "- c", "- d"]);
+    assert!(!doc.recut(9, None), "no such block");
+}
+
+/// A block cut with `J` or `K` keeps its cut when the file changes around it: text added
+/// above moves it along, a reorder carries it with its block and leaves the block now where
+/// it was as the document cuts it, and an edit to the block's own text drops the cut.
+#[test]
+fn a_recut_follows_its_block_through_a_new_text_and_is_dropped_when_the_block_changes() {
+    let (quote, table) = ("> q1\n>\n> q2", "| a |\n|---|\n| 1 |\n| 2 |");
+    let mut doc = Document::parse_into(format!("Intro\n\n{quote}\n\n{table}\n"), Blocks::default());
+    assert!(doc.recut(1, Some(doc.cut_of().split())), "the quote splits");
+    assert_eq!(texts(&doc), ["Intro", "> q1", "> q2", table]);
+
+    let longer = doc.reparse(format!("Intro, longer now\n\n{quote}\n\n{table}\n"));
+    assert_eq!(texts(&longer), ["Intro, longer now", "> q1", "> q2", table], "text added above");
+    let reordered = longer.reparse(format!("Intro\n\n{table}\n\n{quote}\n"));
+    assert_eq!(texts(&reordered), ["Intro", table, "> q1", "> q2"], "the table stays whole");
+
+    let edited = reordered.reparse(format!("Intro\n\n{table}\n\n{quote} edited\n"));
+    assert_eq!(texts(&edited), ["Intro", table, "> q1\n>\n> q2 edited"], "an edited quote is whole");
+    let undone = edited.reparse(format!("Intro\n\n{table}\n\n{quote}\n"));
+    assert_eq!(texts(&undone), ["Intro", table, "> q1\n>\n> q2"], "the cut is gone, not waiting");
+}
+
+/// Of two lists with the same text, the one `J` joined stays joined when both move.
+#[test]
+fn of_two_identical_lists_the_one_joined_stays_joined() {
+    let source = "- a\n- b\n\nMid\n\n- a\n- b\n";
+    let mut doc = Document::parse_into(source.to_owned(), Blocks::default());
+    assert!(doc.recut(3, Some(Blocks::WHOLE)), "the second list joins");
+    assert_eq!(texts(&doc), ["- a", "- b", "Mid", "- a\n- b"]);
+    let intro = "An introduction longer than the space between the two lists";
+    let moved = doc.reparse(format!("{intro}\n\n{source}"));
+    assert_eq!(texts(&moved), [intro, "- a", "- b", "Mid", "- a\n- b"]);
 }

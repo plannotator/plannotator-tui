@@ -694,6 +694,14 @@ tables = "whole"        # or "split": the header and each row below it
 A table split into rows still draws as one, with its columns fitted to all its rows, and a
 note made on the whole table is on each of its rows.
 
+`J` joins the list, quote, definition list or table the selected block is part of into one
+block, and `K` splits it into its items, whatever `[ui.blocks]` says for its kind: a list
+into its nested items too when `lists = "nested"`. The cut changes neither the drawing nor
+the notes, and lasts until you close the file: quit, or open another file in a folder review.
+It follows its block when the file changes and you reload, wherever the block moves, and is
+dropped once the block's own text changes. Blocks with the very same text are told apart
+only by their order.
+
 A mouse selection is copied to the clipboard when you release the button, in a document and
 in the code review (the selected lines' code). To leave the clipboard alone, as with Herdr's
 `ui.copy_on_select = false`, turn it off and press `y` on the selection when you want a copy:
@@ -824,6 +832,7 @@ added in a later release leaves its default key to whatever your file already bo
 | `visual` `visual-line` `move-cursor` | `v` `V` `i` | select with the cursor; select whole rows; move it first |
 | `comment` `clear-block` | `c` `x` | on the block; clear its annotations |
 | `clear-all` | `X` | every annotation on the document, after `yes` |
+| `join-block` `split-block` | `J` `K` | make the list, quote, definition list or table the block is part of one block; or split it into its items as `[ui.blocks]` splits one; until you close the file |
 | `looks-good` `delete` | `a` `d` | toolbar, with `comment`; also on the selected block, unless another document action has the key |
 | `copy` | `y` | copy the selection waiting in the toolbar |
 | `copy-lines` | `y` | code review: copy the selected lines; a config that sets only `copy` gives its keys to this too |

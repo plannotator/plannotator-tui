@@ -212,6 +212,7 @@ impl Items {
                 kind: whole.kind,
                 opening: item.opening.clone(),
                 top: whole.top,
+                top_start: whole.range.start,
                 joined: index > 0 && joined,
                 loose: self.paragraphs,
                 depth: item.depth,

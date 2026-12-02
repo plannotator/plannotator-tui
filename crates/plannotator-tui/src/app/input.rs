@@ -350,6 +350,8 @@ impl App {
                 self.status = Some(format!("removed {removed} annotation(s) on block"));
             }
             Some(Action::ClearAll) => self.request_clear_all(),
+            Some(Action::JoinBlock) => self.recut_block(false),
+            Some(Action::SplitBlock) => self.recut_block(true),
             Some(Action::NarrowColumn) => self.resize_column(false),
             Some(Action::WidenColumn) => self.resize_column(true),
             Some(Action::AttachImage) => self.begin_attach_image(),

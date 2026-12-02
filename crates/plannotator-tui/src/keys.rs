@@ -139,6 +139,12 @@ pub(crate) enum Action {
     /// Mark the commit under the change picker's cursor, or unmark it: Enter then reviews
     /// the commits from the first mark to the last as one review.
     MarkCommit,
+    /// Make the list, quote, definition list or table the selected block is part of one
+    /// block, for this session.
+    JoinBlock,
+    /// Split the selected list, quote, definition list or table into its items, for this
+    /// session.
+    SplitBlock,
 }
 
 use Action::{
@@ -155,6 +161,7 @@ use Action::{
 };
 use Action::{DiffSettings, MarkCommit, PickChanges, PostToGithub, SplitLeft, SplitRight, ToggleWhitespace};
 use Action::{FilterFiles, FilterKinds, GoToDefinition, HideViewed, JumpBack, JumpForward};
+use Action::{JoinBlock, SplitBlock};
 use Action::{NarrowColumn, NarrowFiles, NarrowNotes, ToggleNotes, WidenColumn, WidenFiles, WidenNotes};
 
 /// Browsing, before the focused pane gets the key.
@@ -205,6 +212,8 @@ pub(crate) const DOCUMENT: &[Action] = &[
     Search,
     NextMatch,
     PreviousMatch,
+    JoinBlock,
+    SplitBlock,
 ];
 /// Marking the selected block, tried only when no `DOCUMENT` action claims the key. They sit
 /// outside `SHARED` so a config that gave `a` or `d` to a document action keeps loading.
@@ -581,15 +590,20 @@ const DEFAULTS: &[(Action, &[Key])] = &[
     // G for GitHub; free in every code review context.
     (PostToGithub, &[ctrl('g')]),
     (MarkCommit, &[ch(' ')]),
+    // Vim's J joins lines; K is beside it.
+    (JoinBlock, &[ch('J')]),
+    (SplitBlock, &[ch('K')]),
 ];
 
 /// Actions added after configs were written: `approve` (live only in a gated review), `copy`
 /// (on a waiting selection), `word-end`, `visual-line`, the code review's own, the reading
-/// column's, `toggle-notes` and search. The newest come first (`mark-commit`, then
-/// `post-to-github`, then `pick-changes`, then `toggle-whitespace`, then `diff-settings`,
-/// `split-left` and `split-right`, then `copy-lines`), so they yield a key before an older
-/// action does.
+/// column's, `toggle-notes` and search. The newest come first (`join-block` and
+/// `split-block`, then `mark-commit`, then `post-to-github`, then `pick-changes`, then
+/// `toggle-whitespace`, then `diff-settings`, `split-left` and `split-right`, then
+/// `copy-lines`), so they yield a key before an older action does.
 const LATE: &[Action] = &[
+    JoinBlock,
+    SplitBlock,
     MarkCommit,
     PostToGithub,
     PickChanges,
@@ -842,6 +856,8 @@ impl Action {
             Self::PickChanges => "pick-changes",
             Self::PostToGithub => "post-to-github",
             Self::MarkCommit => "mark-commit",
+            Self::JoinBlock => "join-block",
+            Self::SplitBlock => "split-block",
         }
     }
 }
