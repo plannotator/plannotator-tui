@@ -69,10 +69,11 @@ impl Screen {
         // The notes as an approval carries them: without the suffix that asks the agent to
         // discuss them before changing code.
         let feedback = if notes.is_empty() { String::new() } else { self.approval_notes(&notes) };
-        if feedback.len() > MAX_SEND_BYTES {
+        let message = review_approval_message(&feedback);
+        if message.len() > MAX_SEND_BYTES {
             self.status = Some(format!(
-                "the notes are {} KiB, over the {} KiB one approval carries; send some first",
-                feedback.len().div_ceil(1024),
+                "the approval is {} KiB, over the {} KiB one approval carries; send some notes first",
+                message.len().div_ceil(1024),
                 MAX_SEND_BYTES / 1024
             ));
             return;
@@ -80,7 +81,6 @@ impl Screen {
         let ids: Vec<String> = notes.iter().map(|n| n.id.clone()).collect();
         let records = notes.iter().map(|n| record(n)).collect();
         let decision = if ids.is_empty() { "lgtm" } else { "approved-with-notes" };
-        let message = review_approval_message(&feedback);
         // A gate never copies: with no agent to tell, the approval goes to whoever ran the
         // review, as a gated document review's decision does.
         if self.delivery.is_fallback() {
@@ -97,7 +97,7 @@ impl Screen {
             Ok(()) => {
                 self.archive(&feedback, records, ids.len(), decision);
                 // The notes reached the agent with the approval, so they count as sent. The
-                // review is ending; a record that cannot say so only re-offers them next time.
+                // review is ending. A record that cannot say so only re-offers them next time.
                 let _ = self.store.record_delivery(&target, &ids);
                 self.quit = true;
             }

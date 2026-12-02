@@ -28,7 +28,7 @@ pub(crate) enum Review {
     /// turns it into an `Open`.
     Find { lines: u32 },
     /// A code review of the repository at `repo`, already checked to have changes in `scope`
-    /// (as [`crate::review::scope`] writes it); `gate` adds Approve.
+    /// (as [`crate::review::scope`] writes it). `gate` adds Approve.
     #[cfg_attr(not(unix), allow(dead_code, reason = "code review is unix only"))]
     Code { scope: String, repo: PathBuf, gate: bool },
 }

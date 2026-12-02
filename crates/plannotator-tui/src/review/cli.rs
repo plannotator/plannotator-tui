@@ -1,7 +1,8 @@
 //! `plannotator-tui review [--staged | --unstaged | --base REF | --commit SHA | PR | --pick]
-//! [DIR]`, and the event loop that hosts the diff viewer and the change picker. `PR` is a
-//! GitHub PR link, `N` or `#N` (also `--pr PR`). `--pick` opens the picker
-//! ([`super::pick`]); so does a bare `review` with nothing to show, on a terminal.
+//! [--gate] [DIR]`, and the event loop that hosts the diff viewer and the change picker. `PR`
+//! is a GitHub PR link, `N` or `#N` (also `--pr PR`). `--pick` opens the picker
+//! ([`super::pick`]); so does a bare `review` with nothing to show, on a terminal. `--gate`
+//! adds Approve.
 //!
 //! The viewer works on its own threads and says so on a wake channel; keys arrive on a
 //! reader thread that pokes the same channel. The loop waits on it, with a 100 ms tick so

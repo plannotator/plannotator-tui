@@ -91,6 +91,7 @@ fn target_terminal(terminal: Option<String>) -> Result<String> {
 /// --pick]`: a code review of the terminal's repository. A folder outside a repository, or a
 /// scope named with nothing to review, fails before any terminal starts; a bare review with
 /// nothing to show, and `--pick`, open the change picker, which captures nothing first.
+/// `--gate` adds Approve.
 fn code_review(args: &[String]) -> Result<()> {
     #[cfg(unix)]
     {
