@@ -28,6 +28,7 @@ mod review;
 mod review_test_support;
 mod selection;
 mod send;
+mod status;
 #[cfg(test)]
 mod tests;
 mod viewport;

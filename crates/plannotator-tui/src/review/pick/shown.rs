@@ -18,6 +18,7 @@ use crate::config::review::ReviewConfig;
 use crate::delivery::{Delivery, Discard};
 use crate::keys::Keymap;
 use crate::notes_rail::RailStart;
+use crate::program_status::Status;
 use crate::review::{Screen, settings};
 
 /// How the review opens: what the session's config says, and whether it is the real thing
@@ -236,6 +237,13 @@ impl Shown {
             }
         }
         Ok(())
+    }
+
+    /// While the screen runs: the review waiting on the person, the picker over it included.
+    /// `None` for the picker alone, before any review: nothing is waiting on the person yet,
+    /// so the terminal hears nothing (decision 19).
+    pub(crate) fn program_status(&self) -> Option<Status> {
+        self.screen.as_ref().map(Screen::program_status)
     }
 
     /// Stop the review's workers; see [`Screen::close`].

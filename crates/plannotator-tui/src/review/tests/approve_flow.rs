@@ -8,6 +8,7 @@ use super::mouse_flow::mouse;
 use super::*;
 use crate::delivery::{Clipboard, test_clipboard};
 use crate::herdr::agents::{HerdrAgents, fake_herdr};
+use crate::program_status::{Reporter, Status};
 use crate::review::Mode;
 use crate::review::approve::review_approval_message;
 use crate::ui::agent_picker::{AgentFinder, Reach};
@@ -171,4 +172,35 @@ fn with_an_agent_in_reach_approve_asks_which_first_as_send_does() {
     assert!(prompts.starts_with(&format!("w1:p4\n{APPROVED}\n")), "{prompts}");
     assert_eq!(screen.take_for_caller(), None);
     assert_eq!(test_clipboard::copied(), [] as [String; 0]);
+}
+
+#[test]
+fn a_gated_review_waits_on_approval_and_approving_ends_it_with_the_mark_cleared() {
+    let fixture = Fixture::new("approve-status");
+    let plain = fixture.open();
+    let Status::Blocked(review) = plain.program_status() else { panic!("an open review waits") };
+    let mut screen = gated(&fixture);
+    let Status::Blocked(approve) = screen.program_status() else { panic!("a gated review waits") };
+    assert!(review.starts_with("Review "), "{review}");
+    assert_eq!(approve, review.replacen("Review", "Approve", 1));
+
+    // As the event loop does: report while open, then the reporter's end once it quits.
+    let mut status = Reporter::default();
+    status.report(screen.program_status());
+    keys(&mut screen, "A");
+    assert_eq!(fixture.sent(), [APPROVED]);
+    assert!(screen.wants_quit(), "the approval ends the review");
+    assert_eq!(status.ending(false), Some(Status::Clear), "the approval clears the mark");
+}
+
+#[test]
+fn an_approval_printed_for_whoever_ran_the_review_also_clears_the_mark() {
+    let fixture = Fixture::new("approve-status-caller");
+    let mut screen = unnamed(&fixture, None);
+    let mut status = Reporter::default();
+    status.report(screen.program_status());
+    keys(&mut screen, "AA");
+    assert!(screen.wants_quit(), "the review ends");
+    assert!(screen.take_for_caller().is_some(), "the approval goes to stdout");
+    assert_eq!(status.ending(false), Some(Status::Clear));
 }

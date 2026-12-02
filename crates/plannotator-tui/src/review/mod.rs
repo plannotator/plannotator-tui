@@ -55,6 +55,7 @@ mod pi;
 pub(crate) mod pick;
 mod post;
 mod post_view;
+mod program_status;
 mod rail;
 pub(crate) mod scope;
 mod send;
