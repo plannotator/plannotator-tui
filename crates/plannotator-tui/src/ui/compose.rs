@@ -210,9 +210,13 @@ impl Compose {
         self.chars.get(index).is_some_and(|&c| {
             c.is_alphanumeric()
                 || c == '_'
-                || (!c.is_control()
+                // A zero-width character belongs to whatever it follows, so an accent stays in
+                // its word and an emoji's selector or joiner stays out of one.
+                || (index > 0
+                    && !c.is_control()
                     && !matches!(c, '\u{200b}' | '\u{feff}')
-                    && UnicodeWidthChar::width(c) == Some(0))
+                    && UnicodeWidthChar::width(c) == Some(0)
+                    && self.is_word_char_at(index - 1))
         })
     }
 
@@ -783,5 +787,18 @@ mod tests {
         let mut indic = Compose::with_text("नमस्कार नमस्ते");
         press(&mut indic, KeyCode::Char('w'));
         assert_eq!(indic.value(), "नमस्कार ");
+    }
+
+    #[test]
+    fn zero_width_parts_of_an_emoji_do_not_become_a_word() {
+        for emoji in ["\u{2764}\u{fe0f}", "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}"] {
+            let mut compose = Compose::with_text(&format!("x {emoji}"));
+            press(&mut compose, KeyCode::Char('w'));
+            assert_eq!(compose.value(), "", "{emoji}");
+        }
+
+        let mut alone = Compose::with_text("foo \u{200d}");
+        press(&mut alone, KeyCode::Char('w'));
+        assert_eq!(alone.value(), "");
     }
 }
