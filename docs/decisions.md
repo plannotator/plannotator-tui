@@ -551,6 +551,8 @@ for whoever ran the review, printed on stdout once the screen is restored, exit 
 document review prints its plaintext decision. The picker's first row says so. Notes left
 unsent on another scope this session showed are named first, as quitting names them.
 
+Approve sits before Send in both reviews, and the document review moved its button off the edge to match. Send keeps the edge, where it has been in every review. On a narrow code review header Approve gives way after every chip but `no ws`.
+
 `approve` is in no code review key context: a key given to it never takes one from a code
 review action, and a gated review keeps only the `approve` keys they leave free.
 

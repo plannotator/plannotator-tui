@@ -125,7 +125,7 @@ described with the other `[ui]` settings.
 ### Approval gate
 
 When a script or an agent must know whether you signed off, add `--gate`. The review gains
-an **Approve** action (`A`, and an `Approve (A)` button on the header's edge) beside Send and
+an **Approve** action (`A`, and an `Approve (A)` button before Send) beside Send and
 quit, and ends with one decision: Approve is `approved`, a successful Send is `annotated`, and
 quitting is `dismissed`. Notes you have not sent yet ride along with an approval
 (`Approve with 2 notes (A)`). Without `--gate` nothing changes.

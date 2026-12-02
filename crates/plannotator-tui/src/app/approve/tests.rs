@@ -129,15 +129,17 @@ fn a_refused_approval_keeps_the_review_open() {
 }
 
 #[test]
-fn the_approve_button_sits_on_the_edge_and_approves_when_clicked() {
+fn the_approve_button_sits_before_send_and_approves_when_clicked() {
     let (root, mut app, delivery) = file_app("button");
     app.gate = Gate::Approve;
     let screen = draw(&mut app, 100, 12);
     let header = screen.lines().next().unwrap_or_default();
-    assert!(header.trim_end().ends_with("Approve (A)"), "{header}");
+    let approve = header.find(" Approve (A) ").expect("the button");
+    assert!(approve < header.find(" Send ").expect("send"), "Approve sits before Send: {header}");
     assert!(screen.contains("A approve"), "{screen}");
     let rect = app.geometry.approve_button.expect("drawn");
-    assert_eq!(rect.right(), 100);
+    assert_eq!(app.geometry.send_button.map(ratatui::layout::Rect::right), Some(100), "Send keeps the edge");
+    assert_eq!(Some(rect.right() + 1), app.geometry.send_button.map(|send| send.x));
     click(&mut app, rect);
     assert_eq!(*delivery.calls.borrow(), ["The user approved."]);
     assert!(app.quit);
