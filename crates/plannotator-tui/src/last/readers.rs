@@ -129,12 +129,31 @@ fn codex_files(files: &[PathBuf], thread: &str, pick: usize) -> Result<(PathBuf,
     Ok((newest, messages))
 }
 
+/// The active turn's replies. A turn with none yet after earlier replies is the plain error.
 fn codex_messages(files: &[PathBuf], pick: usize) -> Result<Vec<Message>> {
     let contents = files
         .iter()
         .map(|path| std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display())))
         .collect::<Result<Vec<String>>>()?;
-    Ok(codex::parse_messages(&contents, pick))
+    let messages = codex::parse_messages(&contents, pick);
+    match files.last() {
+        Some(newest) => replied_before(messages, newest, || codex::has_reply(&contents)),
+        None => Ok(messages),
+    }
+}
+
+/// `messages` unless they hold no reply in a session that `replied` says has one elsewhere
+/// (an earlier Codex turn, another Pi branch). That session is not new, so it gets the plain
+/// error and the screen fallback, never the page for a session with no reply yet (decision 20).
+fn replied_before(
+    messages: Vec<Message>,
+    transcript: &Path,
+    replied: impl FnOnce() -> bool,
+) -> Result<Vec<Message>> {
+    if !messages.iter().any(|m| m.role == Role::Assistant) && replied() {
+        bail!("transcript {} has no assistant messages yet", transcript.display());
+    }
+    Ok(messages)
 }
 
 pub(super) fn copilot_messages(dir: &Path, pick: usize) -> Result<Vec<Message>> {
@@ -150,12 +169,12 @@ pub(super) fn droid_messages(path: &Path, pick: usize) -> Result<Vec<Message>> {
 
 pub(super) fn omp_messages(path: &Path, pick: usize) -> Result<Vec<Message>> {
     let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    Ok(omp::parse_messages(&text, pick))
+    replied_before(omp::parse_messages(&text, pick), path, || pi::has_reply(&text))
 }
 
 pub(super) fn commandcode_messages(path: &Path, pick: usize) -> Result<Vec<Message>> {
     let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    Ok(commandcode::parse_messages(&text, pick))
+    replied_before(commandcode::parse_messages(&text, pick), path, || pi::has_reply(&text))
 }
 
 pub(super) fn antigravity_messages(path: &Path, pick: usize) -> Result<Vec<Message>> {
@@ -171,7 +190,7 @@ pub(super) fn pi_messages(path: &Path, pid: Option<u32>, pick: usize) -> Result<
     let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     let entry = crate::pi::live_entry_for_transcript(&crate::pi::root(), path, pid);
     let Some(at) = entry.as_ref().and_then(crate::pi::tree_position) else {
-        return Ok(pi::parse_messages(&text, pick));
+        return replied_before(pi::parse_messages(&text, pick), path, || pi::has_reply(&text));
     };
     let messages = pi::parse_messages_at(&text, pick, &at.tip, at.leaf.as_deref());
     let replies = |messages: &[Message]| messages.iter().any(|m| m.role == Role::Assistant);
@@ -180,5 +199,5 @@ pub(super) fn pi_messages(path: &Path, pid: Option<u32>, pick: usize) -> Result<
             "Pi stands before the first reply of its session tree (moved there with /tree); choose a reply in /tree, or send a message, then try again"
         );
     }
-    Ok(messages)
+    replied_before(messages, path, || pi::has_reply(&text))
 }

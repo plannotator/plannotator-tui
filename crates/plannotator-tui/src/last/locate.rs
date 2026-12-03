@@ -329,8 +329,57 @@ mod tests {
         assert_eq!(
             err.to_string(),
             format!("transcript {} has no assistant messages yet", tool_turn.display()),
-            "`--print` and the error outside a screen say what they said before"
+            "an empty transcript keeps the wording it had before the page"
         );
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn a_new_codex_session_has_no_reply_yet_but_a_later_turn_without_one_is_an_error() {
+        let dir = std::env::temp_dir().join(format!("plannotator locate codex-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let meta = r#"{"type":"session_meta","payload":{"id":"t1","cwd":"/work/project"}}"#;
+        let started = r#"{"type":"event_msg","payload":{"type":"task_started"}}"#;
+        let prompt = r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"prompt"}]}}"#;
+        let reply = r#"{"type":"response_item","payload":{"type":"message","role":"assistant","id":"m1","content":[{"type":"output_text","text":"reply"}]}}"#;
+        let complete = r#"{"type":"event_msg","payload":{"type":"task_complete"}}"#;
+        let tool =
+            r#"{"type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{}"}}"#;
+        let rollout = |name: &str, lines: &[&str]| {
+            let path = dir.join(name);
+            std::fs::write(&path, lines.join("\n") + "\n").expect("rollout");
+            LastOptions {
+                host: Some("codex".to_owned()),
+                session: Some(path),
+                pick: 25,
+                ..LastOptions::default()
+            }
+        };
+
+        let new = rollout("new.jsonl", &[meta, started, prompt]);
+        assert_eq!(no_reply_yet(&new), Some(Host::Codex));
+        // Turn 1 answered, turn 2 only a tool call so far: the reader sees the active turn only,
+        // but the session has replied, so this is not the page's case.
+        let second =
+            rollout("second.jsonl", &[meta, started, prompt, reply, complete, started, prompt, tool]);
+        assert_eq!(no_reply_yet(&second), None);
+        let err = locate(&second).err().expect("no reply in this turn");
+        assert!(err.to_string().ends_with("has no assistant messages yet"), "{err:#}");
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn a_pi_branch_without_a_reply_in_a_session_that_replied_is_an_error() {
+        let dir = std::env::temp_dir().join(format!("plannotator locate pi-branch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let prompt = r#"{"type":"message","id":"u1","parentId":null,"timestamp":"2026-08-28T17:26:30.080Z","message":{"role":"user","content":[{"type":"text","text":"prompt"}]}}"#;
+        let reply = r#"{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-08-28T17:26:34.184Z","message":{"role":"assistant","content":[{"type":"text","text":"reply"}]}}"#;
+        // Rewound to before the first reply and asked again: a new branch from the root.
+        let again = r#"{"type":"message","id":"u2","parentId":null,"timestamp":"2026-08-28T17:27:00.000Z","message":{"role":"user","content":[{"type":"text","text":"again"}]}}"#;
+        let path = pi_session(&dir, "rewound.jsonl", &[prompt, reply, again]);
+        assert_eq!(no_reply_yet(&pi_options(path)), None);
         std::fs::remove_dir_all(&dir).expect("cleanup");
     }
 

@@ -97,9 +97,10 @@ pub(crate) fn run(options: &LastOptions) -> Result<()> {
                 && herdr.in_herdr
             {
                 let host = empty.host.label();
+                let reason = empty.to_string();
                 let keys = crate::config::Config::load().unwrap_or_default().keys;
                 return cli::run_ui(|width| {
-                    App::open_no_reply(host, screen, &keys, width, cli::delivery(true))
+                    App::open_no_reply(host, reason, screen, &keys, width, cli::delivery(true))
                 });
             }
             let Some(screen) = screen else {
