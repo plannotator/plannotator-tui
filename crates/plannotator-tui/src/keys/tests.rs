@@ -457,3 +457,28 @@ fn join_and_split_block_are_shift_j_and_shift_k_in_the_document_and_yield_to_an_
         );
     }
 }
+
+#[test]
+fn show_screen_is_s_while_browsing_a_document_and_yields_to_an_older_config() {
+    let s = press(KeyCode::Char('s'), KeyModifiers::NONE);
+    let keymap = Keymap::default();
+    assert_eq!(keymap.action(&s, GLOBAL), Some(ShowScreen));
+    assert_eq!(keymap.action(&s, DIFF), Some(Suggest), "the code review keeps its s");
+    // (config, `show-screen`)
+    let table = [
+        ("", "s"),
+        ("send = [\"s\"]\n", ""),
+        ("comment = [\"s\"]\n", ""),
+        // `s` in the code review only: the document review keeps it.
+        ("suggest = [\"s\", \"ctrl+s\"]\n", "s"),
+        ("show-screen = [\"O\"]\n", "O"),
+        ("show-screen = []\n", ""),
+    ];
+    for (config, key) in table {
+        let keymap = parse(config).unwrap_or_else(|err| panic!("{config:?} loads: {err}"));
+        assert_eq!(keymap.check(), Ok(()), "{config:?}");
+        assert_eq!(keymap.hint(ShowScreen), key, "show-screen in {config:?}");
+    }
+    let keymap = parse("comment = [\"s\"]\n").expect("loads");
+    assert_eq!(keymap.action(&s, DOCUMENT), Some(Comment), "the user's meaning stays");
+}

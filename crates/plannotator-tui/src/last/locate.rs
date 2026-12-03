@@ -1,5 +1,6 @@
 //! Select the exact-session or fallback discovery path and read its assistant messages.
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -24,8 +25,57 @@ pub(crate) struct Located {
     pub(crate) discovery: Discovery,
 }
 
+/// The session is known exactly and has no reply yet: its transcript is not written yet
+/// (Pi names a new session's file at once and writes it with the first message), or it holds
+/// no assistant text yet (only the prompt, or a first turn of tool calls). Every other failure
+/// is an ordinary error.
+#[derive(Debug)]
+pub(crate) struct NoReplyYet {
+    pub(crate) host: Host,
+    transcript: PathBuf,
+    written: bool,
+}
+
+impl fmt::Display for NoReplyYet {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let path = self.transcript.display();
+        if self.written {
+            write!(f, "transcript {path} has no assistant messages yet")
+        } else {
+            write!(f, "transcript {path} does not exist yet")
+        }
+    }
+}
+
+impl std::error::Error for NoReplyYet {}
+
+impl NoReplyYet {
+    /// The page's status line: what is missing first, so a long path cuts the path and not
+    /// the reason, and the home folder as `~`.
+    pub(crate) fn status(&self) -> String {
+        let path = self.transcript.display().to_string();
+        let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
+        let path = match home.as_deref().and_then(|home| path.strip_prefix(home)) {
+            Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+            Some(_) | None => path,
+        };
+        if self.written { format!("no reply yet in {path}") } else { format!("not written yet: {path}") }
+    }
+}
+
 pub(crate) fn locate(options: &LastOptions) -> Result<Located> {
     let session = options.session.as_deref().map(expand_home);
+    // A transcript named for a named host that is not there yet is a session that has not
+    // written anything. Without a host name nothing says whose session it would be, and
+    // Hermes and OpenCode name a database every session shares, so those stay errors.
+    if let Some(path) = &session
+        && host_named(options)
+        && matches!(path.try_exists(), Ok(false))
+        && let Ok(host) = host_for(options)
+        && !matches!(host, Host::Hermes | Host::OpenCode)
+    {
+        return Err(NoReplyYet { host, transcript: path.clone(), written: false }.into());
+    }
     let host = match &session {
         // A path without a host name: Herdr hands us the exact transcript for agents it
         // integrates, whatever their format. Its first lines say which reader applies.
@@ -54,6 +104,9 @@ pub(crate) fn locate(options: &LastOptions) -> Result<Located> {
     let messages: Vec<Message> =
         messages.into_iter().filter(|message| message.role == Role::Assistant).collect();
     if messages.is_empty() {
+        if discovery == Discovery::Exact {
+            return Err(NoReplyYet { host, transcript, written: true }.into());
+        }
         bail!("transcript {} has no assistant messages yet", transcript.display());
     }
     let session_id = session_id_for(host, &transcript, options.session_id.as_deref());
@@ -236,5 +289,133 @@ mod tests {
         let err = locate(&bogus).err().expect("a path is not a session id");
         assert!(err.to_string().contains("invalid session id"), "{err:#}");
         std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    /// A Pi session header and `entries`, as Pi writes them after `/new`.
+    fn pi_session(dir: &Path, name: &str, entries: &[&str]) -> PathBuf {
+        let header = r#"{"type":"session","version":3,"id":"01a04968-90e4-745a-a8d3-6903d935f391","timestamp":"2026-08-28T17:26:24.740Z","cwd":"/work/project"}"#;
+        let path = dir.join(name);
+        let lines: Vec<&str> = std::iter::once(header).chain(entries.iter().copied()).collect();
+        std::fs::write(&path, lines.join("\n") + "\n").expect("transcript");
+        path
+    }
+
+    fn pi_options(session: PathBuf) -> LastOptions {
+        LastOptions {
+            host: Some("pi".to_owned()),
+            session: Some(session),
+            pick: 25,
+            ..LastOptions::default()
+        }
+    }
+
+    fn no_reply_yet(options: &LastOptions) -> Option<Host> {
+        let err = locate(options).err().expect("there is no reply to open");
+        err.downcast_ref::<NoReplyYet>().map(|empty| empty.host)
+    }
+
+    #[test]
+    fn a_named_transcript_not_written_yet_is_a_session_with_no_reply_yet() {
+        let dir = std::env::temp_dir().join(format!("plannotator locate unwritten-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let options = pi_options(dir.join("2026-08-28T17-26-24-740Z_01a04968.jsonl"));
+        assert_eq!(no_reply_yet(&options), Some(Host::Pi));
+        let err = locate(&options).err().expect("no reply");
+        assert!(err.to_string().ends_with("does not exist yet"), "{err:#}");
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn a_pi_session_with_only_a_prompt_or_a_tool_only_turn_has_no_reply_yet() {
+        let dir = std::env::temp_dir().join(format!("plannotator locate no-reply-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let prompt = r#"{"type":"message","id":"u1","parentId":null,"timestamp":"2026-08-28T17:26:30.080Z","message":{"role":"user","content":[{"type":"text","text":"prompt"}]}}"#;
+        let tools = r#"{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-08-28T17:26:34.184Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"call_1","name":"bash","arguments":{"command":"ls"}}]}}"#;
+        let result = r#"{"type":"message","id":"r1","parentId":"a1","timestamp":"2026-08-28T17:26:34.584Z","message":{"role":"toolResult","toolCallId":"call_1","toolName":"bash","content":[{"type":"text","text":"out"}]}}"#;
+
+        let only_prompt = pi_session(&dir, "prompt.jsonl", &[prompt]);
+        assert_eq!(no_reply_yet(&pi_options(only_prompt)), Some(Host::Pi));
+        let tool_turn = pi_session(&dir, "tools.jsonl", &[prompt, tools, result]);
+        let err = locate(&pi_options(tool_turn.clone())).err().expect("no reply");
+        assert!(err.downcast_ref::<NoReplyYet>().is_some(), "{err:#}");
+        assert_eq!(
+            err.to_string(),
+            format!("transcript {} has no assistant messages yet", tool_turn.display()),
+            "an empty transcript keeps the wording it had before the page"
+        );
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn a_new_codex_session_has_no_reply_yet_but_a_later_turn_without_one_is_an_error() {
+        let dir = std::env::temp_dir().join(format!("plannotator locate codex-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let meta = r#"{"type":"session_meta","payload":{"id":"t1","cwd":"/work/project"}}"#;
+        let started = r#"{"type":"event_msg","payload":{"type":"task_started"}}"#;
+        let prompt = r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"prompt"}]}}"#;
+        let reply = r#"{"type":"response_item","payload":{"type":"message","role":"assistant","id":"m1","content":[{"type":"output_text","text":"reply"}]}}"#;
+        let complete = r#"{"type":"event_msg","payload":{"type":"task_complete"}}"#;
+        let tool =
+            r#"{"type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{}"}}"#;
+        let rollout = |name: &str, lines: &[&str]| {
+            let path = dir.join(name);
+            std::fs::write(&path, lines.join("\n") + "\n").expect("rollout");
+            LastOptions {
+                host: Some("codex".to_owned()),
+                session: Some(path),
+                pick: 25,
+                ..LastOptions::default()
+            }
+        };
+
+        let new = rollout("new.jsonl", &[meta, started, prompt]);
+        assert_eq!(no_reply_yet(&new), Some(Host::Codex));
+        // Turn 1 answered, turn 2 only a tool call so far: the reader sees the active turn only,
+        // but the session has replied, so this is not the page's case.
+        let second =
+            rollout("second.jsonl", &[meta, started, prompt, reply, complete, started, prompt, tool]);
+        assert_eq!(no_reply_yet(&second), None);
+        let err = locate(&second).err().expect("no reply in this turn");
+        assert!(err.to_string().ends_with("has no assistant messages yet"), "{err:#}");
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn a_pi_branch_without_a_reply_in_a_session_that_replied_is_an_error() {
+        let dir = std::env::temp_dir().join(format!("plannotator locate pi-branch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let prompt = r#"{"type":"message","id":"u1","parentId":null,"timestamp":"2026-08-28T17:26:30.080Z","message":{"role":"user","content":[{"type":"text","text":"prompt"}]}}"#;
+        let reply = r#"{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-08-28T17:26:34.184Z","message":{"role":"assistant","content":[{"type":"text","text":"reply"}]}}"#;
+        // Rewound to before the first reply and asked again: a new branch from the root.
+        let again = r#"{"type":"message","id":"u2","parentId":null,"timestamp":"2026-08-28T17:27:00.000Z","message":{"role":"user","content":[{"type":"text","text":"again"}]}}"#;
+        let path = pi_session(&dir, "rewound.jsonl", &[prompt, reply, again]);
+        assert_eq!(no_reply_yet(&pi_options(path)), None);
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn a_transcript_that_cannot_be_read_is_still_an_error() {
+        let dir = std::env::temp_dir().join(format!("plannotator locate unreadable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        // A directory where the transcript should be: there, but not readable as one.
+        assert_eq!(no_reply_yet(&pi_options(dir.clone())), None);
+        let garbled = dir.join("garbled.jsonl");
+        std::fs::write(&garbled, b"{\"type\":\"session\"}\n\xff\xfe\n").expect("transcript");
+        assert_eq!(no_reply_yet(&pi_options(garbled)), None);
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn the_page_status_says_what_is_missing_before_the_path() {
+        let transcript = PathBuf::from("/nowhere/sessions/new.jsonl");
+        let missing = NoReplyYet { host: Host::Pi, transcript: transcript.clone(), written: false };
+        assert_eq!(missing.status(), "not written yet: /nowhere/sessions/new.jsonl");
+        let empty = NoReplyYet { host: Host::Pi, transcript, written: true };
+        assert_eq!(empty.status(), "no reply yet in /nowhere/sessions/new.jsonl");
     }
 }

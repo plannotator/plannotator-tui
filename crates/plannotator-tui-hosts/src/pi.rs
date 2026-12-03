@@ -230,6 +230,14 @@ pub fn parse_messages_at(jsonl: &str, n: usize, tip: &str, leaf: Option<&str>) -
     messages_on_branch(&entries, n, &branch)
 }
 
+/// Whether any entry, on any branch, is an assistant message with text: a session that has
+/// replied before is not new, even where the branch it stands on has no reply.
+pub fn has_reply(jsonl: &str) -> bool {
+    parse_entries(jsonl).iter().any(|e| {
+        e.message.as_ref().is_some_and(|(role, text)| role == "assistant" && !text.trim().is_empty())
+    })
+}
+
 fn parse_entries(jsonl: &str) -> Vec<Entry> {
     jsonl.lines().filter_map(Entry::parse).collect()
 }

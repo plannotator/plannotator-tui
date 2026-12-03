@@ -145,6 +145,9 @@ pub(crate) enum Action {
     /// Split the selected list, quote, definition list or table into its items, for this
     /// session.
     SplitBlock,
+    /// On the page `last` opens for a session with no reply yet: show the agent pane's recent
+    /// output instead.
+    ShowScreen,
 }
 
 use Action::{
@@ -161,7 +164,7 @@ use Action::{
 };
 use Action::{DiffSettings, MarkCommit, PickChanges, PostToGithub, SplitLeft, SplitRight, ToggleWhitespace};
 use Action::{FilterFiles, FilterKinds, GoToDefinition, HideViewed, JumpBack, JumpForward};
-use Action::{JoinBlock, SplitBlock};
+use Action::{JoinBlock, ShowScreen, SplitBlock};
 use Action::{NarrowColumn, NarrowFiles, NarrowNotes, ToggleNotes, WidenColumn, WidenFiles, WidenNotes};
 
 /// Browsing, before the focused pane gets the key.
@@ -184,6 +187,7 @@ pub(crate) const GLOBAL: &[Action] = &[
     PickMessage,
     PickTarget,
     ToggleNotes,
+    ShowScreen,
 ];
 pub(crate) const TREE: &[Action] = &[Down, Up, Confirm, Right, ToggleHidden, Back];
 pub(crate) const RAIL: &[Action] = &[Down, Up, Confirm, Edit, Remove, AttachImage, RemoveImage, Back];
@@ -599,15 +603,18 @@ const DEFAULTS: &[(Action, &[Key])] = &[
     // Vim's J joins lines; K is beside it.
     (JoinBlock, &[ch('J')]),
     (SplitBlock, &[ch('K')]),
+    // s for screen; free wherever a document review reads keys.
+    (ShowScreen, &[ch('s')]),
 ];
 
 /// Actions added after configs were written: `approve` (live only in a gated review), `copy`
 /// (on a waiting selection), `word-end`, `visual-line`, the code review's own, the reading
-/// column's, `toggle-notes` and search. The newest come first (`join-block` and
-/// `split-block`, then `mark-commit`, then `post-to-github`, then `pick-changes`, then
+/// column's, `toggle-notes` and search. The newest come first (`show-screen`, then `join-block`
+/// and `split-block`, then `mark-commit`, then `post-to-github`, then `pick-changes`, then
 /// `toggle-whitespace`, then `diff-settings`, `split-left` and `split-right`, then
 /// `copy-lines`), so they yield a key before an older action does.
 const LATE: &[Action] = &[
+    ShowScreen,
     JoinBlock,
     SplitBlock,
     MarkCommit,
@@ -882,6 +889,7 @@ impl Action {
             Self::MarkCommit => "mark-commit",
             Self::JoinBlock => "join-block",
             Self::SplitBlock => "split-block",
+            Self::ShowScreen => "show-screen",
         }
     }
 }

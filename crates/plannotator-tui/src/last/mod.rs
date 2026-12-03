@@ -90,7 +90,20 @@ pub(crate) fn run(options: &LastOptions) -> Result<()> {
         }
         // Inside Herdr we can still show what the agent printed, whatever it is.
         Err(err) => {
-            let Some(screen) = locate::screen_fallback(&crate::herdr::context::HerdrEnv::from_env()) else {
+            let herdr = crate::herdr::context::HerdrEnv::from_env();
+            let screen = locate::screen_fallback(&herdr);
+            // Inside Herdr, a session known exactly with no reply yet says so, the screen a key away.
+            if let Some(empty) = err.downcast_ref::<locate::NoReplyYet>()
+                && herdr.in_herdr
+            {
+                let host = empty.host.label();
+                let reason = empty.status();
+                let keys = crate::config::Config::load().unwrap_or_default().keys;
+                return cli::run_ui(|width| {
+                    App::open_no_reply(host, reason, screen, &keys, width, cli::delivery(true))
+                });
+            }
+            let Some(screen) = screen else {
                 return Err(err);
             };
             let note = format!("{err:#} — showing the pane's recent output instead");

@@ -167,6 +167,7 @@ impl App {
                 self.toggle_notes();
                 return Ok(());
             }
+            Some(Action::ShowScreen) if self.no_reply_screen.is_some() => return self.show_screen(),
             _ => {}
         }
         match self.focus {

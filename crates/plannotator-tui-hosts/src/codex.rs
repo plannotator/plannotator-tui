@@ -69,8 +69,7 @@ pub fn is_subagent(path: &Path) -> bool {
 /// The active turn starts at the newest `task_started` that follows the newest
 /// `task_complete`; when every turn has completed, the whole thread counts.
 pub fn parse_messages(files: &[String], n: usize) -> Vec<Message> {
-    let entries: Vec<Value> =
-        files.iter().flat_map(|f| f.lines()).filter_map(|l| serde_json::from_str(l.trim()).ok()).collect();
+    let entries = entries(files);
     let event = |v: &Value, name: &str| {
         v.get("type").and_then(Value::as_str) == Some("event_msg")
             && v.pointer("/payload/type").and_then(Value::as_str) == Some(name)
@@ -83,9 +82,22 @@ pub fn parse_messages(files: &[String], n: usize) -> Vec<Message> {
         .find(|(i, v)| event(v, "task_started") && last_complete.is_none_or(|c| *i > c))
         .map(|(i, _)| i);
     let scope = entries.get(active_start.unwrap_or(0)..).unwrap_or_default();
-    scope
-        .iter()
-        .rev()
+    assistant_messages(scope.iter().rev()).take(n).collect()
+}
+
+/// Whether any turn of the thread has an assistant message with text, the active one or an
+/// earlier one: a thread that has replied before is not new, whatever its current turn holds.
+pub fn has_reply(files: &[String]) -> bool {
+    assistant_messages(entries(files).iter()).next().is_some()
+}
+
+fn entries(files: &[String]) -> Vec<Value> {
+    files.iter().flat_map(|f| f.lines()).filter_map(|l| serde_json::from_str(l.trim()).ok()).collect()
+}
+
+/// The assistant messages with text among `entries`, in the order given.
+fn assistant_messages<'a>(entries: impl Iterator<Item = &'a Value>) -> impl Iterator<Item = Message> {
+    entries
         .filter(|v| v.get("type").and_then(Value::as_str) == Some("response_item"))
         .filter(|v| v.pointer("/payload/type").and_then(Value::as_str) == Some("message"))
         .filter(|v| v.pointer("/payload/role").and_then(Value::as_str) == Some("assistant"))
@@ -104,6 +116,4 @@ pub fn parse_messages(files: &[String], n: usize) -> Vec<Message> {
                 at: v.get("timestamp").and_then(Value::as_str).map(str::to_owned),
             })
         })
-        .take(n)
-        .collect()
 }

@@ -836,6 +836,7 @@ added in a later release leaves its default key to whatever your file already bo
 | `quick-open` | `ctrl+p` | find a file by name in a folder review |
 | `review-menu` | `m` | the Review menu |
 | `pick-target` | `P` | choose the agent Send goes to (see [Choosing the agent](#choosing-the-agent)) |
+| `show-screen` | `s` | on the page for a session with no reply yet (see [Agent replies](#agent-replies)): the agent pane's recent output instead |
 | `pick-changes` | `p` | code review: [pick what to review](#pick-what-to-review); in the picker, back to the review |
 | `mark-commit` | `Space` | change picker: mark a commit or unmark it; `enter` then reviews the commits from the first mark to the last as one |
 | `resend-all` `finish-review` `undo-finish` `archive` | `R` `F` `U` `H` | file and folder review actions |
@@ -1188,6 +1189,16 @@ started after `herdr integration install claude`; a session that was already run
 integration was installed reports none. Without an id, `last` shows the newest transcript for
 the folder, which is a guess when several sessions share one directory, and says so in the
 status line.
+
+Inside Herdr, a session that is known exactly but has not replied at all yet opens a short page
+that says so, with the transcript in the status line. This happens right after Pi's `/new`,
+before Pi writes the transcript, and while the session's first turn has only tool calls. Press
+`s` (`show-screen`) on that page to see the pane's recent output instead; notes left on the page
+must be sent or removed first. A session that replied before but has no reply in its current
+Codex turn or Pi branch is not new, so it is treated like the other failures. Any other failure
+inside Herdr (no transcript found, or one that cannot be read) shows the pane's recent output at
+once, with the reason in the status line. Outside Herdr, both are errors, and `--print` writes
+nothing and exits 0, as always.
 
 ## Where annotations live
 
