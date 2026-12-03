@@ -49,6 +49,20 @@ impl fmt::Display for NoReplyYet {
 
 impl std::error::Error for NoReplyYet {}
 
+impl NoReplyYet {
+    /// The page's status line: what is missing first, so a long path cuts the path and not
+    /// the reason, and the home folder as `~`.
+    pub(crate) fn status(&self) -> String {
+        let path = self.transcript.display().to_string();
+        let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
+        let path = match home.as_deref().and_then(|home| path.strip_prefix(home)) {
+            Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+            Some(_) | None => path,
+        };
+        if self.written { format!("no reply yet in {path}") } else { format!("not written yet: {path}") }
+    }
+}
+
 pub(crate) fn locate(options: &LastOptions) -> Result<Located> {
     let session = options.session.as_deref().map(expand_home);
     // A transcript named for a named host that is not there yet is a session that has not
@@ -394,5 +408,14 @@ mod tests {
         std::fs::write(&garbled, b"{\"type\":\"session\"}\n\xff\xfe\n").expect("transcript");
         assert_eq!(no_reply_yet(&pi_options(garbled)), None);
         std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn the_page_status_says_what_is_missing_before_the_path() {
+        let transcript = PathBuf::from("/nowhere/sessions/new.jsonl");
+        let missing = NoReplyYet { host: Host::Pi, transcript: transcript.clone(), written: false };
+        assert_eq!(missing.status(), "not written yet: /nowhere/sessions/new.jsonl");
+        let empty = NoReplyYet { host: Host::Pi, transcript, written: true };
+        assert_eq!(empty.status(), "no reply yet in /nowhere/sessions/new.jsonl");
     }
 }
