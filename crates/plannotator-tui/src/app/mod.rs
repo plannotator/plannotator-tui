@@ -18,6 +18,7 @@ mod header;
 mod images;
 mod input;
 mod menu;
+mod no_reply;
 #[cfg(test)]
 mod notes_rail_tests;
 mod pi_target;
@@ -264,6 +265,9 @@ pub(crate) struct App {
     message_transcript: String,
     /// The host-assigned session id, for the archive's `session`; never a path.
     message_session: Option<String>,
+    /// `last` on a session with no reply yet: the pane's recent output, which `show-screen`
+    /// puts in place of the page that says so (`no_reply`). Gone once shown.
+    no_reply_screen: Option<DocumentSource>,
     /// Set for a terminal review: the offsets of line breaks the wrapper inserted inside a
     /// token. Feedback quotes rejoin them and carry no line labels.
     terminal_breaks: Option<Vec<usize>>,
@@ -357,6 +361,7 @@ impl App {
             message_host: String::new(),
             message_transcript: String::new(),
             message_session: None,
+            no_reply_screen: None,
             terminal_breaks: None,
             compose: Compose::default(),
             shift_enter: false,

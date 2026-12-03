@@ -660,7 +660,9 @@ impl App {
         // last.
         let find =
             if self.tree.is_some() && self.pending.is_none() { key(Action::QuickOpen, "find") } else { None };
-        help.into_iter().chain([find]).flatten().collect()
+        // The page for a session with no reply yet leads with the key that leaves it.
+        let screen = self.pending.is_none().then(|| self.show_screen_hint()).flatten();
+        [screen].into_iter().chain(help).chain([find]).flatten().collect()
     }
 }
 

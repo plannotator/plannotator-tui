@@ -604,3 +604,23 @@ The mark is cleared at the end, not left as `done` or `idle`. The spec drops `bl
 process at the prompt exits. Under Pi that process is Pi, which goes on running, so the mark
 would stay. A `done` would stay as well, and mark a tab for a review the person has already
 finished.
+
+## 20. A session with no reply yet is a page, not the screen (2026-12-03)
+
+Inside Herdr, `last` shows the agent pane's recent output when it cannot open a reply
+(`locate::screen_fallback`), with the reason in the status line. Right after Pi's `/new` that
+was the usual result: Herdr names the new transcript at once, Pi writes it only with the first
+message, and a first turn of tool calls has no reply text. Annotate opened on the raw terminal.
+
+A session that is known exactly and has nothing to show yet is now its own case
+(`locate::NoReplyYet`), not an error read as text. It applies when the transcript was named
+for a named host and is not there yet, or when the transcript of an exact session (a path,
+an exact id, a pid's registered session) holds no assistant text. Inside Herdr it opens a
+transient page, `<host> · no reply yet`, that says so. When the pane can be read, `s`
+(`show-screen`, rebindable, a late action so older configs keep their `s`) puts the pane's
+recent output in place of the page, the same document the fallback shows.
+
+Unchanged: every other failure shows the screen with the reason, as before; outside Herdr
+both cases are errors; `--print` prints nothing and exits 0. Hermes and OpenCode name a shared
+database, so a missing one stays an error. The page is an ordinary transient document: notes
+on it are possible and Send would send them, as on a folder's placeholder page.
