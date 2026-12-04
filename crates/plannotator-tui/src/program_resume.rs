@@ -71,12 +71,8 @@ impl Command {
         }
         let argv: Vec<String> = self.argv.iter().map(|a| crate::base64::encode(a.as_bytes())).collect();
         let mut pairs = format!("argv={}", argv.join(","));
-        let cwd = self
-            .cwd
-            .as_ref()
-            .filter(|c| c.is_absolute())
-            .and_then(|c| c.to_str())
-            .filter(|c| !has_control(c));
+        let cwd =
+            self.cwd.as_ref().and_then(|c| c.to_str()).filter(|c| c.starts_with('/') && !has_control(c));
         if let Some(cwd) = cwd {
             pairs.push_str(":cwd=");
             pairs.push_str(&crate::base64::encode(cwd.as_bytes()));
