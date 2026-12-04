@@ -18,6 +18,7 @@ use plannotator_tui_review::{PrSpec, Repo, Request};
 use ratatui::crossterm::event::{self, Event};
 
 use super::pick::shown::{Opener, Shown, Start};
+use crate::program_resume;
 use crate::program_status::{Reporter, Status};
 
 /// The longest the loop sleeps without work.
@@ -118,11 +119,13 @@ impl ReviewArgs {
 /// Capture the diff first, so a folder that is no repository or has no changes fails
 /// before the screen is taken; then run the review until it quits.
 pub(crate) fn run(args: &[String]) -> Result<()> {
-    open(ReviewArgs::parse(args)?)
+    let parsed = ReviewArgs::parse(args)?;
+    let resume = super::resume::launch_command(args, &parsed, |key| std::env::var(key).ok());
+    open(parsed, resume.as_ref())
 }
 
 /// [`run`] for arguments already parsed: from the command line, or from a Herdr pane.
-pub(super) fn open(args: ReviewArgs) -> Result<()> {
+pub(super) fn open(args: ReviewArgs, resume: Option<&program_resume::Command>) -> Result<()> {
     let dir = match args.dir {
         Some(dir) => crate::workspace_paths::absolute(&dir),
         None => std::env::current_dir().context("current directory")?,
@@ -155,7 +158,7 @@ pub(super) fn open(args: ReviewArgs) -> Result<()> {
         };
         let mut shown = Shown::start(start, opener)?;
         let events = read_events(wake)?;
-        let result = event_loop(terminal, &mut shown, &ready, &events);
+        let result = event_loop(terminal, &mut shown, &ready, &events, resume);
         // Join the viewer's workers either way, and report their failure only when the
         // loop itself did not fail first.
         let closed = shown.close();
@@ -215,11 +218,18 @@ fn event_loop(
     screen: &mut Shown,
     ready: &Receiver<()>,
     events: &Receiver<Event>,
+    command: Option<&program_resume::Command>,
 ) -> Result<()> {
     let mut status = Reporter::default();
+    // The command is the launch command, so it never changes; it goes out before the first frame.
+    let mut resume = program_resume::Reporter::from_env();
+    let _ = resume.report(command);
     let result = run_events(terminal, screen, ready, events, &mut status);
-    if let Err(err) = &result {
-        status.report(Status::Error(format!("{err}")));
+    match &result {
+        Err(err) => status.report(Status::Error(format!("{err}"))),
+        // Only the person quitting clears: a hang-up or a signal exits elsewhere, and a
+        // failure lands above, so the terminal can bring the review back after a restart.
+        Ok(()) => drop(resume.ended()),
     }
     result
 }

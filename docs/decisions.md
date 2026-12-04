@@ -635,3 +635,49 @@ Unchanged: every other failure shows the screen with the reason, as before; outs
 both cases are errors; `--print` prints nothing and exits 0. Hermes and OpenCode name a shared
 database, so a missing one stays an error. The page is an ordinary transient document: notes
 on it are possible and Send would send them, as on a folder's placeholder page.
+
+## 21. A review tells the terminal how to bring it back (2026-12-04)
+
+A terminal that restarts loses the review in its panes. Rex's Program Resume Protocol (OSC 7577,
+<https://www.superlogical.com/rex/docs/build/program-resume>) lets a program tell its terminal
+the command that reopens the screen, and Rex reruns it in the same pane
+(`crates/plannotator-tui/src/program_resume.rs`). The terminal turns reporting on by putting
+`OSC7577_TOKEN` in the program's environment. Each report is signed with it. Without it nothing is
+sent, and a terminal that does not know the sequence ignores it.
+
+What resumes:
+
+- `plannotator-tui <file|folder>`, and the Rex, Herdr and hc pane launchers, resume as
+  `[exe, <absolute path>]`. Notes persist in the data folder. The path alone restores the work.
+- A code review that is not gated, run as `plannotator-tui review`, resumes as the command that
+  launched it, with its folder made absolute. Rex reruns a record only when its flags match the
+  ones the process started with, so a scope picked after launch is never reported. The pane
+  launchers' code review (`pane review`) doesn't report, since its argv names pre-restart panes.
+
+`exe` is the bare `plannotator-tui` when `PATH` finds this same binary by that name, and the full
+path otherwise. A Rex trust rule names a program, and a path would tie the rule to one install.
+
+What does not, and why:
+
+- `--gate`, `--json` and `--result-file` runs. The caller reading stdout or the result file is
+  gone after a restart, so a reopened review would have nobody to answer.
+- A review Pi drives. It only means something inside Pi, and Pi resumes itself.
+- `last` and `terminal` show a snapshot of another pane or a transcript. `find` and the headless
+  tools don't draw a screen.
+
+When it clears: only when the person quits, which is the event loop returning `Ok`. A hang-up,
+SIGHUP or SIGTERM, a panic and a loop error all exit without a clear, since those are the
+restarts resume exists for. The terminal drops a record itself when its owner exits outside a
+terminal shutdown. For that reason the reporter has no `Drop`, unlike decision 19's, which
+clears on drop.
+
+A report goes out when the command changes, and again after the editor gives the terminal back,
+since the editor may have reported over it.
+
+The editor and the deliver command run without `OSC7577_TOKEN`. A program the person runs in the
+foreground, such as `nvim`, reports resume itself, and it must not do that as this review. Other
+non-interactive children (`git`, `gh`, `rex`, `herdr`) still inherit the token for now.
+
+Out of scope: scroll and cursor position, resuming `last`, and carrying the delivery target
+across a restart. After a restart Send falls back to the deliver command, then the clipboard,
+and the agent picker can aim it again.

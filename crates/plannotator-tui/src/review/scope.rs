@@ -51,7 +51,7 @@ pub(crate) fn changes(dir: &Path, target: &Target) -> Result<(PathBuf, String)> 
 
 /// The pane: open the code review the launcher named, with Approve when `gate`.
 pub(crate) fn pane(scope: &str, repo: Option<&Path>, gate: bool) -> Result<()> {
-    cli::open(ReviewArgs { target: parse_scope(scope)?, dir: repo.map(Path::to_path_buf), gate })
+    cli::open(ReviewArgs { target: parse_scope(scope)?, dir: repo.map(Path::to_path_buf), gate }, None)
 }
 
 /// A scope as the pane is told it.

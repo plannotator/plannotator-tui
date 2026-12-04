@@ -294,6 +294,9 @@ pub(crate) struct App {
     frame_max_ms: f64,
     /// Copy selections to the terminal clipboard (off for headless runs).
     pub(crate) clipboard: bool,
+    /// The command that brings this review back after the terminal restarts; `None` for a
+    /// run that should not come back (`program_resume`).
+    pub(crate) resume: Option<crate::program_resume::Command>,
     pub(crate) quit: bool,
 }
 
@@ -377,6 +380,7 @@ impl App {
             frame_ms: 0.0,
             frame_max_ms: 0.0,
             clipboard: false,
+            resume: None,
             quit: false,
         })
     }
