@@ -80,7 +80,7 @@ pub(crate) fn command(request: &EditorRequest) -> Option<Command> {
     let words = argv(request)?;
     let (program, args) = words.split_first()?;
     let mut command = Command::new(program);
-    command.args(args);
+    command.args(args).env_remove(crate::program_resume::TOKEN_VAR);
     Some(command)
 }
 
@@ -94,6 +94,13 @@ mod tests {
 
     fn owned(words: &[&str]) -> Vec<String> {
         words.iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn the_editor_does_not_inherit_the_resume_token() {
+        let command = command(&request("nvim", 1));
+        let envs: Vec<_> = command.iter().flat_map(Command::get_envs).collect();
+        assert!(envs.contains(&(std::ffi::OsStr::new(crate::program_resume::TOKEN_VAR), None)), "{envs:?}");
     }
 
     #[test]

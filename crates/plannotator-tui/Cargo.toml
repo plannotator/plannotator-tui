@@ -20,6 +20,8 @@ plannotator-tui-review = { path = "../plannotator-tui-review", version = "0.18.1
 anyhow.workspace = true
 # The Pi link's per-process token (src/pi.rs). Already in the tree through dev-dependencies.
 getrandom = "0.3"
+# The OSC 7577 mac (src/program_resume.rs). Already in the tree through the schema crate.
+sha2 = "0.11.0"
 serde.workspace = true
 serde_json.workspace = true
 similar.workspace = true

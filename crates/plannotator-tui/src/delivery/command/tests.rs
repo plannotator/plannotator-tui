@@ -7,6 +7,13 @@ fn command(line: &str) -> DeliverCommand {
 }
 
 #[test]
+fn the_deliver_command_does_not_inherit_the_resume_token() {
+    let shell = shell("true");
+    let envs: Vec<_> = shell.get_envs().collect();
+    assert!(envs.contains(&(std::ffi::OsStr::new(crate::program_resume::TOKEN_VAR), None)), "{envs:?}");
+}
+
+#[test]
 fn the_environment_wins_over_the_config_and_a_blank_command_is_none() {
     let env = |line: &'static str| move |k: &str| (k == COMMAND_VAR).then(|| line.to_owned());
     let from_env = DeliverCommand::from_lookup(env("tmux-send"), Some("other"), None).expect("a command");

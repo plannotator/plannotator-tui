@@ -101,7 +101,7 @@ impl DeliverCommand {
 #[cfg(not(windows))]
 fn shell(line: &str) -> Command {
     let mut command = Command::new("sh");
-    command.arg("-c").arg(line);
+    command.arg("-c").arg(line).env_remove(crate::program_resume::TOKEN_VAR);
     command
 }
 
@@ -111,7 +111,7 @@ fn shell(line: &str) -> Command {
 fn shell(line: &str) -> Command {
     use std::os::windows::process::CommandExt as _;
     let mut command = Command::new("cmd");
-    command.args(["/S", "/C"]).raw_arg(format!("\"{line}\""));
+    command.args(["/S", "/C"]).raw_arg(format!("\"{line}\"")).env_remove(crate::program_resume::TOKEN_VAR);
     command
 }
 

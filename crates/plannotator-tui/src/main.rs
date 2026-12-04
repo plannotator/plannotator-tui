@@ -24,6 +24,7 @@ mod last;
 mod layout;
 mod notes_rail;
 mod pi;
+mod program_resume;
 mod program_status;
 #[cfg(unix)]
 mod review;
