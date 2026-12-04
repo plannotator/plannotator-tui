@@ -18,7 +18,9 @@ use crate::config::review::ReviewConfig;
 use crate::delivery::{Delivery, Discard};
 use crate::keys::Keymap;
 use crate::notes_rail::RailStart;
+use crate::program_resume;
 use crate::program_status::Status;
+use crate::review::cli::Target;
 use crate::review::{Screen, settings};
 
 /// How the review opens: what the session's config says, and whether it is the real thing
@@ -41,6 +43,8 @@ pub(crate) struct Opener {
     pub(crate) live: bool,
     /// `--gate`: each review shows Approve.
     pub(crate) gate: bool,
+    /// False under Pi, which resumes itself and would not find a review it did not start.
+    pub(crate) resumable: bool,
 }
 
 impl Opener {
@@ -87,6 +91,8 @@ pub(crate) struct Shown {
     screen: Option<Screen>,
     picker: Option<Picker>,
     opener: Opener,
+    /// The repository the picker alone browses.
+    root: PathBuf,
     quit: bool,
 }
 
@@ -94,6 +100,9 @@ impl Shown {
     /// Open the review, or the picker with its first page of commits listed now, before the
     /// first frame: a quick `git log`.
     pub(crate) fn start(start: Start, mut opener: Opener) -> Result<Self> {
+        let root = match &start {
+            Start::Review(repo, _) | Start::Pick(repo) => repo.workdir().to_path_buf(),
+        };
         let (screen, picker) = match start {
             Start::Review(repo, capture) => (Some(opener.screen(repo, *capture)?), None),
             Start::Pick(repo) => {
@@ -105,13 +114,13 @@ impl Shown {
                 (None, Some(opener.picker(repo, listing, failed)))
             }
         };
-        Ok(Self { screen, picker, opener, quit: false })
+        Ok(Self { screen, picker, opener, root, quit: false })
     }
 
     /// Show `picker` on its own, for a test.
     #[cfg(test)]
     pub(crate) fn picking(picker: Picker, opener: Opener) -> Self {
-        Self { screen: None, picker: Some(picker), opener, quit: false }
+        Self { screen: None, picker: Some(picker), opener, root: PathBuf::new(), quit: false }
     }
 
     #[cfg(test)]
@@ -244,6 +253,22 @@ impl Shown {
     /// so the terminal hears nothing (decision 19).
     pub(crate) fn program_status(&self) -> Option<Status> {
         self.screen.as_ref().map(Screen::program_status)
+    }
+
+    /// The command that reopens what is on display: the review, else the picker. `None` when
+    /// gated or under Pi, and for a range, which no argument names.
+    pub(crate) fn resume_command(&self) -> Option<program_resume::Command> {
+        if self.opener.gate || !self.opener.resumable {
+            return None;
+        }
+        let (target, root) = match &self.screen {
+            Some(screen) => (Target::of_scope(&screen.capture.scope)?, screen.root()),
+            None => (Target::Pick, self.root.as_path()),
+        };
+        let mut args = vec!["review".to_owned()];
+        args.extend(target.resume_args());
+        args.push(root.to_str()?.to_owned());
+        program_resume::Command::this_program(args)
     }
 
     /// Stop the review's workers; see [`Screen::close`].

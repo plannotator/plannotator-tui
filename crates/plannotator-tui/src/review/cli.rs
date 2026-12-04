@@ -18,6 +18,7 @@ use plannotator_tui_review::{PrSpec, Repo, Request};
 use ratatui::crossterm::event::{self, Event};
 
 use super::pick::shown::{Opener, Shown, Start};
+use crate::program_resume;
 use crate::program_status::{Reporter, Status};
 
 /// The longest the loop sleeps without work.
@@ -152,6 +153,11 @@ pub(super) fn open(args: ReviewArgs) -> Result<()> {
             delivery: Box::new(|| crate::cli::delivery(true)),
             live: true,
             gate: args.gate,
+            resumable: crate::pi::target::PiSession::from_lookup(
+                |key| std::env::var(key).ok(),
+                &crate::pi::root(),
+            )
+            .is_none(),
         };
         let mut shown = Shown::start(start, opener)?;
         let events = read_events(wake)?;
@@ -217,9 +223,13 @@ fn event_loop(
     events: &Receiver<Event>,
 ) -> Result<()> {
     let mut status = Reporter::default();
-    let result = run_events(terminal, screen, ready, events, &mut status);
-    if let Err(err) = &result {
-        status.report(Status::Error(format!("{err}")));
+    let mut resume = program_resume::Reporter::from_env();
+    let result = run_events(terminal, screen, ready, events, &mut status, &mut resume);
+    match &result {
+        Err(err) => status.report(Status::Error(format!("{err}"))),
+        // Only the person quitting clears: a hang-up or a signal exits elsewhere, and a
+        // failure lands above, so the terminal can bring the review back after a restart.
+        Ok(()) => drop(resume.ended()),
     }
     result
 }
@@ -230,12 +240,14 @@ fn run_events(
     ready: &Receiver<()>,
     events: &Receiver<Event>,
     status: &mut Reporter,
+    resume: &mut program_resume::Reporter,
 ) -> Result<()> {
     let mut dirty = true;
     while !screen.wants_quit() {
         if let Some(waiting) = screen.program_status() {
             status.report(waiting);
         }
+        let _ = resume.report(screen.resume_command().as_ref());
         // Clear the wake token before draining, so work that lands after it wakes us again.
         let _ = ready.try_recv();
         dirty |= screen.tick()?;

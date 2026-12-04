@@ -953,6 +953,14 @@ change picker on its own reports nothing. Only a terminal that the review draws 
 gets the report: tmux and Herdr do not pass it on. Terminals that do not know OSC 7501 ignore
 it.
 
+It also tells the terminal how to reopen itself with Rex's [Program Resume
+Protocol](https://www.superlogical.com/rex/docs/build/program-resume) (OSC 7577), so a Rex that
+restarts brings the review back in the same pane. A file or folder review reopens on its path, and
+a code review on the scope it showed. Reviews run with `--gate`, `--json` or `--result-file`, and
+reviews Pi drives, don't report: their caller is gone after a restart, and Pi resumes itself. Quitting clears the
+record, and a hang-up or crash keeps it. The editor and the deliver command run without the
+terminal's token.
+
 Everything goes through the Rex server, so the app's Remote Control setting can stay off.
 
 ### Launchers
