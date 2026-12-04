@@ -52,8 +52,12 @@ impl Command {
     /// This program again with `args`, in the current directory. `None` when its own path
     /// is unknown or not UTF-8.
     pub(crate) fn this_program(args: impl IntoIterator<Item = String>) -> Option<Self> {
-        let exe = std::env::current_exe().ok()?.into_os_string().into_string().ok()?;
-        Some(Self { argv: std::iter::once(exe).chain(args).collect(), cwd: std::env::current_dir().ok() })
+        let exe = std::env::current_exe().ok()?;
+        let program = match bare_name(&exe, std::env::var_os("PATH").as_deref()) {
+            Some(name) => name,
+            None => exe.into_os_string().into_string().ok()?,
+        };
+        Some(Self { argv: std::iter::once(program).chain(args).collect(), cwd: std::env::current_dir().ok() })
     }
 
     /// The `argv` and `cwd` pairs, or `None` when the spec forbids the command: no
@@ -79,6 +83,15 @@ impl Command {
         }
         Some(pairs)
     }
+}
+
+/// `exe`'s file name when `PATH` finds this same file by it. A trust rule names a program by
+/// that name, and a path would tie the rule to one install.
+fn bare_name(exe: &std::path::Path, path: Option<&std::ffi::OsStr>) -> Option<String> {
+    let name = exe.file_name()?.to_str()?;
+    let found =
+        std::env::split_paths(path?).map(|dir| dir.join(name)).find(|candidate| candidate.is_file())?;
+    (found.canonicalize().ok()? == exe.canonicalize().ok()?).then(|| name.to_owned())
 }
 
 fn has_control(s: &str) -> bool {

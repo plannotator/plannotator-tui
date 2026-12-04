@@ -35,7 +35,6 @@ fn opener(fixture: &Fixture) -> Opener {
         delivery: Box::new(move || Box::new(agent.clone())),
         live: false,
         gate: false,
-        resumable: true,
     }
 }
 
@@ -737,23 +736,6 @@ fn quitting_counts_the_notes_left_unsent_on_another_review_and_can_go_to_it() {
     );
     keys(&mut shown, "n");
     assert!(shown.wants_quit());
-}
-
-#[test]
-fn a_gated_or_pi_review_reports_nothing() {
-    let fixture = Fixture::new("pick-resume");
-    let (repo, capture) =
-        crate::review::capture(&fixture.repo(), &plannotator_tui_review::Request::Unstaged).expect("capture");
-    let resume = |opener: Opener| {
-        let (repo, capture) = (repo.clone(), capture.clone());
-        Shown::start(Start::Review(repo, Box::new(capture)), opener).expect("review").resume_command()
-    };
-    let command = resume(opener(&fixture)).expect("an ungated review resumes");
-    assert_eq!(command.argv.get(1..3), Some(&["review".to_owned(), "--unstaged".to_owned()][..]));
-    assert_eq!(resume(Opener { gate: true, ..opener(&fixture) }), None);
-    assert_eq!(resume(Opener { resumable: false, ..opener(&fixture) }), None);
-    let command = picking(&fixture).resume_command().expect("the picker resumes");
-    assert_eq!(command.argv.get(1..3), Some(&["review".to_owned(), "--pick".to_owned()][..]));
 }
 
 #[test]

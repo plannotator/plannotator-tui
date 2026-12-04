@@ -649,9 +649,13 @@ What resumes:
 
 - `plannotator-tui <file|folder>`, and the Rex, Herdr and hc pane launchers, resume as
   `[exe, <absolute path>]`. Notes persist in the data folder. The path alone restores the work.
-- A code review that is not gated resumes as `[exe, review, <scope flags>, <repo root>]` for the
-  scope on screen, or `--pick` while the picker is alone. It is reported again when the scope
-  changes. No flag names a range, so opening one clears the record.
+- A code review that is not gated, run as `plannotator-tui review`, resumes as the command that
+  launched it, with its folder made absolute. Rex reruns a record only when its flags match the
+  ones the process started with, so a scope picked after launch is never reported. The pane
+  launchers' code review (`pane review`) doesn't report, since its argv names pre-restart panes.
+
+`exe` is the bare `plannotator-tui` when `PATH` finds this same binary by that name, and the full
+path otherwise. A Rex trust rule names a program, and a path would tie the rule to one install.
 
 What does not, and why:
 

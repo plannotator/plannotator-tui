@@ -95,3 +95,22 @@ fn only_a_clean_end_clears_and_only_after_a_report() {
     assert!(reporter.ended().is_some_and(|s| is_clear(&s)));
     assert_eq!(reporter.ended(), None);
 }
+
+#[cfg(unix)]
+#[test]
+fn the_program_is_named_bare_only_when_path_finds_this_same_binary() {
+    let root = std::env::temp_dir().join(format!("plannotator-resume-bare-{}", std::process::id()));
+    let (bin, other) = (root.join("bin"), root.join("other"));
+    for dir in [&bin, &other] {
+        std::fs::create_dir_all(dir).unwrap_or_default();
+        crate::test_support::write_script(&dir.join("plannotator-tui"), "#!/bin/sh\n");
+    }
+    let exe = bin.join("plannotator-tui");
+    let path = |dirs: &[&PathBuf]| std::env::join_paths(dirs).unwrap_or_default();
+    assert_eq!(bare_name(&exe, Some(&path(&[&bin]))), Some("plannotator-tui".to_owned()));
+    // PATH finds another copy first, or none at all: only the full path starts this one.
+    assert_eq!(bare_name(&exe, Some(&path(&[&other, &bin]))), None);
+    assert_eq!(bare_name(&exe, Some(&path(&[&root]))), None);
+    assert_eq!(bare_name(&exe, None), None);
+    let _ = std::fs::remove_dir_all(root);
+}
