@@ -57,7 +57,7 @@ mod post;
 mod post_view;
 mod program_status;
 mod rail;
-mod resume;
+pub(crate) mod resume;
 pub(crate) mod scope;
 mod send;
 pub(crate) mod settings;

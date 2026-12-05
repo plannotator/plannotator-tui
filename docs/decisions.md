@@ -649,14 +649,22 @@ What resumes:
 
 - `plannotator-tui <file|folder>`, and the Rex, Herdr and hc pane launchers, resume as
   `[exe, <absolute path>]`. Notes persist in the data folder. The path alone restores the work.
-- A code review that is not gated, run as `plannotator-tui review`, resumes as the command that
-  launched it, with only its folder argument made absolute, so a trust rule names the command
-  the person typed. A scope picked after launch is never reported. (Rex reads the command line
-  the process started with only for a rule that has `flags`.) The pane launchers' code review
-  (`pane review`) doesn't report, since its argv names pre-restart panes.
+- A code review that is not gated, run as `plannotator-tui review`, resumes as it was launched,
+  rebuilt from its parsed arguments as `[exe, review, <absolute folder>, <scope flags>]`
+  (`review/resume.rs`). Rex matches a rule with `flags` only when the flags follow the rule's
+  words, and refuses a record whose flags differ from the command line the process started with.
+  The flags therefore go last, and a scope picked after launch is never reported. A pull request
+  given without `--pr` (`12`, `#12`, a link) doesn't report, since `--pr` would be a flag the
+  process did not start with. The pane launchers' code review (`pane review`) doesn't report,
+  since its argv names pre-restart panes.
 
 `exe` is the bare `plannotator-tui` when `PATH` finds this same binary by that name, and the full
 path otherwise. A Rex trust rule names a program, and a path would tie the rule to one install.
+
+Rex Annotate's `setup{}` (`src/rex/annotate.lua`) adds the trust rules, by the bare name and by
+the path `rex install` wrote, after the actions and inside `pcall`, so a Rex that rejects a rule
+still loads the actions and keys. `setup{ resume = false }` leaves them out. A test fails when
+the rule's flag list and `scope_flags` in `review/resume.rs` disagree.
 
 What does not, and why:
 

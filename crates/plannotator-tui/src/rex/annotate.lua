@@ -16,6 +16,8 @@
 --                                   given here to any action takes it from a default. A key
 --                                   you rex.bind yourself wins when it comes after setup{}.
 --   bin = "/path/to/plannotator-tui"
+--   resume = false                  don't let Rex reopen reviews after a restart; by default
+--                                   setup trusts plannotator-tui reviews under your home folder
 
 local M = {}
 
@@ -76,6 +78,29 @@ local function launch(bin, placement, review, ctx)
   end
 end
 
+-- The scope flags a code review reports after its folder, which Rex keeps when it reruns one.
+M.review_flags = {
+  ["--pick"] = "keep", ["--staged"] = "keep", ["--unstaged"] = "keep",
+  ["--base"] = { "keep", values = 1 }, ["--commit"] = { "keep", values = 1 }, ["--pr"] = { "keep", values = 1 },
+}
+
+-- Rex reruns a review after a restart only when a rule trusts the command it reported. A review
+-- names its program bare when PATH finds it by that name, and by its path otherwise.
+function M.trust_reviews(bin)
+  -- A Rex without Program Resume has neither; the actions and keys still load.
+  if rex.set == nil or rex.match == nil then return end
+  local programs = { "plannotator-tui" }
+  if bin ~= "plannotator-tui" then programs[2] = bin end
+  for i, program in ipairs(programs) do
+    local suffix = i == 1 and "" or "-path"
+    rex.set("resume.trust.plannotator-annotate" .. suffix, { command = { program, rex.match.under("~") } })
+    rex.set("resume.trust.plannotator-annotate-review" .. suffix, {
+      command = { program, "review", rex.match.under("~") },
+      flags = M.review_flags,
+    })
+  end
+end
+
 function M.setup(opts)
   opts = opts or {}
   local bin = opts.bin or M.bin
@@ -93,6 +118,9 @@ function M.setup(opts)
       run = function(ctx) launch(bin, placement, review, ctx) end,
     }
   end
+
+  -- After the actions, and guarded: a Rex that rejects a rule still gets the actions and keys.
+  if opts.resume ~= false then pcall(M.trust_reviews, bin) end
 
   if opts.keys == false then return end
   local mine = opts.keys or {}
