@@ -963,18 +963,46 @@ the deliver command, inherits the terminal's token.
 
 Rex reruns only a command a trust rule in `~/.config/rex/init.lua` names. The command starts with
 `plannotator-tui` when `PATH` finds this binary by that name, and with its full path otherwise.
-These rules trust a document review and the change picker anywhere under your home folder:
+Rex compares the command word by word, and a rule trusts nothing after its last word, so each way
+you start a review needs its own rule. These rules trust a document review, a code review and the
+change picker, run inside a repository or given its folder, anywhere under your home folder:
 
 ```lua
+-- plannotator-tui ~/notes/plan.md
 rex.set("resume.trust.plannotator-tui", {
   command = { "plannotator-tui", rex.match.under("~") },
 })
+-- plannotator-tui review, inside a repository
+rex.set("resume.trust.plannotator-tui-review", {
+  command = { "plannotator-tui", "review" },
+  dir = "~",
+})
+-- plannotator-tui review --pick, inside a repository
 rex.set("resume.trust.plannotator-tui-pick", {
+  command = { "plannotator-tui", "review", "--pick" },
+  dir = "~",
+})
+-- plannotator-tui review ~/code/app
+rex.set("resume.trust.plannotator-tui-review-folder", {
+  command = { "plannotator-tui", "review", rex.match.under("~") },
+})
+-- plannotator-tui review --pick ~/code/app
+rex.set("resume.trust.plannotator-tui-pick-folder", {
   command = { "plannotator-tui", "review", "--pick", rex.match.under("~") },
 })
 ```
 
-A code review launched with other scope flags needs a rule that names them the same way.
+A code review started with a scope flag needs a rule that names it the same way. For
+`plannotator-tui review --base main ~/code/app`:
+
+```lua
+rex.set("resume.trust.plannotator-tui-base-folder", {
+  command = { "plannotator-tui", "review", "--base", rex.match.name, rex.match.under("~") },
+})
+```
+
+To see what Rex would rerun in a pane, and why it would not, run
+`rex block call -b "$REX_BLOCK" program_resume_records` there.
 
 Everything goes through the Rex server, so the app's Remote Control setting can stay off.
 
