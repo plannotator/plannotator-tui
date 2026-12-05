@@ -675,9 +675,13 @@ clears on drop.
 A report goes out when the command changes, and again after the editor gives the terminal back,
 since the editor may have reported over it.
 
-The editor and the deliver command run without `OSC7577_TOKEN`. A program the person runs in the
-foreground, such as `nvim`, reports resume itself, and it must not do that as this review. Other
-non-interactive children (`git`, `gh`, `rex`, `herdr`) still inherit the token for now.
+No child inherits `OSC7577_TOKEN`, as the spec asks of a program that reports. A program the
+person runs in the foreground, such as `nvim`, reports resume itself, and it must not do that as
+this review. Every program the app starts, the editor and the deliver command as well as `git`,
+`gh`, `rex` and `herdr`, is made by one function that removes the variable
+(`plannotator_tui_review::children::command`). Removing it from the process environment at
+startup would cover every child at once, but `std::env::remove_var` is `unsafe` in Rust 2024,
+and the workspace forbids `unsafe`.
 
 Out of scope: scroll and cursor position, resuming `last`, and carrying the delivery target
 across a restart. After a restart Send falls back to the deliver command, then the clipboard,

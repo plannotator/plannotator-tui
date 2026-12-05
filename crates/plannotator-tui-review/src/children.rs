@@ -27,6 +27,18 @@ use std::time::{Duration, Instant};
 
 use crate::error::{Error, Result};
 
+/// The variable a terminal sets to let the app report how to resume it (OSC 7577). A child
+/// must not report as the app, so none inherits it ([`command`]).
+pub const RESUME_TOKEN_VAR: &str = "OSC7577_TOKEN";
+
+/// A command for `program` that runs without [`RESUME_TOKEN_VAR`]. Every child the app starts
+/// is made here.
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.env_remove(RESUME_TOKEN_VAR);
+    cmd
+}
+
 /// Stops the git commands run under it ([`Stop::run`]): the one running is killed, and the
 /// next ones fail with [`Error::Stopped`] without starting.
 #[derive(Debug, Clone, Default)]
@@ -377,7 +389,7 @@ fn reap_quietly(id: u64) -> Option<ExitStatus> {
 fn waits_on_terminal(group: u32) -> bool {
     #[cfg(unix)]
     {
-        let Ok(out) = Command::new("ps")
+        let Ok(out) = command("ps")
             .args(["-A", "-o", "pgid=,stat="])
             .stdin(Stdio::null())
             .stderr(Stdio::null())
@@ -477,6 +489,12 @@ mod tests {
         let mut cmd = Command::new("/bin/sh");
         cmd.args(["-c", script]);
         cmd
+    }
+
+    #[test]
+    fn a_child_runs_without_the_resume_token() {
+        let cmd = command("git");
+        assert!(cmd.get_envs().any(|env| env == (std::ffi::OsStr::new(RESUME_TOKEN_VAR), None)));
     }
 
     /// `<pid> <process group> <GIT_TERMINAL_PROMPT or unset> <read or eof>`.

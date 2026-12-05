@@ -958,8 +958,8 @@ Protocol](https://www.superlogical.com/rex/docs/build/program-resume) (OSC 7577)
 restarts brings the review back in the same pane. A file or folder review reopens on its path, and
 a code review as it was launched, with its folder made absolute. Reviews run with `--gate`, `--json` or `--result-file`, and
 reviews Pi drives, don't report: their caller is gone after a restart, and Pi resumes itself. Quitting clears the
-record, and a hang-up or crash keeps it. The editor and the deliver command run without the
-terminal's token.
+record, and a hang-up or crash keeps it. No program the review starts, such as the editor or
+the deliver command, inherits the terminal's token.
 
 Rex reruns only a command a trust rule in `~/.config/rex/init.lua` names. The command starts with
 `plannotator-tui` when `PATH` finds this binary by that name, and with its full path otherwise.

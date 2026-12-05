@@ -13,7 +13,7 @@ use crate::error::{Error, Result};
 
 /// A git command rooted at `dir`.
 pub(crate) fn command(dir: &Path) -> Command {
-    let mut cmd = Command::new("git");
+    let mut cmd = crate::children::command("git");
     cmd.arg("--no-optional-locks").args(["-c", "core.quotePath=false"]).arg("-C").arg(dir);
     cmd.stdin(Stdio::null());
     cmd

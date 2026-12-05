@@ -6,7 +6,6 @@
 //! unknown: the review may exist ([`PostError::Uncertain`]).
 
 use std::fmt;
-use std::process::Command;
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -118,7 +117,7 @@ impl Gh {
         request: &ReviewRequest,
     ) -> Result<PostedReview, PostError> {
         let json = serde_json::to_vec(request).map_err(|e| PostError::Other { detail: e.to_string() })?;
-        let mut cmd = Command::new(self.program());
+        let mut cmd = crate::children::command(self.program());
         cmd.arg("api");
         if !repo.host.eq_ignore_ascii_case("github.com") {
             cmd.args(["--hostname", &repo.host]);

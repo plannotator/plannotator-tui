@@ -12,9 +12,13 @@ use std::path::PathBuf;
 
 use sha2::Digest as _;
 
-/// The variable the terminal sets to turn reporting on. Programs this one starts in the
-/// foreground run without it, so they cannot report as this one.
-pub(crate) const TOKEN_VAR: &str = "OSC7577_TOKEN";
+/// The variable the terminal sets to turn reporting on. No program this one starts inherits
+/// it ([`child`]), so none can report as this one.
+pub(crate) use plannotator_tui_review::children::RESUME_TOKEN_VAR as TOKEN_VAR;
+
+/// A command for a child process, run without [`TOKEN_VAR`]. Every program this one starts is
+/// made with it; the review crate makes git and gh with the same function.
+pub(crate) use plannotator_tui_review::children::command as child;
 
 /// The longest whole sequence a terminal must accept; a longer one is ignored.
 const SEQUENCE_MAX: usize = 2048;

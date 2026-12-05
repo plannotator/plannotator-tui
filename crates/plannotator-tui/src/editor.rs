@@ -79,8 +79,8 @@ pub(crate) fn argv(request: &EditorRequest) -> Option<Vec<String>> {
 pub(crate) fn command(request: &EditorRequest) -> Option<Command> {
     let words = argv(request)?;
     let (program, args) = words.split_first()?;
-    let mut command = Command::new(program);
-    command.args(args).env_remove(crate::program_resume::TOKEN_VAR);
+    let mut command = crate::program_resume::child(program);
+    command.args(args);
     Some(command)
 }
 

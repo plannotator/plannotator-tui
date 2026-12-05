@@ -2,7 +2,6 @@
 //! newest already open behind it.
 
 #[cfg(unix)]
-use std::process::Command;
 use std::sync::OnceLock;
 
 use anyhow::Result;
@@ -231,7 +230,7 @@ pub(super) fn local_offset_minutes() -> i32 {
     *OFFSET.get_or_init(|| {
         #[cfg(unix)]
         {
-            let Ok(output) = Command::new("date").arg("+%z").output() else { return 0 };
+            let Ok(output) = crate::program_resume::child("date").arg("+%z").output() else { return 0 };
             let Ok(text) = String::from_utf8(output.stdout) else { return 0 };
             parse_utc_offset(text.trim()).unwrap_or(0)
         }

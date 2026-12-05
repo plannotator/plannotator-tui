@@ -6,7 +6,7 @@
 //! no Herdr agents at all, so the picker still offers the rest.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -96,7 +96,7 @@ impl HerdrAgents {
     }
 
     fn read(&self, args: &[&str]) -> Option<Value> {
-        let output = Command::new(&self.bin)
+        let output = crate::program_resume::child(&self.bin)
             .args(args)
             .stdin(Stdio::null())
             .stderr(Stdio::null())

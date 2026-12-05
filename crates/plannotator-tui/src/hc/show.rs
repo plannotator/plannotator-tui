@@ -3,7 +3,7 @@
 //! pure.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -47,7 +47,7 @@ enum Try {
 }
 
 fn show(bin: &Path, args: &[String]) -> Try {
-    let output = Command::new(bin).args(args).stdin(Stdio::null()).output();
+    let output = crate::program_resume::child(bin).args(args).stdin(Stdio::null()).output();
     match output {
         Ok(output) if output.status.success() => Try::Shown,
         Ok(output) => {
