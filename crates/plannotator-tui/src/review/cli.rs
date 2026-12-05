@@ -51,10 +51,17 @@ impl Target {
 
 impl ReviewArgs {
     pub(crate) fn parse(args: &[String]) -> Result<Self> {
+        Self::parse_with_folder(args).map(|(parsed, _)| parsed)
+    }
+
+    /// [`Self::parse`], and where in `args` the folder is: a flag's value can be the same
+    /// text, as in `--base main main`.
+    pub(super) fn parse_with_folder(args: &[String]) -> Result<(Self, Option<usize>)> {
         let mut request = None;
         let mut dir = None;
+        let mut folder = None;
         let mut gate = false;
-        let mut rest = args.iter();
+        let mut rest = args.iter().enumerate();
         let set = |next: Target, request: &mut Option<Target>| {
             match (&*request, &next) {
                 (None, _) => {}
@@ -75,24 +82,32 @@ impl ReviewArgs {
             Ok(())
         };
         let review = |request: Request| Target::Review(request);
-        while let Some(arg) = rest.next() {
+        while let Some((at, arg)) = rest.next() {
             match arg.as_str() {
                 "--staged" => set(review(Request::Staged), &mut request)?,
                 "--unstaged" => set(review(Request::Unstaged), &mut request)?,
                 "--pick" => set(Target::Pick, &mut request)?,
                 "--gate" => gate = true,
                 "--base" => {
-                    let base = rest.next().filter(|v| !v.starts_with("--")).context("--base needs a ref")?;
+                    let base = rest
+                        .next()
+                        .map(|(_, v)| v)
+                        .filter(|v| !v.starts_with("--"))
+                        .context("--base needs a ref")?;
                     set(review(Request::Branch { base: Some(base.clone()) }), &mut request)?;
                 }
                 "--commit" => {
-                    let rev =
-                        rest.next().filter(|v| !v.starts_with("--")).context("--commit needs a commit")?;
+                    let rev = rest
+                        .next()
+                        .map(|(_, v)| v)
+                        .filter(|v| !v.starts_with("--"))
+                        .context("--commit needs a commit")?;
                     set(review(Request::Commit { rev: rev.clone() }), &mut request)?;
                 }
                 "--pr" => {
                     let pr = rest
                         .next()
+                        .map(|(_, v)| v)
                         .filter(|v| !v.starts_with("--"))
                         .context("--pr needs a PR link or number")?;
                     anyhow::ensure!(
@@ -107,20 +122,23 @@ impl ReviewArgs {
                 pr if PrSpec::parse(pr).is_some() => {
                     set(review(Request::PullRequest { pr: pr.to_owned() }), &mut request)?;
                 }
-                path if dir.is_none() => dir = Some(PathBuf::from(path)),
+                path if dir.is_none() => {
+                    dir = Some(PathBuf::from(path));
+                    folder = Some(at);
+                }
                 extra => anyhow::bail!("unexpected argument {extra:?}\n{}", crate::cli::USAGE),
             }
         }
         let target = request.unwrap_or(Target::Review(Request::Uncommitted { base: None }));
-        Ok(Self { target, dir, gate })
+        Ok((Self { target, dir, gate }, folder))
     }
 }
 
 /// Capture the diff first, so a folder that is no repository or has no changes fails
 /// before the screen is taken; then run the review until it quits.
 pub(crate) fn run(args: &[String]) -> Result<()> {
-    let parsed = ReviewArgs::parse(args)?;
-    let resume = super::resume::launch_command(args, &parsed, |key| std::env::var(key).ok());
+    let (parsed, folder) = ReviewArgs::parse_with_folder(args)?;
+    let resume = super::resume::launch_command(args, &parsed, folder, |key| std::env::var(key).ok());
     open(parsed, resume.as_ref())
 }
 
