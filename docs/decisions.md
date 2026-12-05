@@ -642,17 +642,18 @@ A terminal that restarts loses the review in its panes. Rex's Program Resume Pro
 <https://www.superlogical.com/rex/docs/build/program-resume>) lets a program tell its terminal
 the command that reopens the screen, and Rex reruns it in the same pane
 (`crates/plannotator-tui/src/program_resume.rs`). The terminal turns reporting on by putting
-`OSC7577_TOKEN` in the program's environment. Each report is signed with it. Without it nothing is
-sent, and a terminal that does not know the sequence ignores it.
+`OSC7577_TOKEN` in the program's environment. Each report is signed with it. Without it no
+command is built and nothing is sent. A terminal that does not know the sequence ignores it.
 
 What resumes:
 
 - `plannotator-tui <file|folder>`, and the Rex, Herdr and hc pane launchers, resume as
   `[exe, <absolute path>]`. Notes persist in the data folder. The path alone restores the work.
 - A code review that is not gated, run as `plannotator-tui review`, resumes as the command that
-  launched it, with its folder made absolute. Rex reruns a record only when its flags match the
-  ones the process started with, so a scope picked after launch is never reported. The pane
-  launchers' code review (`pane review`) doesn't report, since its argv names pre-restart panes.
+  launched it, with only its folder argument made absolute, so a trust rule names the command
+  the person typed. A scope picked after launch is never reported. (Rex reads the command line
+  the process started with only for a rule that has `flags`.) The pane launchers' code review
+  (`pane review`) doesn't report, since its argv names pre-restart panes.
 
 `exe` is the bare `plannotator-tui` when `PATH` finds this same binary by that name, and the full
 path otherwise. A Rex trust rule names a program, and a path would tie the rule to one install.

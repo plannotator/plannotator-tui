@@ -598,9 +598,11 @@ pub(crate) fn interactive(path: &PathBuf) -> Result<()> {
     })
 }
 
-/// The command that reopens `path`, whose notes persist in the data folder. `None` under
-/// Pi, which resumes itself and would not find a review it did not start.
+/// The command that reopens `path`, whose notes persist in the data folder. `None` without a
+/// terminal to tell, and under Pi, which resumes itself and would not find a review it did
+/// not start.
 fn resume_document(path: &Path, env: impl Fn(&str) -> Option<String>) -> Option<program_resume::Command> {
+    program_resume::Token::from_lookup(&env)?;
     if crate::pi::target::PiSession::from_lookup(&env, &crate::pi::root()).is_some() {
         return None;
     }
@@ -936,12 +938,17 @@ mod tests {
     }
 
     #[test]
-    fn a_document_review_resumes_on_its_absolute_path_except_under_pi() {
-        let resume = resume_document(std::path::Path::new("notes/a.md"), |_| None).expect("a command");
+    fn a_document_review_resumes_on_its_absolute_path_except_under_pi_or_without_a_token() {
+        let rex = |key: &str| (key == "OSC7577_TOKEN").then(|| "a".repeat(22));
+        let resume = resume_document(std::path::Path::new("notes/a.md"), rex).expect("a command");
         let path = std::env::current_dir().expect("cwd").join("notes/a.md");
         assert_eq!(resume.argv.get(1).map(std::path::PathBuf::from), Some(path));
-        let pi = |key: &str| (key == "PLANNOTATOR_TUI_PI_PID").then(|| "1".to_owned());
+        let pi = |key: &str| match key {
+            "PLANNOTATOR_TUI_PI_PID" => Some("1".to_owned()),
+            _ => rex(key),
+        };
         assert_eq!(resume_document(std::path::Path::new("/a.md"), pi), None);
+        assert_eq!(resume_document(std::path::Path::new("/a.md"), |_| None), None);
     }
 
     #[test]
