@@ -94,6 +94,11 @@ fn only_a_clean_end_clears_and_only_after_a_report() {
     let _ = reporter.report(Some(&command(&["nvim"], None)));
     assert!(reporter.ended().is_some_and(|s| is_clear(&s)));
     assert_eq!(reporter.ended(), None);
+    // A command the terminal would refuse goes out as the clear, which leaves nothing to clear.
+    let mut refused = Reporter::with_token(Some(token()));
+    let _ = refused.report(Some(&command(&["nvim"], None)));
+    assert!(refused.report(Some(&command(&["nvim", "a\nb"], None))).is_some_and(|s| is_clear(&s)));
+    assert_eq!(refused.ended(), None);
 }
 
 #[cfg(unix)]

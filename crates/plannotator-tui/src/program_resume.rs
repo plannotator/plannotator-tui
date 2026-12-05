@@ -105,17 +105,20 @@ fn has_control(s: &str) -> bool {
 /// The whole OSC 7577 report, terminated by ST: `report`, or the clear when it is `None`
 /// or a command the terminal would refuse, so a stale record never outlives it.
 pub(crate) fn sequence(report: Option<&Command>, pid: u32, time: u64, token: &Token) -> String {
-    let head = format!("pid={pid}:time={time}");
-    let signed = |pairs: &str| {
-        let body = format!("{head}:{pairs}");
-        let mac = mac(&body, token);
-        format!("\x1b]7577;{body}:mac={mac}\x1b\\")
-    };
-    let clear = || signed("clear=1");
-    match report.and_then(Command::pairs) {
-        Some(pairs) => Some(signed(&pairs)).filter(|s| s.len() <= SEQUENCE_MAX).unwrap_or_else(clear),
-        None => clear(),
-    }
+    report
+        .and_then(|command| report_sequence(command, pid, time, token))
+        .unwrap_or_else(|| signed(pid, time, "clear=1", token))
+}
+
+/// The report of `command`, or `None` when the terminal would refuse it.
+fn report_sequence(command: &Command, pid: u32, time: u64, token: &Token) -> Option<String> {
+    Some(signed(pid, time, &command.pairs()?, token)).filter(|s| s.len() <= SEQUENCE_MAX)
+}
+
+fn signed(pid: u32, time: u64, pairs: &str, token: &Token) -> String {
+    let body = format!("pid={pid}:time={time}:{pairs}");
+    let mac = mac(&body, token);
+    format!("\x1b]7577;{body}:mac={mac}\x1b\\")
 }
 
 /// Lowercase hex of `sha256(body + ":" + token)`.
@@ -181,8 +184,11 @@ impl Reporter {
         let token = self.token.as_ref()?;
         let time =
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let sequence = sequence(command, std::process::id(), time, token);
-        self.sent = command.is_some();
+        let pid = std::process::id();
+        let report = command.and_then(|command| report_sequence(command, pid, time, token));
+        // A command the terminal would refuse goes out as the clear, and leaves nothing to clear.
+        self.sent = report.is_some();
+        let sequence = report.unwrap_or_else(|| sequence(None, pid, time, token));
         write(&sequence);
         Some(sequence)
     }
