@@ -4,7 +4,6 @@
 //! then handed to the pure functions in `plannotator_tui_schema::datadir`.
 
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
 
 /// The path a document is keyed by: absolute and lexically normalized (`.` and `..`
 /// folded), symlinks left alone — the same rule as Node's `path.resolve`, which is what
@@ -37,7 +36,7 @@ pub(crate) fn data_dir() -> PathBuf {
 /// Plannotator's project name for a folder: the enclosing git repo's name, else the
 /// folder's own name.
 pub(crate) fn project_name(folder: &Path) -> String {
-    let toplevel = Command::new("git")
+    let toplevel = crate::program_resume::child("git")
         .args(["-C", &folder.to_string_lossy(), "rev-parse", "--show-toplevel"])
         .output()
         .ok()

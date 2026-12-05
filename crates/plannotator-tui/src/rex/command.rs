@@ -2,7 +2,7 @@
 
 use std::io::Write as _;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -64,7 +64,10 @@ fn parent_exe() -> Option<PathBuf> {
         return Some(exe);
     }
     // macOS has no /proc; `ps` prints the full path of the executable.
-    let output = Command::new("/bin/ps").args(["-o", "comm=", "-p", &ppid.to_string()]).output().ok()?;
+    let output = crate::program_resume::child("/bin/ps")
+        .args(["-o", "comm=", "-p", &ppid.to_string()])
+        .output()
+        .ok()?;
     let path = String::from_utf8(output.stdout).ok()?;
     let path = path.trim();
     (output.status.success() && path.starts_with('/')).then(|| PathBuf::from(path))
@@ -112,7 +115,7 @@ impl Rex {
 
     /// Run `rex ARGS -s SESSION`, writing `stdin` to it when given. Returns stdout.
     pub(crate) fn run(&self, args: &[&str], stdin: Option<&str>) -> Result<String, RexError> {
-        let mut child = Command::new(&self.bin)
+        let mut child = crate::program_resume::child(&self.bin)
             .args(args)
             .args(["-s", &self.session])
             .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })

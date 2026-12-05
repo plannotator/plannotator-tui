@@ -12,7 +12,7 @@ pub(crate) mod command;
 
 use std::io::Write as _;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// Why a send did not land. The app reacts differently to each.
 #[derive(Debug)]
@@ -205,7 +205,7 @@ impl Delivery for HerdrAgent {
     }
 
     fn deliver(&self, feedback: &str) -> Result<(), DeliveryError> {
-        let output = Command::new(&self.bin)
+        let output = crate::program_resume::child(&self.bin)
             .args(["agent", "prompt", &self.pane, feedback])
             .stdin(Stdio::null())
             .output()
@@ -338,7 +338,7 @@ mod tests {
         std::fs::create_dir_all(&root).expect("temp root");
         let fake = root.join("fake herdr.exe");
         let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/support/fake-herdr.rs");
-        let output = Command::new("rustc")
+        let output = std::process::Command::new("rustc")
             .arg("--edition=2024")
             .arg(source)
             .arg("-o")

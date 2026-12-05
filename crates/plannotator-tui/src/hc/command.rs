@@ -1,7 +1,7 @@
 //! The `hc` binary: herdr-core's CLI.
 
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use anyhow::Result;
 use serde_json::Value;
@@ -56,16 +56,22 @@ impl Hc {
 
     /// Run `hc ARGS` and return its stdout.
     pub(crate) fn run<S: AsRef<std::ffi::OsStr>>(&self, args: &[S]) -> Result<String, HcError> {
-        let output = Command::new(&self.bin).args(args).stdin(Stdio::null()).output().map_err(|err| {
-            match err.kind() {
-                // Text travels as one argument; the OS caps its size.
-                std::io::ErrorKind::ArgumentListTooLong => {
-                    let bytes: usize = args.iter().map(|a| a.as_ref().len()).sum();
-                    HcError::TooLong(format!("{} KiB is too much text for one hc call", bytes.div_ceil(1024)))
-                }
-                _ => HcError::Gone(format!("cannot run {}: {err}", self.bin.display())),
-            }
-        })?;
+        let output =
+            crate::program_resume::child(&self.bin).args(args).stdin(Stdio::null()).output().map_err(
+                |err| {
+                    match err.kind() {
+                        // Text travels as one argument; the OS caps its size.
+                        std::io::ErrorKind::ArgumentListTooLong => {
+                            let bytes: usize = args.iter().map(|a| a.as_ref().len()).sum();
+                            HcError::TooLong(format!(
+                                "{} KiB is too much text for one hc call",
+                                bytes.div_ceil(1024)
+                            ))
+                        }
+                        _ => HcError::Gone(format!("cannot run {}: {err}", self.bin.display())),
+                    }
+                },
+            )?;
         if output.status.success() {
             return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
         }

@@ -3,7 +3,6 @@
 //! and agents (the skill). `plan` and `argv` are pure; only `run` touches a process.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{Context, Result};
 use plannotator_tui_hosts::Host;
@@ -407,7 +406,7 @@ pub(crate) fn argv(launch: &Launch) -> Vec<String> {
 
 /// `herdr pane process-info --pane <pane>`, raw JSON.
 pub(crate) fn process_info(env: &HerdrEnv, pane: &str) -> Result<String> {
-    let output = Command::new(&env.bin)
+    let output = crate::program_resume::child(&env.bin)
         .args(["pane", "process-info", "--pane", pane])
         .output()
         .with_context(|| format!("running {} pane process-info", env.bin.display()))?;
@@ -419,7 +418,7 @@ pub(crate) fn process_info(env: &HerdrEnv, pane: &str) -> Result<String> {
 
 /// `herdr agent get <pane>`, raw JSON; `None` when the pane has no agent Herdr can describe.
 pub(crate) fn agent_get(env: &HerdrEnv, pane: &str) -> Option<String> {
-    let output = Command::new(&env.bin).args(["agent", "get", pane]).output().ok()?;
+    let output = crate::program_resume::child(&env.bin).args(["agent", "get", pane]).output().ok()?;
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
@@ -428,7 +427,7 @@ pub(crate) fn run(env: &HerdrEnv, launch: &Launch) -> Result<()> {
     if !env.in_herdr {
         anyhow::bail!("not inside Herdr (HERDR_ENV is not set)");
     }
-    let status = Command::new(&env.bin)
+    let status = crate::program_resume::child(&env.bin)
         .args(argv(launch))
         .status()
         .with_context(|| format!("running {}", env.bin.display()))?;

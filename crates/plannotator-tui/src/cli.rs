@@ -27,6 +27,7 @@ use crate::gate::{self, Decision, GateError, ReviewArgs};
 use crate::hc::agent::HcAgent;
 use crate::herdr::context::HerdrEnv;
 use crate::layout::DocLayout;
+use crate::program_resume;
 use crate::program_status::{Reporter, Status};
 use crate::rex::agent::RexAgent;
 
@@ -589,7 +590,24 @@ pub(crate) fn gated_pane(path: &PathBuf, result_file: Option<&Path>) -> Result<(
 }
 
 pub(crate) fn interactive(path: &PathBuf) -> Result<()> {
-    run_ui(|width| open_app(path, width, true))
+    let resume = resume_document(path, |key| std::env::var(key).ok());
+    run_ui(|width| {
+        let mut app = open_app(path, width, true)?;
+        app.resume = resume;
+        Ok(app)
+    })
+}
+
+/// The command that reopens `path`, whose notes persist in the data folder. `None` without a
+/// terminal to tell, and under Pi, which resumes itself and would not find a review it did
+/// not start.
+fn resume_document(path: &Path, env: impl Fn(&str) -> Option<String>) -> Option<program_resume::Command> {
+    program_resume::Token::from_lookup(&env)?;
+    if crate::pi::target::PiSession::from_lookup(&env, &crate::pi::root()).is_some() {
+        return None;
+    }
+    let path = crate::workspace_paths::absolute(path).into_os_string().into_string().ok()?;
+    program_resume::Command::this_program([path])
 }
 
 /// Own the terminal for one app: `build` gets the document width the screen allows.
@@ -733,9 +751,13 @@ fn run_editor(
 /// reports the failure.
 fn event_loop(terminal: &mut ratatui::DefaultTerminal, mut app: App) -> Result<Option<Decision>> {
     let mut status = Reporter::default();
-    let decision = run_events(terminal, &mut app, &mut status);
-    if let Err(err) = &decision {
-        status.report(Status::Error(format!("{err}")));
+    let mut resume = program_resume::Reporter::from_env();
+    let decision = run_events(terminal, &mut app, &mut status, &mut resume);
+    match &decision {
+        Err(err) => status.report(Status::Error(format!("{err}"))),
+        // Only the person quitting clears: a hang-up or a signal exits elsewhere, and a
+        // failure lands above, so the terminal can bring the review back after a restart.
+        Ok(_) => drop(resume.ended()),
     }
     decision
 }
@@ -744,14 +766,17 @@ fn run_events(
     terminal: &mut ratatui::DefaultTerminal,
     app: &mut App,
     status: &mut Reporter,
+    resume: &mut program_resume::Reporter,
 ) -> Result<Option<Decision>> {
     app.clipboard = true;
     app.start_pi_link();
     let mut dirty = true;
     while !app.quit {
         status.report(app.program_status());
+        let _ = resume.report(app.resume.as_ref());
         if let Some(request) = app.take_editor_request() {
             let outcome = run_editor(terminal, app.shift_enter, &request)?;
+            resume.regained();
             app.editor_returned(&request, outcome);
             dirty = true;
         }
@@ -904,12 +929,26 @@ fn snapshot(
 #[cfg(test)]
 #[allow(clippy::expect_used, reason = "tests assert by panicking")]
 mod tests {
-    use super::{doc_width, last_options};
+    use super::{doc_width, last_options, resume_document};
     use crate::config::UiConfig;
     use crate::notes_rail::RailStart;
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|&arg| arg.to_owned()).collect()
+    }
+
+    #[test]
+    fn a_document_review_resumes_on_its_absolute_path_except_under_pi_or_without_a_token() {
+        let rex = |key: &str| (key == "OSC7577_TOKEN").then(|| "a".repeat(22));
+        let resume = resume_document(std::path::Path::new("notes/a.md"), rex).expect("a command");
+        let path = std::env::current_dir().expect("cwd").join("notes/a.md");
+        assert_eq!(resume.argv.get(1).map(std::path::PathBuf::from), Some(path));
+        let pi = |key: &str| match key {
+            "PLANNOTATOR_TUI_PI_PID" => Some("1".to_owned()),
+            _ => rex(key),
+        };
+        assert_eq!(resume_document(std::path::Path::new("/a.md"), pi), None);
+        assert_eq!(resume_document(std::path::Path::new("/a.md"), |_| None), None);
     }
 
     #[test]

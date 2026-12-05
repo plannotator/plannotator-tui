@@ -1,7 +1,7 @@
 //! `plannotator-tui herdr terminal`: review a pane's recent terminal output, read through
 //! `herdr pane read`. `crate::terminal` turns the text into the review.
 
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use anyhow::{Context, Result};
 
@@ -12,7 +12,7 @@ use crate::terminal::{DEFAULT_LINES, clean, open, title};
 /// or the pane shows nothing. Unwrapped lines are the program's own lines, so a split that
 /// narrows the pane before the read does not re-break them.
 pub(crate) fn read(env: &HerdrEnv, pane: &str, lines: u32) -> Result<String> {
-    let output = Command::new(&env.bin)
+    let output = crate::program_resume::child(&env.bin)
         .args(["pane", "read", pane, "--source", "recent-unwrapped", "--lines", &lines.to_string()])
         .args(["--format", "text"])
         .stdin(Stdio::null())

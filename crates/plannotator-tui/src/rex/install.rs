@@ -10,7 +10,6 @@
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use anyhow::{Context, Result};
 
@@ -140,7 +139,7 @@ fn check(module: &str) {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let dir = std::env::temp_dir().join(format!("plannotator-tui-rex-check-{}-{nanos}", std::process::id()));
     let result = scratch_config(&dir, module).and_then(|init| {
-        let output = Command::new(&rex)
+        let output = crate::program_resume::child(&rex)
             .args(["--autostart=false", "config", "check"])
             .arg(&init)
             .output()
@@ -245,7 +244,7 @@ mod tests {
              local M = dofile({:?})\nM.setup{setup}\nprint(table.concat(bound, ','))",
             path.display().to_string()
         );
-        let out = Command::new(lua).args(["-e", &script]).output().expect("lua runs");
+        let out = std::process::Command::new(lua).args(["-e", &script]).output().expect("lua runs");
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).trim().to_owned()
     }
@@ -254,9 +253,9 @@ mod tests {
     #[test]
     #[allow(clippy::print_stderr, reason = "a skipped test says why")]
     fn a_key_the_setup_gives_another_action_takes_it_from_the_default_every_time() {
-        let lua = ["lua", "luajit", "lua5.4", "lua5.3", "lua5.1"]
-            .into_iter()
-            .find(|bin| Command::new(bin).arg("-v").output().is_ok_and(|out| out.status.success()));
+        let lua = ["lua", "luajit", "lua5.4", "lua5.3", "lua5.1"].into_iter().find(|bin| {
+            std::process::Command::new(bin).arg("-v").output().is_ok_and(|out| out.status.success())
+        });
         let Some(lua) = lua else {
             eprintln!("no Lua on PATH; skipping");
             return;

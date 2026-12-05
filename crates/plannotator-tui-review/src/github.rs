@@ -213,7 +213,7 @@ impl Gh {
     }
 
     fn view_command(&self, spec: &PrSpec, dir: &Path) -> Command {
-        let mut cmd = Command::new(&self.program);
+        let mut cmd = crate::children::command(&self.program);
         cmd.args(["pr", "view", &spec.arg(), "--json", VIEW_FIELDS])
             .current_dir(dir)
             .env("GH_PROMPT_DISABLED", "1")

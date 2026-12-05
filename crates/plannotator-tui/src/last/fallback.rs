@@ -1,13 +1,10 @@
 //! PID metadata and cwd/mtime discovery after no exact path or id was supplied.
 
-use std::path::{Path, PathBuf};
-#[cfg(unix)]
-use std::process::Command;
-
 use anyhow::{Context, Result, bail};
 #[cfg(unix)]
 use plannotator_tui_hosts::copilot;
 use plannotator_tui_hosts::{Host, Match, Message, antigravity, claude, commandcode, droid, opencode, pi};
+use std::path::{Path, PathBuf};
 
 use super::LastOptions;
 use super::exact;
@@ -191,7 +188,7 @@ fn find_copilot_session(_pid: Option<u32>, _cwd: &Path, _roots: &Roots) -> Resul
 /// Does `pid` still name a Copilot process? Locks outlive sessions and pids get reused.
 #[cfg(unix)]
 fn is_copilot_process(pid: u32) -> bool {
-    Command::new("ps")
+    crate::program_resume::child("ps")
         .args(["-o", "comm=", "-p", &pid.to_string()])
         .output()
         .ok()
@@ -241,7 +238,7 @@ fn process_context(pid: Option<u32>) -> (u32, Vec<(u32, u32)>) {
 /// One POSIX `ps` snapshot; an empty table when it cannot run.
 #[cfg(unix)]
 fn process_table() -> Vec<(u32, u32)> {
-    Command::new("ps")
+    crate::program_resume::child("ps")
         .args(["-eo", "pid=,ppid="])
         .output()
         .ok()

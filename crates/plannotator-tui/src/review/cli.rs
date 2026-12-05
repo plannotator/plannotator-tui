@@ -18,6 +18,7 @@ use plannotator_tui_review::{PrSpec, Repo, Request};
 use ratatui::crossterm::event::{self, Event};
 
 use super::pick::shown::{Opener, Shown, Start};
+use crate::program_resume;
 use crate::program_status::{Reporter, Status};
 
 /// The longest the loop sleeps without work.
@@ -50,10 +51,17 @@ impl Target {
 
 impl ReviewArgs {
     pub(crate) fn parse(args: &[String]) -> Result<Self> {
+        Self::parse_with_folder(args).map(|(parsed, _)| parsed)
+    }
+
+    /// [`Self::parse`], and where in `args` the folder is: a flag's value can be the same
+    /// text, as in `--base main main`.
+    pub(super) fn parse_with_folder(args: &[String]) -> Result<(Self, Option<usize>)> {
         let mut request = None;
         let mut dir = None;
+        let mut folder = None;
         let mut gate = false;
-        let mut rest = args.iter();
+        let mut rest = args.iter().enumerate();
         let set = |next: Target, request: &mut Option<Target>| {
             match (&*request, &next) {
                 (None, _) => {}
@@ -74,24 +82,32 @@ impl ReviewArgs {
             Ok(())
         };
         let review = |request: Request| Target::Review(request);
-        while let Some(arg) = rest.next() {
+        while let Some((at, arg)) = rest.next() {
             match arg.as_str() {
                 "--staged" => set(review(Request::Staged), &mut request)?,
                 "--unstaged" => set(review(Request::Unstaged), &mut request)?,
                 "--pick" => set(Target::Pick, &mut request)?,
                 "--gate" => gate = true,
                 "--base" => {
-                    let base = rest.next().filter(|v| !v.starts_with("--")).context("--base needs a ref")?;
+                    let base = rest
+                        .next()
+                        .map(|(_, v)| v)
+                        .filter(|v| !v.starts_with("--"))
+                        .context("--base needs a ref")?;
                     set(review(Request::Branch { base: Some(base.clone()) }), &mut request)?;
                 }
                 "--commit" => {
-                    let rev =
-                        rest.next().filter(|v| !v.starts_with("--")).context("--commit needs a commit")?;
+                    let rev = rest
+                        .next()
+                        .map(|(_, v)| v)
+                        .filter(|v| !v.starts_with("--"))
+                        .context("--commit needs a commit")?;
                     set(review(Request::Commit { rev: rev.clone() }), &mut request)?;
                 }
                 "--pr" => {
                     let pr = rest
                         .next()
+                        .map(|(_, v)| v)
                         .filter(|v| !v.starts_with("--"))
                         .context("--pr needs a PR link or number")?;
                     anyhow::ensure!(
@@ -106,23 +122,28 @@ impl ReviewArgs {
                 pr if PrSpec::parse(pr).is_some() => {
                     set(review(Request::PullRequest { pr: pr.to_owned() }), &mut request)?;
                 }
-                path if dir.is_none() => dir = Some(PathBuf::from(path)),
+                path if dir.is_none() => {
+                    dir = Some(PathBuf::from(path));
+                    folder = Some(at);
+                }
                 extra => anyhow::bail!("unexpected argument {extra:?}\n{}", crate::cli::USAGE),
             }
         }
         let target = request.unwrap_or(Target::Review(Request::Uncommitted { base: None }));
-        Ok(Self { target, dir, gate })
+        Ok((Self { target, dir, gate }, folder))
     }
 }
 
 /// Capture the diff first, so a folder that is no repository or has no changes fails
 /// before the screen is taken; then run the review until it quits.
 pub(crate) fn run(args: &[String]) -> Result<()> {
-    open(ReviewArgs::parse(args)?)
+    let (parsed, folder) = ReviewArgs::parse_with_folder(args)?;
+    let resume = super::resume::launch_command(args, &parsed, folder, |key| std::env::var(key).ok());
+    open(parsed, resume.as_ref())
 }
 
 /// [`run`] for arguments already parsed: from the command line, or from a Herdr pane.
-pub(super) fn open(args: ReviewArgs) -> Result<()> {
+pub(super) fn open(args: ReviewArgs, resume: Option<&program_resume::Command>) -> Result<()> {
     let dir = match args.dir {
         Some(dir) => crate::workspace_paths::absolute(&dir),
         None => std::env::current_dir().context("current directory")?,
@@ -155,7 +176,7 @@ pub(super) fn open(args: ReviewArgs) -> Result<()> {
         };
         let mut shown = Shown::start(start, opener)?;
         let events = read_events(wake)?;
-        let result = event_loop(terminal, &mut shown, &ready, &events);
+        let result = event_loop(terminal, &mut shown, &ready, &events, resume);
         // Join the viewer's workers either way, and report their failure only when the
         // loop itself did not fail first.
         let closed = shown.close();
@@ -215,11 +236,18 @@ fn event_loop(
     screen: &mut Shown,
     ready: &Receiver<()>,
     events: &Receiver<Event>,
+    command: Option<&program_resume::Command>,
 ) -> Result<()> {
     let mut status = Reporter::default();
+    // The command is the launch command, so it never changes; it goes out before the first frame.
+    let mut resume = program_resume::Reporter::from_env();
+    let _ = resume.report(command);
     let result = run_events(terminal, screen, ready, events, &mut status);
-    if let Err(err) = &result {
-        status.report(Status::Error(format!("{err}")));
+    match &result {
+        Err(err) => status.report(Status::Error(format!("{err}"))),
+        // Only the person quitting clears: a hang-up or a signal exits elsewhere, and a
+        // failure lands above, so the terminal can bring the review back after a restart.
+        Ok(()) => drop(resume.ended()),
     }
     result
 }

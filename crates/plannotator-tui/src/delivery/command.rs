@@ -100,7 +100,7 @@ impl DeliverCommand {
 /// The shell that runs `line`.
 #[cfg(not(windows))]
 fn shell(line: &str) -> Command {
-    let mut command = Command::new("sh");
+    let mut command = crate::program_resume::child("sh");
     command.arg("-c").arg(line);
     command
 }
@@ -110,7 +110,7 @@ fn shell(line: &str) -> Command {
 #[cfg(windows)]
 fn shell(line: &str) -> Command {
     use std::os::windows::process::CommandExt as _;
-    let mut command = Command::new("cmd");
+    let mut command = crate::program_resume::child("cmd");
     command.args(["/S", "/C"]).raw_arg(format!("\"{line}\""));
     command
 }

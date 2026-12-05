@@ -953,6 +953,58 @@ change picker on its own reports nothing. Only a terminal that the review draws 
 gets the report: tmux and Herdr do not pass it on. Terminals that do not know OSC 7501 ignore
 it.
 
+It also tells the terminal how to reopen itself with Rex's [Program Resume
+Protocol](https://www.superlogical.com/rex/docs/build/program-resume) (OSC 7577), so a Rex that
+restarts brings the review back in the same pane. A file or folder review reopens on its path, and
+a code review as it was launched, with its folder made absolute. Reviews run with `--gate`, `--json` or `--result-file`, and
+reviews Pi drives, don't report: their caller is gone after a restart, and Pi resumes itself. Quitting clears the
+record, and a hang-up or crash keeps it. No program the review starts, such as the editor or
+the deliver command, inherits the terminal's token.
+
+Rex reruns only a command a trust rule in `~/.config/rex/init.lua` names. The rules need a Rex with
+`rex.set` and `rex.match` (checked on preview.26; preview.23 has neither). The command starts with
+`plannotator-tui` when `PATH` finds this binary by that name, and with its full path otherwise.
+Rex compares the command word by word, and a rule trusts nothing after its last word, so each way
+you start a review needs its own rule. These rules trust a document review, a code review and the
+change picker, run inside a repository or given its folder, anywhere under your home folder:
+
+```lua
+-- plannotator-tui ~/notes/plan.md
+rex.set("resume.trust.plannotator-tui", {
+  command = { "plannotator-tui", rex.match.under("~") },
+})
+-- plannotator-tui review, inside a repository
+rex.set("resume.trust.plannotator-tui-review", {
+  command = { "plannotator-tui", "review" },
+  dir = "~",
+})
+-- plannotator-tui review --pick, inside a repository
+rex.set("resume.trust.plannotator-tui-pick", {
+  command = { "plannotator-tui", "review", "--pick" },
+  dir = "~",
+})
+-- plannotator-tui review ~/code/app
+rex.set("resume.trust.plannotator-tui-review-folder", {
+  command = { "plannotator-tui", "review", rex.match.under("~") },
+})
+-- plannotator-tui review --pick ~/code/app
+rex.set("resume.trust.plannotator-tui-pick-folder", {
+  command = { "plannotator-tui", "review", "--pick", rex.match.under("~") },
+})
+```
+
+A code review started with a scope flag needs a rule that names it the same way. For
+`plannotator-tui review --base main ~/code/app`:
+
+```lua
+rex.set("resume.trust.plannotator-tui-base-folder", {
+  command = { "plannotator-tui", "review", "--base", rex.match.name, rex.match.under("~") },
+})
+```
+
+To see what Rex would rerun in a pane, and why it would not, run
+`rex block call -b "$REX_BLOCK" program_resume_records` there.
+
 Everything goes through the Rex server, so the app's Remote Control setting can stay off.
 
 ### Launchers

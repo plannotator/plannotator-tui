@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::{Duration, Instant};
 
@@ -40,7 +40,7 @@ fn check_attr(root: &PathBuf, paths: &[String]) -> Option<HashMap<String, bool>>
     if paths.is_empty() {
         return None;
     }
-    let mut child = Command::new("git")
+    let mut child = crate::program_resume::child("git")
         .arg("-C")
         .arg(root)
         .args(["check-attr", "--stdin", "-z", ATTRIBUTE])
