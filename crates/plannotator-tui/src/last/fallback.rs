@@ -1,6 +1,5 @@
 //! PID metadata and cwd/mtime discovery after no exact path or id was supplied.
 
-#[cfg(unix)]
 use anyhow::{Context, Result, bail};
 #[cfg(unix)]
 use plannotator_tui_hosts::copilot;

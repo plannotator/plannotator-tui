@@ -1,7 +1,6 @@
 //! The message picker: which of the agent's recent messages to review. Newest first, the
 //! newest already open behind it.
 
-#[cfg(unix)]
 use std::sync::OnceLock;
 
 use anyhow::Result;

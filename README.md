@@ -961,7 +961,8 @@ reviews Pi drives, don't report: their caller is gone after a restart, and Pi re
 record, and a hang-up or crash keeps it. No program the review starts, such as the editor or
 the deliver command, inherits the terminal's token.
 
-Rex reruns only a command a trust rule in `~/.config/rex/init.lua` names. The command starts with
+Rex reruns only a command a trust rule in `~/.config/rex/init.lua` names. The rules need a Rex with
+`rex.set` and `rex.match` (checked on preview.26; preview.23 has neither). The command starts with
 `plannotator-tui` when `PATH` finds this binary by that name, and with its full path otherwise.
 Rex compares the command word by word, and a rule trusts nothing after its last word, so each way
 you start a review needs its own rule. These rules trust a document review, a code review and the
