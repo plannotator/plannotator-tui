@@ -649,14 +649,30 @@ What resumes:
 
 - `plannotator-tui <file|folder>`, and the Rex, Herdr and hc pane launchers, resume as
   `[exe, <absolute path>]`. Notes persist in the data folder. The path alone restores the work.
-- A code review that is not gated, run as `plannotator-tui review`, resumes as the command that
-  launched it, with only its folder argument made absolute, so a trust rule names the command
-  the person typed. A scope picked after launch is never reported. (Rex reads the command line
-  the process started with only for a rule that has `flags`.) The pane launchers' code review
+- A code review that is not gated, run as `plannotator-tui review`, resumes as it was launched,
+  rebuilt from its parsed arguments as `[exe, review, <absolute folder>, <scope flags>]`
+  (`review/resume.rs`). Seen on Rex preview.26: a report with a flag before the folder matched
+  no rule (`no_rule`), and the same report with the flag after it was trusted, so the flags go
+  last. For a rule with `flags`, the record takes its flags from the command line the process
+  started with, not from the report: a review started with `--staged` that reported no flag
+  came back with `--staged`, and a reported `--pr 12` the process was not started with was
+  dropped. A scope picked after launch is never reported. A pull request given without `--pr`
+  (`12`, `#12`, a link) doesn't report: Rex would drop the `--pr` and bring back
+  `review <folder>`, a review of the uncommitted changes. The pane launchers' code review
   (`pane review`) doesn't report, since its argv names pre-restart panes.
 
 `exe` is the bare `plannotator-tui` when `PATH` finds this same binary by that name, and the full
 path otherwise. A Rex trust rule names a program, and a path would tie the rule to one install.
+
+Rex Annotate's `setup{}` (`src/rex/annotate.lua`) adds the trust rules, by the bare name and by
+the path `rex install` wrote, after the actions and inside `pcall`, so a Rex that rejects a rule
+still loads the actions and keys. `setup{ resume = false }` leaves them out. A test fails when
+the rule's flag list and `scope_flags` in `review/resume.rs` disagree.
+
+The rules are on unless turned off. They only rerun a review of a path under the home folder
+(the home folder itself does not match), which the person had open in that pane, so they are
+narrow, and Rex's built-in `claude` rule trusts more. The six rules the README asked people to
+paste by hand meant nobody got the feature.
 
 What does not, and why:
 

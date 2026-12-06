@@ -61,6 +61,10 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
     } else {
         println!("Add this line to {}, then run `rex config reload`:\n\n  {REQUIRE}\n", init.display());
     }
+    println!(
+        "The module lets Rex reopen plannotator-tui reviews under your home folder after a restart; \
+         setup{{ resume = false }} turns that off."
+    );
     check(&module);
     Ok(())
 }
@@ -229,8 +233,17 @@ mod tests {
         assert_eq!(lua_string("a\nb"), "\"a\\10b\"");
     }
 
+    /// A Lua on PATH to run the module with.
+    #[cfg(unix)]
+    fn lua() -> Option<&'static str> {
+        ["lua", "luajit", "lua5.4", "lua5.3", "lua5.1"].into_iter().find(|bin| {
+            std::process::Command::new(bin).arg("-v").output().is_ok_and(|out| out.status.success())
+        })
+    }
+
     // Unix paths: on Windows `/bin/pt` is not absolute. Rex runs on macOS.
-    /// `setup{}` run by a Lua on PATH against a fake `rex`, the keys it binds in order.
+    /// `setup{}` run by a Lua on PATH against a fake `rex` with no Program Resume, the keys it
+    /// binds in order.
     #[cfg(unix)]
     #[allow(clippy::print_stderr, reason = "a skipped test says why")]
     fn binds(lua: &str, setup: &str) -> String {
@@ -253,10 +266,7 @@ mod tests {
     #[test]
     #[allow(clippy::print_stderr, reason = "a skipped test says why")]
     fn a_key_the_setup_gives_another_action_takes_it_from_the_default_every_time() {
-        let lua = ["lua", "luajit", "lua5.4", "lua5.3", "lua5.1"].into_iter().find(|bin| {
-            std::process::Command::new(bin).arg("-v").output().is_ok_and(|out| out.status.success())
-        });
-        let Some(lua) = lua else {
+        let Some(lua) = lua() else {
             eprintln!("no Lua on PATH; skipping");
             return;
         };
@@ -276,6 +286,68 @@ mod tests {
             format!("{defaults},ctrl+cmd+r=annotate_review,ctrl+cmd+k=annotate_review_pick")
         );
         assert_eq!(binds(lua, "{ keys = false }"), "");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[allow(clippy::print_stderr, reason = "a skipped test says why")]
+    fn setup_trusts_both_reviews_with_the_flags_a_code_review_reports_unless_told_not_to() {
+        use plannotator_tui_review::Request;
+
+        use crate::review::cli::Target;
+
+        let Some(lua) = lua() else {
+            eprintln!("no Lua on PATH; skipping");
+            return;
+        };
+        let dir = scratch("trust");
+        std::fs::create_dir_all(&dir.0).expect("dir");
+        let path = dir.0.join("annotate.lua");
+        std::fs::write(&path, module(Path::new("/bin/pt")).expect("module")).expect("module");
+        // Each rule as `key=command`, then the review rule's flags as `flag/values`, sorted.
+        let rules = |setup: &str| {
+            let script = format!(
+                "local set, flags = {{}}, {{}}\n\
+                 rex = {{ action = function() end, bind = function() end, match = {{ under = tostring }} }}\n\
+                 function rex.set(key, rule)\n\
+                   set[#set + 1] = key .. '=' .. table.concat(rule.command, ' ')\n\
+                   for flag, spec in pairs(rule.flags or {{}}) do\n\
+                     flags[flag] = flag .. '/' .. tostring(type(spec) == 'table' and spec.values or 0)\n\
+                   end\n\
+                 end\n\
+                 dofile({:?}).setup{setup}\n\
+                 local list = {{}}\nfor _, f in pairs(flags) do list[#list + 1] = f end\ntable.sort(list)\n\
+                 print(table.concat(set, ',') .. ';' .. table.concat(list, ','))",
+                path.display().to_string()
+            );
+            let out = std::process::Command::new(lua).args(["-e", &script]).output().expect("lua runs");
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        let mut reported: Vec<String> = [
+            Target::Pick,
+            Target::Review(Request::Staged),
+            Target::Review(Request::Unstaged),
+            Target::Review(Request::Branch { base: Some("main".into()) }),
+            Target::Review(Request::Commit { rev: "abc".into() }),
+            Target::Review(Request::PullRequest { pr: "12".into() }),
+        ]
+        .iter()
+        .filter_map(crate::review::resume::scope_flags)
+        .filter_map(|flags| Some(format!("{}/{}", flags.first()?, flags.len() - 1)))
+        .collect();
+        reported.sort();
+        assert_eq!(
+            rules("{}"),
+            format!(
+                "resume.trust.plannotator-annotate=plannotator-tui ~,\
+                 resume.trust.plannotator-annotate-review=plannotator-tui review ~,\
+                 resume.trust.plannotator-annotate-path=/bin/pt ~,\
+                 resume.trust.plannotator-annotate-review-path=/bin/pt review ~;{}",
+                reported.join(",")
+            )
+        );
+        assert_eq!(rules("{ resume = false }"), ";");
     }
 
     #[cfg(unix)]
