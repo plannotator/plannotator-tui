@@ -923,6 +923,7 @@ require("plannotator.annotate").setup{
   keys = { annotate_gate = "ctrl+cmd+a", annotate_last = false },
   -- annotate_review_pick = false leaves Ctrl+Cmd+P alone;
   -- keys = false binds none; the actions stay in the palette
+  resume = false,                            -- Rex does not reopen reviews after a restart
 }
 ```
 
@@ -963,10 +964,13 @@ the deliver command, inherits the terminal's token.
 
 Rex reruns only commands its trust rules allow. Rex Annotate's `setup{}` adds the rules for a
 document review and a code review, under your home folder, so loading the module is the only setup.
-`setup{ resume = false }` leaves them out. The rules need a Rex with `rex.set` and `rex.match`,
-checked on preview.26. Preview.23 has neither, and the module still loads there without the rules. If you pasted
-the `resume.trust.plannotator-tui*` rules from an earlier version of this README, delete them: a code
-review now reports `review <folder> <scope flags>`, which those rules don't match.
+`setup{ resume = false }` leaves them out. To turn off one rule, set it to `false` after `setup{}`,
+for example `rex.set("resume.trust.plannotator-annotate-review", false)` for code reviews. The rules
+need a Rex with `rex.set` and `rex.match`, checked on preview.26. Preview.23 has neither, and the
+module still loads there without the rules. A pull request comes back only when you gave it with
+`--pr`; `review 12`, `review #12` and a link don't report. If you pasted the
+`resume.trust.plannotator-tui*` rules from an earlier version of this README, delete them: a code
+review now reports `review <folder> <scope flags>`, and most of them no longer match it.
 
 To see what Rex would rerun in a pane, and why it would not, run
 `rex block call -b "$REX_BLOCK" program_resume_records` there.
