@@ -5,12 +5,13 @@ use plannotator_tui_review::Request;
 use super::cli::{ReviewArgs, Target};
 use crate::program_resume::Command;
 
-/// The review as it was launched, as `review <absolute folder> <scope flags>`. Rex trusts a
-/// command whose rule has flags only with the flags after the rule's words, and only with the
-/// flags the process started with, so a scope picked later is not reported. `None` without a
-/// terminal to tell, when gated, since the caller is gone after a restart, and under Pi, which
-/// resumes itself. `None` too for a pull request given without `--pr` (`12`, `#12`, a link):
-/// its `--pr` would be a flag the process did not start with.
+/// The review as it was launched, as `review <absolute folder> <scope flags>`. Rex matches a
+/// report against a rule with flags only when the flags come after the rule's words, and the
+/// record keeps the flags the process started with, whatever the report says, so a scope
+/// picked later is not reported. `None` without a terminal to tell, when gated, since the
+/// caller is gone after a restart, and under Pi, which resumes itself. `None` too for a pull
+/// request given without `--pr` (`12`, `#12`, a link): Rex would drop the `--pr` the process
+/// did not start with and bring back a review of the uncommitted changes.
 pub(crate) fn launch_command(
     args: &[String],
     parsed: &ReviewArgs,
