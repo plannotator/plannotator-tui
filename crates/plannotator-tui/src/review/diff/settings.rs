@@ -1,9 +1,11 @@
 //! The review's settings (`[review]`), in the viewer's terms: the options it opens with, and
 //! bringing an open viewer to them.
 
+use std::path::PathBuf;
+
 use anyhow::Result;
 use diffs_rs::engine::{self, Command, Options, SplitRatio, TabWidth};
-use diffs_rs::theme::Appearance;
+use diffs_rs::theme::{Appearance, CustomTheme};
 
 use super::Diff;
 use crate::config::review::{
@@ -14,7 +16,10 @@ impl Diff {
     /// Bring the viewer to `settings`: only what differs changes, so this is cheap to call
     /// on every tick. A toggle the viewer cannot take yet (no file has arrived, or nothing is
     /// drawn) is taken on a later call.
-    pub(in crate::review) fn apply(&mut self, settings: ReviewConfig, light: bool) -> Result<()> {
+    pub(in crate::review) fn apply(&mut self, settings: &ReviewConfig, light: bool) -> Result<()> {
+        if self.theme_file != settings.theme_file {
+            self.set_theme_file(settings, read_theme(settings.theme_file.as_deref()))?;
+        }
         let now = self.engine.options();
         if !self.whole {
             if now.layout != layout(settings.layout) {
@@ -31,7 +36,7 @@ impl Diff {
         if now.line_numbers != settings.line_numbers {
             self.engine.execute(Command::ToggleNumbers)?;
         }
-        if now.appearance != appearance(settings.theme, light) {
+        if now.appearance != appearance(settings.theme, light, self.file_appearance) {
             self.engine.execute(Command::ToggleTheme)?;
         }
         // On the terminal's own background and text colour, as the document screen draws;
@@ -58,6 +63,31 @@ impl Diff {
         Ok(())
     }
 
+    /// Draw with `theme`, read from the theme file `settings` name, in place of Pierre's
+    /// colours. One the viewer can't use leaves its own colours, and the footer says which file
+    /// and why.
+    pub(super) fn set_theme_file(
+        &mut self,
+        settings: &ReviewConfig,
+        theme: Option<Result<CustomTheme>>,
+    ) -> Result<()> {
+        self.theme_file.clone_from(&settings.theme_file);
+        let theme = match (theme, settings.theme_file.as_deref()) {
+            (Some(Err(error)), Some(path)) => {
+                self.notice = Some(format!("theme_file {path} not used: {error:#}"));
+                None
+            }
+            (theme, _) => theme.and_then(Result::ok),
+        };
+        self.file_appearance = theme.as_ref().and_then(CustomTheme::appearance);
+        self.engine.set_theme(theme)
+    }
+
+    /// Dark or light, as the theme file's `type` says, when it says.
+    pub(in crate::review) fn file_appearance(&self) -> Option<Appearance> {
+        self.file_appearance
+    }
+
     /// The tab width, changed-text marks and whitespace the viewer draws with, for tests.
     #[cfg(test)]
     pub(in crate::review) fn drawn_with(&self) -> (u8, engine::InlineChanges, engine::Whitespace) {
@@ -82,10 +112,21 @@ impl Diff {
     }
 }
 
-/// The viewer's options for `settings`, the layout aside.
-pub(super) fn options(settings: ReviewConfig, light: bool) -> Options {
+/// The theme in the file `[review] theme_file` names; `None` when it names none.
+pub(super) fn read_theme(path: Option<&str>) -> Option<Result<CustomTheme>> {
+    let path = path?;
+    let path = match path.strip_prefix("~/") {
+        Some(rest) => std::env::home_dir().unwrap_or_else(|| PathBuf::from("/")).join(rest),
+        None => PathBuf::from(path),
+    };
+    Some(std::fs::read_to_string(path).map_err(Into::into).and_then(|json| CustomTheme::from_json(&json)))
+}
+
+/// The viewer's options for `settings` and their theme file, the layout aside.
+pub(super) fn options(settings: &ReviewConfig, light: bool, theme: Option<&Result<CustomTheme>>) -> Options {
+    let file = theme.and_then(|theme| theme.as_ref().ok()).and_then(CustomTheme::appearance);
     Options {
-        appearance: appearance(settings.theme, light),
+        appearance: appearance(settings.theme, light, file),
         wrap: settings.wrap,
         line_numbers: settings.line_numbers,
         ..Options::default()
@@ -117,11 +158,12 @@ fn whitespace(whitespace: Whitespace) -> engine::Whitespace {
     }
 }
 
-/// The diff's palette: `auto` is the app's own, `light` when the app is light.
-fn appearance(theme: DiffTheme, light: bool) -> Appearance {
-    match theme {
+/// The diff's palette: the theme file's, when its `type` says dark or light; else `theme`,
+/// where `auto` is the app's own, `light` when the app is light.
+fn appearance(theme: DiffTheme, light: bool, file: Option<Appearance>) -> Appearance {
+    file.unwrap_or(match theme {
         DiffTheme::Auto if light => Appearance::Light,
         DiffTheme::Auto | DiffTheme::Dark => Appearance::Dark,
         DiffTheme::Light => Appearance::Light,
-    }
+    })
 }

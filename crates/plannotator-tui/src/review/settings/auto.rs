@@ -34,7 +34,7 @@ impl Settings {
     /// frame; before that the viewer's own auto, which no frame draws with. Whitespace as the
     /// viewer was last brought to it (`whitespace`).
     pub(in crate::review) fn for_viewer(&self) -> ReviewConfig {
-        let mut settings = self.now;
+        let mut settings = self.now.clone();
         settings.whitespace = self.shown_whitespace;
         if settings.layout == Layout::Auto
             && let Some(split) = self.auto_split

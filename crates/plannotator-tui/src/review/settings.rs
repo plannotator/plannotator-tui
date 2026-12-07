@@ -24,6 +24,7 @@ use crate::config::review::{
     Background, DiffTheme, InlineChanges, Layout, Notes, ReviewConfig, SplitShare, TabWidth, Whitespace,
 };
 use crate::theme::{Theme, theme};
+use diffs_rs::theme::Appearance;
 
 use super::{Mode, Screen};
 
@@ -65,20 +66,23 @@ impl Default for Settings {
 impl Settings {
     /// `config` (the config file's `[review]`) with the choices remembered at `path` over it.
     pub(crate) fn load(config: ReviewConfig, path: Option<PathBuf>) -> Self {
-        let (now, notice) = path.as_deref().map_or((config, None), |path| state::load(path, config));
+        let (now, notice) = match path.as_deref() {
+            Some(path) => state::load(path, config.clone()),
+            None => (config.clone(), None),
+        };
         let hide_as = [now.whitespace, config.whitespace]
             .into_iter()
             .find(|w| *w != Whitespace::Show)
             .unwrap_or(Whitespace::IgnoreAll);
         Self {
+            shown_whitespace: now.whitespace,
+            remembered: now.clone(),
             now,
             config,
-            remembered: now,
             path,
             notice,
             failed: false,
             auto_split: None,
-            shown_whitespace: now.whitespace,
             hide_as,
         }
     }
@@ -206,9 +210,9 @@ impl Screen {
     /// Bring the viewers to the settings; cheap when nothing differs.
     pub(super) fn apply_settings(&mut self) -> anyhow::Result<()> {
         let (settings, light) = (self.settings.for_viewer(), light());
-        self.diff.apply(settings, light)?;
+        self.diff.apply(&settings, light)?;
         if let Some(diff) = self.whole.as_mut().and_then(super::whole::Whole::diff_mut) {
-            diff.apply(settings, light)?;
+            diff.apply(&settings, light)?;
         }
         Ok(())
     }
@@ -232,8 +236,8 @@ impl Screen {
         if settings.now == settings.remembered || self.dividers.dragging_split() {
             return;
         }
-        let changes = state::changes(settings.remembered, settings.now);
-        settings.remembered = settings.now;
+        let changes = state::changes(&settings.remembered, &settings.now);
+        settings.remembered = settings.now.clone();
         let Some(path) = &settings.path else { return };
         if let Err(error) = state::write(path, &changes)
             && !std::mem::replace(&mut settings.failed, true)
@@ -245,8 +249,8 @@ impl Screen {
     /// The menu's Reset: forget the remembered choices, back to the config file's values.
     fn reset_settings(&mut self) {
         let settings = &mut self.settings;
-        settings.now = settings.config;
-        settings.remembered = settings.config;
+        settings.now = settings.config.clone();
+        settings.remembered = settings.config.clone();
         let forgotten = settings.path.as_deref().map_or(Ok(()), state::forget);
         self.settings_changed();
         self.status = Some(match forgotten {
@@ -285,11 +289,20 @@ impl Screen {
                 InlineChanges::None => "off",
             }
             .to_owned(),
-            Row::Theme => match now.theme {
-                DiffTheme::Auto => format!("auto \u{b7} {}", if light() { "light" } else { "dark" }),
-                DiffTheme::Dark => "dark".to_owned(),
-                DiffTheme::Light => "light".to_owned(),
-            },
+            Row::Theme => {
+                // A theme file's `type` says dark or light over `theme`.
+                let kind = match (self.diff.file_appearance(), now.theme) {
+                    (Some(Appearance::Light), _) | (None, DiffTheme::Light) => "light".to_owned(),
+                    (Some(Appearance::Dark), _) | (None, DiffTheme::Dark) => "dark".to_owned(),
+                    (None, DiffTheme::Auto) => {
+                        format!("auto \u{b7} {}", if light() { "light" } else { "dark" })
+                    }
+                };
+                match now.theme_file.as_deref() {
+                    Some(file) => format!("{} \u{b7} {kind}", file.rsplit('/').next().unwrap_or(file)),
+                    None => kind,
+                }
+            }
             Row::Background => match now.background {
                 Background::Terminal => "terminal".to_owned(),
                 Background::Theme => "theme".to_owned(),

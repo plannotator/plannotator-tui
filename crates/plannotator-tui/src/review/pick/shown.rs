@@ -46,7 +46,7 @@ pub(crate) struct Opener {
 impl Opener {
     /// The first review of a session.
     fn screen(&mut self, repo: Repo, capture: Capture) -> Result<Screen> {
-        let settings = settings::Settings::load(self.review, self.remembered.clone());
+        let settings = settings::Settings::load(self.review.clone(), self.remembered.clone());
         let mut screen =
             Screen::open_with(repo, capture, &self.data_dir, (self.delivery)(), self.wake.clone(), settings)?;
         screen.start_notes_rail(self.notes_rail);

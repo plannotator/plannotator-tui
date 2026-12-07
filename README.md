@@ -738,12 +738,23 @@ notes = "panel"         # panel (the notes panel only; default) | inline (boxes 
 line_numbers = true     # line numbers in the gutter; off keeps the +/- signs
 theme = "auto"          # the diff's colours: auto (follow [ui] theme, default) | dark | light
 background = "terminal" # terminal (the terminal's own background, default) | theme (the diff theme's)
+# theme_file = "~/.config/plannotator-tui/kanagawa-wave.json"
+                        # a VS Code or Shiki theme file the diff draws with instead of its own
+                        #   colours; its type says dark or light, over theme (unset by default)
 whitespace = "show"     # show (default) | ignore-all (hide whitespace-only changes, like git diff -w)
                         #   | ignore-change (hide changes in the amount of whitespace, like git diff -b)
 tab_width = 4           # the columns a tab advances to, 1 to 16 (the menu offers 2, 4 and 8)
 inline_changes = "word" # changed text inside a line: word (default) | word-alt (as word, two changes
                         #   one character apart marked as one) | char | none (Pierre's lineDiffType names)
 ```
+
+`theme_file` takes the JSON theme files VS Code and Shiki use (`colors` and `tokenColors`),
+the same themes the browser review offers, so the terminal review can match your editor.
+Syntax takes the theme's token colours, and added and deleted lines are tinted from its Git
+colours, or its gutter or terminal green and red when it has none. The file's `type` says
+whether it is dark or light; `theme` does for a file without one. A file the diff can't use
+leaves its own colours, and the footer says so. The file is read when the review opens; it is
+not one of the remembered choices.
 
 The app never writes this file. What you choose in the review (the settings menu, the
 header's switches, `u`, `w`, `W`, `(`/`)`, dragging the line between the sides) is remembered in

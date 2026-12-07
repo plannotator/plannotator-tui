@@ -29,7 +29,7 @@ mod whitespace;
 
 pub(super) use insets::Slot;
 use sections::Sections;
-use settings::{layout, options};
+use settings::{layout, options, read_theme};
 
 /// A number no viewer's patch had before.
 fn next_generation() -> u64 {
@@ -71,11 +71,15 @@ pub(super) struct Diff {
     /// are from an earlier one or from another view.
     generation: u64,
     /// What the footer should say about the last move, once.
-    notice: Option<&'static str>,
+    notice: Option<String>,
     /// Drawn since its files last changed.
     drawn: bool,
     /// Whether it draws on the terminal's own background, as last set.
     terminal_background: bool,
+    /// The theme file it draws with, as last set.
+    theme_file: Option<String>,
+    /// Dark or light, as that theme file's `type` says, when it says.
+    file_appearance: Option<diffs_rs::theme::Appearance>,
     /// The whole-file view: always unified, so no layout or split ratio applies.
     whole: bool,
 }
@@ -93,23 +97,25 @@ impl Diff {
     pub(super) fn open(
         capture: &Capture,
         paths: &[String],
-        settings: ReviewConfig,
+        settings: &ReviewConfig,
         light: bool,
         wake: SyncSender<()>,
     ) -> Result<Self> {
+        let theme = read_theme(settings.theme_file.as_deref());
         let options = Options {
             layout: layout(settings.layout),
             // The header, footer, help and file list are this app's own (`review::draw`,
             // `review::files`).
             chrome: false,
             sidebar: SidebarPreference::Hide,
-            ..options(settings, light)
+            ..options(settings, light, theme.as_ref())
         };
         let sections = Sections::of(&capture.patch);
         let patch = sections.select(&capture.patch, paths);
         let input = input_bytes(&patch, capture.scope.title())?;
         let engine = Engine::open(input, options, wake).context("opening the diff viewer")?;
         let mut diff = Self::with(engine, Some((capture.patch_key.clone(), sections)), None);
+        diff.set_theme_file(settings, theme)?;
         diff.apply(settings, light)?;
         Ok(diff)
     }
@@ -126,6 +132,8 @@ impl Diff {
             notice: None,
             drawn: false,
             terminal_background: false,
+            theme_file: None,
+            file_appearance: None,
         }
     }
 
@@ -134,14 +142,20 @@ impl Diff {
     pub(super) fn open_whole(
         bytes: &[u8],
         name: &str,
-        settings: ReviewConfig,
+        settings: &ReviewConfig,
         light: bool,
         wake: SyncSender<()>,
     ) -> Result<Self> {
-        let options = Options { layout: engine::Layout::Unified, chrome: false, ..options(settings, light) };
+        let theme = read_theme(settings.theme_file.as_deref());
+        let options = Options {
+            layout: engine::Layout::Unified,
+            chrome: false,
+            ..options(settings, light, theme.as_ref())
+        };
         let input = input_bytes(bytes, name.to_owned())?;
         let engine = Engine::open(input, options, wake).context("opening the whole-file view")?;
         let mut diff = Self::with(engine, None, Some(name.to_owned()));
+        diff.set_theme_file(settings, theme)?;
         diff.apply(settings, light)?;
         Ok(diff)
     }
@@ -285,7 +299,7 @@ impl Diff {
 
     /// What the footer should say about the last move (a selection stopped at its hunk's
     /// edge), once.
-    pub(super) fn take_notice(&mut self) -> Option<&'static str> {
+    pub(super) fn take_notice(&mut self) -> Option<String> {
         self.notice.take()
     }
 

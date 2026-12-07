@@ -534,9 +534,9 @@ dependencies = [
 
 [[package]]
 name = "diffs-rs"
-version = "0.2.6"
+version = "0.2.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea974d078fbc82f526482cf85943953370c3c5e96b2bc9176648e35ee60bbbbf"
+checksum = "9ef1b627563e688a6eb01324921dafcb5cc254e63efddcbc10257390be95c1e5"
 dependencies = [
  "anyhow",
  "clap",
@@ -557,6 +557,7 @@ dependencies = [
  "tempfile",
  "unicode-segmentation",
  "unicode-width",
+ "winapi-util",
 ]
 
 [[package]]

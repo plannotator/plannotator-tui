@@ -100,7 +100,7 @@ impl Whole {
         path: &str,
         version: Version,
         reveal: Option<u32>,
-        settings: crate::config::review::ReviewConfig,
+        settings: &crate::config::review::ReviewConfig,
         light: bool,
         wake: SyncSender<()>,
     ) -> Self {
@@ -373,7 +373,7 @@ impl Screen {
             path,
             version,
             line,
-            self.settings.for_viewer(),
+            &self.settings.for_viewer(),
             light,
             self.wake.clone(),
         );

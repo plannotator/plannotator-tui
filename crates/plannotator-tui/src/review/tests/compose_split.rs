@@ -47,7 +47,13 @@ fn middle(screen: &mut Screen, permille: u16) -> u16 {
 fn state(screen: &mut Screen) -> (crate::config::review::ReviewConfig, bool, bool, Option<u16>, Rect) {
     let buffer = draw(screen, SIZE);
     let found = the_box(&buffer, "comment on");
-    (screen.settings.now, screen.diff.split(), screen.diff.options().wrap, screen.diff.split_line(), found)
+    (
+        screen.settings.now.clone(),
+        screen.diff.split(),
+        screen.diff.options().wrap,
+        screen.diff.split_line(),
+        found,
+    )
 }
 
 #[test]
