@@ -19,14 +19,15 @@ pub(super) fn lua() -> Option<&'static str> {
 }
 
 /// A fake `rex` holding one window, `window:w`, with the agent's pane `block:agent`. Each
-/// launch is logged as `exec` and its flags; a popup launch adds a floating layer
-/// `layer:N` holding `block:reviewN`. Layer state changes are logged as `state`. `press(name,
-/// block, args)` runs an action as a key would.
+/// launch is logged as `exec` and its flags; a popup launch adds a floating layer `layer:N`
+/// holding `block:reviewN` and prints its ID, as `plannotator-tui rex` does. With `meanwhile`,
+/// someone else's popup, `layer:lazygit`, opens first. Layer state changes are logged as
+/// `state`. `press(name, block, args)` runs an action as a key would, and logs its error.
 const FAKE_REX: &str = r#"
 local log, actions, launches = {}, {}, 0
 local layers = { { layer_id = "layer:tiled", kind = "tiled", blocks = { { block_id = "block:agent" } } } }
 local view = { windows = { { window_id = "window:w", layers = layers } } }
-local can_set_state = true
+local can_set_state, meanwhile = true, false
 rex = {
   action = function(a) actions[a.name] = a end,
   bind = function() end,
@@ -38,24 +39,27 @@ rex = {
       end
     end
     log[#log + 1] = "exec " .. table.concat(flags, " ")
-    if argv[#argv] == "popup" then
-      launches = launches + 1
-      layers[#layers + 1] = { layer_id = "layer:" .. launches, kind = "floating", blocks = { { block_id = "block:review" .. launches } } }
+    if argv[#argv] ~= "popup" then return { ok = true, stdout = "" } end
+    if meanwhile then
+      layers[#layers + 1] = { layer_id = "layer:lazygit", kind = "floating", blocks = { { block_id = "block:lazygit" } } }
     end
-    return { ok = true }
+    launches = launches + 1
+    layers[#layers + 1] = { layer_id = "layer:" .. launches, kind = "floating", blocks = { { block_id = "block:review" .. launches } } }
+    return { ok = true, stdout = "layer:" .. launches .. "\n" }
   end,
   session = {
     view = function() return view end,
     describe_block = function(a) return { block = { block_id = a.block_id, window_id = "window:w" } } end,
     set_layer_state = function(a)
-      if not can_set_state then return nil, "session.set_layer_state: no such method" end
+      if not can_set_state then return nil, "layer is busy" end
       log[#log + 1] = "state " .. a.layer_id .. " " .. a.state .. (a.focus and " focus" or "")
       return { revision = 1 }
     end,
   },
 }
 local function press(name, block, args)
-  actions[name].run({ block_id = block, session_id = "session:s" }, args or {})
+  local ok, err = pcall(actions[name].run, { block_id = block, session_id = "session:s" }, args or {})
+  if not ok then log[#log + 1] = "error " .. tostring(err) end
 end
 local function close(layer)
   for i, l in ipairs(layers) do if l.layer_id == layer then table.remove(layers, i) end end
@@ -158,18 +162,77 @@ fn toggle_is_per_key_and_does_nothing_unless_asked() {
 }
 
 #[test]
-fn a_rex_that_cannot_minimize_opens_a_review_on_every_press() {
+fn a_popup_rex_will_not_bring_back_is_replaced_by_a_new_review() {
     let Some(lua) = lua() else {
         eprintln!("no Lua on PATH; skipping");
         return;
     };
-    let steps = "can_set_state = false\n\
-                 press('annotate_last', 'block:agent')\n\
+    let steps = "press('annotate_last', 'block:agent')\n\
+                 can_set_state = false\n\
                  press('annotate_last', 'block:agent')";
     let setup = "{ keys = false, resume = false, placement = 'popup', toggle = true }";
     assert_eq!(
-        run(lua, "no-state", setup, steps),
+        run(lua, "no-restore", setup, steps),
         ["exec last --placement popup", "exec last --placement popup"]
+    );
+}
+
+#[test]
+fn a_minimize_rex_refuses_says_why_and_opens_nothing() {
+    let Some(lua) = lua() else {
+        eprintln!("no Lua on PATH; skipping");
+        return;
+    };
+    let steps = "press('annotate_last', 'block:agent')\n\
+                 can_set_state = false\n\
+                 press('annotate_last', 'block:review1')";
+    let setup = "{ keys = false, resume = false, placement = 'popup', toggle = true }";
+    assert_eq!(
+        run(lua, "no-minimize", setup, steps),
+        ["exec last --placement popup", "error Annotate: cannot minimize the review: layer is busy"]
+    );
+}
+
+#[test]
+fn toggle_remembers_the_popup_the_launch_printed_not_another_that_opened_meanwhile() {
+    let Some(lua) = lua() else {
+        eprintln!("no Lua on PATH; skipping");
+        return;
+    };
+    let steps = "meanwhile = true\n\
+                 press('annotate_last', 'block:agent')\n\
+                 press('annotate_last', 'block:review1')\n\
+                 press('annotate_last', 'block:lazygit')";
+    let setup = "{ keys = false, resume = false, placement = 'popup', toggle = true }";
+    assert_eq!(
+        run(lua, "meanwhile", setup, steps),
+        [
+            "exec last --placement popup",
+            "state layer:1 minimized",
+            // Not a popup the module opened: the key does what it would without toggle.
+            "exec last --placement popup",
+        ]
+    );
+}
+
+#[test]
+fn a_tab_key_for_the_same_action_opens_a_tab_but_minimizes_the_popup_it_is_pressed_in() {
+    let Some(lua) = lua() else {
+        eprintln!("no Lua on PATH; skipping");
+        return;
+    };
+    let steps = "press('annotate_last', 'block:agent', { placement = 'popup' })\n\
+                 press('annotate_last', 'block:review1', { placement = 'tab' })\n\
+                 press('annotate_last', 'block:agent', { placement = 'tab' })\n\
+                 press('annotate_last', 'block:agent', { placement = 'popup' })";
+    assert_eq!(
+        run(lua, "two-keys", "{ keys = false, resume = false, toggle = true }", steps),
+        [
+            "exec last --placement popup",
+            "state layer:1 minimized",
+            "exec last --placement tab",
+            "state layer:1 normal focus",
+        ]
     );
 }
 
@@ -195,5 +258,11 @@ fn a_key_in_setup_can_carry_its_own_placement_and_toggle() {
             "shift+cmd+o=annotate_last{popup,true}",
             "ctrl+cmd+j=annotate_open{split,nil}",
         ]
+    );
+    let steps = "local ok, err = pcall(M.setup, { resume = false, keys = { annotate_gate = { placement = 'popup' } } })\n\
+                 log[#log + 1] = tostring(ok) .. ' ' .. tostring(err)";
+    assert_eq!(
+        run(lua, "keys-none", "{ keys = false, resume = false }", steps),
+        ["false Annotate: keys.annotate_gate has no default key: give it one, as { key = \"...\" }"]
     );
 }

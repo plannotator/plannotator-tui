@@ -19,7 +19,8 @@
 --                                   you rex.bind yourself wins when it comes after setup{}.
 --                                   A table gives the key its own options:
 --                                   annotate_last = { key = "shift+cmd+o", placement = "popup" };
---                                   without key, the action keeps its default key
+--                                   without key, the action keeps its default key (an
+--                                   action with no default key needs one)
 --   bin = "/path/to/plannotator-tui"
 --   resume = false                  don't let Rex reopen reviews after a restart; by default
 --                                   setup trusts plannotator-tui reviews under your home folder
@@ -29,10 +30,12 @@
 --   rex.bind("shift+cmd+o", "annotate_last", { placement = "popup", toggle = true })
 --
 -- Toggle: the first press opens the review in a popup. A press while the popup has focus
--- minimizes it, and the review keeps running. A press in the pane it reviews brings it back
--- with focus. Each pane keeps one popup per action, so another action's key opens a second
--- review beside a minimized one. The module remembers its popups until Rex reloads its config.
--- A Rex without session.set_layer_state opens a review on every press, as without toggle.
+-- minimizes it, and the review keeps running; any Annotate key with toggle does, pressed in a
+-- popup the module remembers. A press in the pane it reviews brings it back with focus, unless
+-- that key's placement is a tab or a split: it opens one. Each pane keeps one popup per action,
+-- so another action's key opens a second review beside a minimized one. The module remembers
+-- its popups until Rex reloads its config. A Rex without session.set_layer_state opens a review
+-- on every press in the pane; a minimize Rex refuses shows Rex's error and opens nothing.
 
 local M = {}
 
@@ -83,7 +86,8 @@ local function launch(bin, placement, review, ctx)
     argv[#argv + 1] = "--placement"
     argv[#argv + 1] = placement
   end
-  -- plannotator-tui opens the review pane and exits; the review runs in that pane.
+  -- plannotator-tui opens the review pane and exits; the review runs in that pane. For a
+  -- popup it prints the popup's floating layer ID, and nothing else.
   local r, err = rex.exec(argv, { timeout = 20 })
   if r == nil then error("Annotate: cannot run " .. bin .. ": " .. tostring(err), 0) end
   if not r.ok then
@@ -91,71 +95,65 @@ local function launch(bin, placement, review, ctx)
     if message == "" then message = "Annotate: plannotator-tui exited with status " .. tostring(r.code) end
     error(message, 0)
   end
+  return (r.stdout or ""):match("^(layer:%S+)%s*$")
 end
 
 -- The review popups toggle opened, by the pane they review and the action that opened them:
--- { layer = layer ID, block = the review's block ID }.
+-- each popup's floating layer ID, as the launch printed it.
 M.popups = {}
 
 local function popup_key(block, name) return block .. " " .. name end
 
--- The floating layers of a session view by ID, only those in `window` when it is given.
-local function floating(view, window)
+-- The floating layers of a session view, by ID.
+local function floating(view)
   local layers = {}
   for _, w in ipairs(view.windows or {}) do
-    if window == nil or w.window_id == window then
-      for _, layer in ipairs(w.layers or {}) do
-        if layer.kind == "floating" then layers[layer.layer_id] = layer end
-      end
+    for _, layer in ipairs(w.layers or {}) do
+      if layer.kind == "floating" then layers[layer.layer_id] = layer end
     end
   end
   return layers
 end
 
--- Set a popup's layer state. False when Rex refuses, or has no session.set_layer_state.
-local function set_state(layer, state, focus)
-  local ok, result = pcall(rex.session.set_layer_state, { layer_id = layer, state = state, focus = focus })
-  return ok and result ~= nil
+-- Whether a layer of the view holds `block`.
+local function holds(layer, block)
+  for _, b in ipairs(layer.blocks or {}) do
+    if b.block_id == block then return true end
+  end
+  return false
 end
 
--- With toggle on, before a launch: minimize the review popup that has focus, or bring back,
--- with focus, the one this action opened over the focused pane. True when it did either;
--- false to open a review.
-function M.toggle(name, ctx)
+-- Set a popup's layer state: true, or false and Rex's message. A Rex without
+-- session.set_layer_state answers false too.
+local function set_state(layer, state, focus)
+  local ok, result, err = pcall(rex.session.set_layer_state, { layer_id = layer, state = state, focus = focus })
+  if not ok then return false, tostring(result) end
+  if result == nil then return false, tostring(err) end
+  return true
+end
+
+-- With toggle on, before a launch: minimize the remembered popup that has focus, whatever
+-- Annotate key is pressed in it, or bring back, with focus, the one this action opened over the
+-- focused pane. A press whose placement is not a popup brings nothing back. True when it did
+-- either; false to open a review.
+function M.toggle(name, ctx, placement)
   local view = rex.session.view{}
   if view == nil then return false end
   local layers = floating(view)
-  for key, popup in pairs(M.popups) do
-    if layers[popup.layer] == nil then M.popups[key] = nil end -- the review has ended
+  for key, layer in pairs(M.popups) do
+    if layers[layer] == nil then M.popups[key] = nil end -- the review has ended
   end
-  for _, popup in pairs(M.popups) do
-    if popup.block == ctx.block_id then return set_state(popup.layer, "minimized") end
-  end
-  local popup = M.popups[popup_key(ctx.block_id, name)]
-  return popup ~= nil and set_state(popup.layer, "normal", true)
-end
-
--- The window of `block` and its floating layers, to tell a popup the launch opens there.
-local function popups_before(block)
-  local described = rex.session.describe_block{ block_id = block }
-  local window = described and described.block and described.block.window_id
-  local view = window and rex.session.view{}
-  if view == nil then return nil end
-  return { window = window, layers = floating(view, window) }
-end
-
--- With toggle on, after a launch: remember the popup it opened over `ctx.block_id`, the
--- floating layer that is new in that pane's window. A tab or a split opens none.
-function M.remember(name, ctx, before)
-  local view = rex.session.view{}
-  if view == nil then return end
-  for id, layer in pairs(floating(view, before.window)) do
-    local review = layer.blocks and layer.blocks[1]
-    if before.layers[id] == nil and review ~= nil then
-      M.popups[popup_key(ctx.block_id, name)] = { layer = id, block = review.block_id }
-      return
+  for _, layer in pairs(M.popups) do
+    if holds(layers[layer], ctx.block_id) then
+      local ok, message = set_state(layer, "minimized")
+      -- Launching from here would review the review: say why instead.
+      if not ok then error("Annotate: cannot minimize the review: " .. message, 0) end
+      return true
     end
   end
+  if placement ~= nil and placement ~= "popup" then return false end
+  local layer = M.popups[popup_key(ctx.block_id, name)]
+  return layer ~= nil and (set_state(layer, "normal", true))
 end
 
 -- Run an action: `args` are the key's own, which win over setup's `opts`.
@@ -164,11 +162,13 @@ local function run(bin, opts, action, ctx, args)
   local placement = args.placement or opts.placement
   local toggle = args.toggle
   if toggle == nil then toggle = opts.toggle end
-  if not toggle or ctx.block_id == nil then return launch(bin, placement, action.args, ctx) end
-  if M.toggle(action.name, ctx) then return end
-  local before = popups_before(ctx.block_id)
-  launch(bin, placement, action.args, ctx)
-  if before ~= nil then M.remember(action.name, ctx, before) end
+  if not toggle or ctx.block_id == nil then
+    launch(bin, placement, action.args, ctx)
+    return
+  end
+  if M.toggle(action.name, ctx, placement) then return end
+  local layer = launch(bin, placement, action.args, ctx)
+  if layer ~= nil then M.popups[popup_key(ctx.block_id, action.name)] = layer end
 end
 
 -- The scope flags a code review reports after its folder, which Rex keeps when it reruns one.
@@ -245,10 +245,15 @@ function M.setup(opts)
 end
 
 -- An entry of setup's keys as a key and that key's own options: a key alone, false, or a table
--- of key, placement and toggle. A table without a key keeps the action's default key.
+-- of key, placement and toggle. A table without a key keeps the action's default key, and is an
+-- error for an action that has none.
 function M.binding(name, value)
   if type(value) ~= "table" then return value, nil end
-  return value.key or M.keys[name], { placement = value.placement, toggle = value.toggle }
+  local key = value.key or M.keys[name]
+  if key == nil then
+    error("Annotate: keys." .. name .. " has no default key: give it one, as { key = \"...\" }", 0)
+  end
+  return key, { placement = value.placement, toggle = value.toggle }
 end
 
 -- A key as one string whatever its spelling: `Cmd+Ctrl+P` and `ctrl+cmd+p` are one key.

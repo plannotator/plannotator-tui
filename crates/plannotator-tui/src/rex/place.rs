@@ -14,7 +14,7 @@ use crate::config::RexPlacement;
 const POPUP_BOUNDS: [f64; 4] = [0.05, 0.075, 0.9, 0.85];
 
 /// Open a block running `argv` in `cwd` beside or over `block`, or in a tab called `label`,
-/// and focus it.
+/// and focus it. A popup's floating layer comes back, so Rex Annotate can minimize it later.
 pub(crate) fn open(
     rex: &Rex,
     block: &str,
@@ -22,7 +22,7 @@ pub(crate) fn open(
     cwd: Option<&Path>,
     argv: &[String],
     label: &str,
-) -> Result<()> {
+) -> Result<Option<String>> {
     let review = review_block(cwd, argv);
     match placement {
         RexPlacement::Split => rex.api("session.new_split", &split(block, &review))?,
@@ -30,11 +30,17 @@ pub(crate) fn open(
             let described = rex.api("session.describe_block", &json!({ "block_id": block }))?;
             let window = described.pointer("/block/window_id").and_then(Value::as_str);
             let window = window.with_context(|| format!("block {block} is not in a window"))?;
-            rex.api("session.new_layer", &layer(window, &review))?
+            let opened = rex.api("session.new_layer", &layer(window, &review))?;
+            return Ok(new_layer(&opened).map(str::to_owned));
         }
         RexPlacement::Tab => rex.api("session.new_window", &tab(label, &review))?,
     };
-    Ok(())
+    Ok(None)
+}
+
+/// The floating layer a `session.new_layer` made.
+fn new_layer(opened: &Value) -> Option<&str> {
+    opened.get("layer_id").and_then(Value::as_str)
 }
 
 /// The review's block: `argv` run directly, with no shell between Rex and the app.
@@ -112,6 +118,14 @@ mod tests {
         let fits = matches!(bounds[..], [x, y, w, h] if x >= 0.0 && y >= 0.0 && x + w <= 1.0 && y + h <= 1.0);
         assert!(fits, "four bounds inside the window: {bounds:?}");
         assert_eq!(layer["layout"]["block"]["label"], "Annotate");
+    }
+
+    #[test]
+    fn a_popups_layer_is_the_one_new_layer_answers_with() {
+        // `session.new_layer`'s answer, as Rex 2202 gives it.
+        let opened = json!({ "layer_id": "layer:p", "block_ids": ["block:review"], "revision": 12 });
+        assert_eq!(new_layer(&opened), Some("layer:p"));
+        assert_eq!(new_layer(&json!({})), None);
     }
 
     #[test]
