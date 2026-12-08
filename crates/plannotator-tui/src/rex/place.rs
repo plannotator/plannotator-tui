@@ -103,7 +103,7 @@ fn showing(view: &Value, block: &str) -> bool {
 }
 
 #[cfg(test)]
-#[allow(clippy::indexing_slicing, reason = "tests assert by panicking")]
+#[allow(clippy::indexing_slicing, clippy::expect_used, reason = "tests assert by panicking")]
 mod tests {
     use super::*;
 
@@ -145,6 +145,55 @@ mod tests {
         assert_eq!(first_block(&opened), Some("block:review"));
         assert_eq!(first_block(&json!({ "window_id": "window:w", "block_ids": [] })), None);
         assert_eq!(first_block(&json!({})), None);
+    }
+
+    /// A `rex` that logs each API call as its method, then the arguments it was sent, and
+    /// answers `session.new_window` as Rex 2202 does. `focus-fails` in the directory makes
+    /// `session.focus_block` fail.
+    #[cfg(unix)]
+    fn fake_rex(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("plannotator-tui-place-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let script = format!(
+            r#"#!/bin/sh
+echo "$3" >> {dir}/log
+cat >> {dir}/log; echo >> {dir}/log
+case "$3" in
+  session.new_window) echo '{{"window_id":"window:review","block_ids":["block:review"],"revision":7}}' ;;
+  session.focus_block) if [ -f {dir}/focus-fails ]; then echo boom >&2; exit 1; fi; echo '{{"revision":8}}' ;;
+esac
+"#,
+            dir = dir.display()
+        );
+        crate::test_support::write_script(&dir.join("rex"), &script);
+        dir
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_tab_opens_behind_then_its_review_is_focused_and_a_failed_focus_still_opens_it() {
+        let dir = fake_rex("tab");
+        let rex = Rex::new(dir.join("rex"), "session:s".to_owned());
+        let open_tab =
+            || open(&rex, "block:agent", RexPlacement::Tab, None, &["/bin/pt".to_owned()], "Annotate");
+        open_tab().expect("the tab opens");
+        let log = std::fs::read_to_string(dir.join("log")).expect("log");
+        let lines: Vec<&str> = log.lines().collect();
+        assert_eq!(lines.len(), 4, "{log}");
+        assert_eq!(lines[0], "session.new_window");
+        let created: Value = serde_json::from_str(lines[1]).expect("json");
+        assert_eq!(created["focus"], false);
+        assert_eq!(lines[2], "session.focus_block");
+        assert_eq!(
+            serde_json::from_str::<Value>(lines[3]).expect("json"),
+            json!({ "block_id": "block:review" })
+        );
+
+        std::fs::write(dir.join("focus-fails"), "").expect("flag");
+        open_tab().expect("a focus Rex refuses leaves the tab open behind, not an error");
+        let log = std::fs::read_to_string(dir.join("log")).expect("log");
+        assert_eq!(log.lines().filter(|l| *l == "session.focus_block").count(), 2, "{log}");
+        std::fs::remove_dir_all(dir).ok();
     }
 
     /// `session.view` as Rex 2063 returns it, cut to what `showing` reads.
