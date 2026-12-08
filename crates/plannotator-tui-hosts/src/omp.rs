@@ -61,7 +61,9 @@ fn encoded_dirs(cwd: &Path, home: &Path, temp: &Path) -> Vec<String> {
         (Some(in_temp), Some(in_home)) => vec![encode("-tmp", &in_temp), encode("-", &in_home)],
         (Some(in_temp), None) => vec![encode("-tmp", &in_temp)],
         (None, Some(in_home)) => vec![encode("-", &in_home)],
-        (None, None) => vec![format!("--{}--", cwd.trim_start_matches('/').replace(['/', '\\', ':'], "-"))],
+        (None, None) => {
+            vec![format!("--{}--", cwd.strip_prefix('/').unwrap_or(&cwd).replace(['/', '\\', ':'], "-"))]
+        }
     }
 }
 
