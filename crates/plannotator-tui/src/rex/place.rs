@@ -32,9 +32,20 @@ pub(crate) fn open(
             let window = window.with_context(|| format!("block {block} is not in a window"))?;
             rex.api("session.new_layer", &layer(window, &review))?
         }
-        RexPlacement::Tab => rex.api("session.new_window", &tab(label, &review))?,
+        RexPlacement::Tab => {
+            let opened = rex.api("session.new_window", &tab(label, &review))?;
+            if let Some(review) = first_block(&opened) {
+                let _ = rex.api("session.focus_block", &json!({ "block_id": review }));
+            }
+            opened
+        }
     };
     Ok(())
+}
+
+/// The first block a `session.new_window` made: the review, in a tab of its own.
+fn first_block(opened: &Value) -> Option<&str> {
+    opened.pointer("/block_ids/0").and_then(Value::as_str)
 }
 
 /// The review's block: `argv` run directly, with no shell between Rex and the app.
@@ -59,10 +70,13 @@ fn layer(window: &str, review: &Value) -> Value {
     json!({ "window_id": window, "bounds": POPUP_BOUNDS, "focus": true, "layout": review })
 }
 
-/// `session.new_window` arguments: a tab in the agent's session holding only `review`, shown
-/// at once. Rex closes the tab when the review exits; the review then shows the agent again.
+/// `session.new_window` arguments: a tab in the agent's session holding only `review`. It opens
+/// behind and `open` then focuses the review, so the switch to it is a change of its own, made
+/// once the tab exists, as `rex focus` makes it. Rex for Mac kept showing the old tab when the
+/// new one was made active as it was created (#246). Rex closes the tab when the review exits;
+/// the review then shows the agent again.
 fn tab(label: &str, review: &Value) -> Value {
-    json!({ "window_label": label, "focus": true, "layout": review })
+    json!({ "window_label": label, "focus": false, "layout": review })
 }
 
 /// After a review in a tab of its own ends, show `block`, the pane it was opened from, and so
@@ -115,13 +129,22 @@ mod tests {
     }
 
     #[test]
-    fn a_tab_holds_only_the_review_is_named_for_it_and_is_shown_at_once() {
+    fn a_tab_holds_only_the_review_is_named_for_it_and_opens_behind_until_focused() {
         let tab = tab("Annotate · claude", &review_block(Some(Path::new("/tmp")), &["/bin/pt".to_owned()]));
         assert_eq!(tab["window_label"], "Annotate · claude");
-        assert_eq!(tab["focus"], true);
+        assert_eq!(tab["focus"], false, "open focuses the review once its tab exists");
         assert_eq!(tab["layout"]["block"]["options"]["command"], json!(["/bin/pt"]));
         assert_eq!(tab["layout"]["block"]["options"]["cwd"], "/tmp");
         assert_eq!(tab["layout"].get("split"), None, "the review is the tab's only block");
+    }
+
+    #[test]
+    fn the_review_to_focus_is_the_first_block_of_the_new_tab() {
+        // `session.new_window`'s answer, as Rex 2202 gives it.
+        let opened = json!({ "window_id": "window:w", "block_ids": ["block:review"], "revision": 7 });
+        assert_eq!(first_block(&opened), Some("block:review"));
+        assert_eq!(first_block(&json!({ "window_id": "window:w", "block_ids": [] })), None);
+        assert_eq!(first_block(&json!({})), None);
     }
 
     /// `session.view` as Rex 2063 returns it, cut to what `showing` reads.
