@@ -87,7 +87,15 @@ pub fn encoded_dir(cwd: &Path) -> String {
 /// filename: pi appends to the session it is resuming, so a session started days ago and
 /// still in use outranks one created since and left idle.
 pub fn find_transcript(sessions_dir: &Path, cwd: &Path) -> Option<PathBuf> {
-    let mut for_cwd: Vec<PathBuf> = jsonl_files(&sessions_dir.join(encoded_dir(cwd)));
+    find_transcript_in(sessions_dir, &[sessions_dir.join(encoded_dir(cwd))], cwd)
+}
+
+pub(crate) fn find_transcript_in(
+    sessions_dir: &Path,
+    preferred_dirs: &[PathBuf],
+    cwd: &Path,
+) -> Option<PathBuf> {
+    let mut for_cwd: Vec<PathBuf> = preferred_dirs.iter().flat_map(|dir| jsonl_files(dir)).collect();
     for_cwd.extend(
         jsonl_files(sessions_dir).into_iter().filter(|p| header_cwd(p).is_some_and(|c| same_dir(&c, cwd))),
     );

@@ -3,7 +3,9 @@
 use anyhow::{Context, Result, bail};
 #[cfg(unix)]
 use plannotator_tui_hosts::copilot;
-use plannotator_tui_hosts::{Host, Match, Message, antigravity, claude, commandcode, droid, opencode, pi};
+use plannotator_tui_hosts::{
+    Host, Match, Message, antigravity, claude, commandcode, droid, omp, opencode, pi,
+};
 use std::path::{Path, PathBuf};
 
 use super::LastOptions;
@@ -103,9 +105,11 @@ pub(super) fn read(
             let messages = readers::antigravity_messages(&path, pick)?;
             Ok((path, messages, Discovery::Folder))
         }
-        Host::Omp => bail!(
-            "OMP session discovery without an exact path or id is unsupported; pass --session or --session-id"
-        ),
+        Host::Omp => {
+            let path = find_omp_transcript(cwd, roots)?;
+            let messages = readers::omp_messages(&path, pick)?;
+            Ok((path, messages, Discovery::Folder))
+        }
         Host::Hermes => bail!("hermes needs a session id (Herdr provides it; or pass --session-id)"),
         Host::OpenCode => opencode_for_cwd(cwd, roots, pick),
     }
@@ -211,6 +215,13 @@ fn find_pi_transcript(cwd: &Path, roots: &Roots, default_agent_dir: &str, label:
     let sessions_dir = roots.pi_sessions(default_agent_dir);
     pi::find_transcript(&sessions_dir, cwd).ok_or_else(|| {
         anyhow::anyhow!("no {label} session for {} (looked in {})", cwd.display(), sessions_dir.display())
+    })
+}
+
+fn find_omp_transcript(cwd: &Path, roots: &Roots) -> Result<PathBuf> {
+    let sessions_dir = roots.pi_sessions(omp::DEFAULT_AGENT_DIR);
+    omp::find_transcript_for(&sessions_dir, cwd, &roots.home, &std::env::temp_dir()).ok_or_else(|| {
+        anyhow::anyhow!("no omp session for {} (looked in {})", cwd.display(), sessions_dir.display())
     })
 }
 
