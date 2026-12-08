@@ -494,6 +494,33 @@ fn omp_reads_pi_format_sessions() {
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim_end(), expected.trim_end());
 }
 
+#[cfg(unix)]
+#[test]
+fn omp_discovers_the_newest_session_for_the_agents_cwd() {
+    let home = temp_dir("omp home");
+    let cwd = home.join("work/project");
+    let bucket = home.join(".omp/agent/sessions/-work-project");
+    std::fs::create_dir_all(&bucket).expect("bucket");
+    let (transcript, expected) = newest_pi_reply();
+    std::fs::copy(
+        &transcript,
+        bucket.join("2026-08-28T10-00-00-000Z_01a00000-0000-7000-8000-000000000001.jsonl"),
+    )
+    .expect("copy");
+    let out = bin()
+        .env("HOME", &home)
+        .env("OMPCODE", "1")
+        .env("PLANNOTATOR_TUI_CWD", &cwd)
+        .env_remove("PLANNOTATOR_TUI_HOST")
+        .env_remove("PI_CODING_AGENT_SESSION_DIR")
+        .env_remove("PI_CODING_AGENT_DIR")
+        .args(["last", "--print"])
+        .output()
+        .expect("runs");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim_end(), expected.trim_end());
+}
+
 #[test]
 fn a_session_path_without_a_host_is_sniffed() {
     let (transcript, expected) = newest_pi_reply();

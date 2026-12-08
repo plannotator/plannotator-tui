@@ -60,3 +60,47 @@ fn omp_ranks_candidates_by_last_write_like_pi() {
     assert_eq!(omp::find_transcript(&root, Path::new("/work/project")).expect("found"), resumed);
     std::fs::remove_dir_all(&root).expect("cleanup");
 }
+
+#[test]
+fn omp_prefers_its_home_relative_cwd_bucket_over_newer_sessions_elsewhere() {
+    let root = std::env::temp_dir().join(format!("plannotator-tui-omp-bucket-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let home = Path::new("/Users/me");
+    let temp = Path::new("/tmp");
+    let cwd = Path::new("/Users/me/dev/proj");
+    let matching_bucket = root.join("-dev-proj");
+    let other_bucket = root.join("-dev-other");
+    std::fs::create_dir_all(&matching_bucket).expect("matching bucket");
+    std::fs::create_dir_all(&other_bucket).expect("other bucket");
+    let session = |id: &str, dir: &str| {
+        format!(
+            concat!(
+                r#"{{"type":"session","version":3,"id":"{0}","cwd":"{1}"}}"#,
+                "\n",
+                r#"{{"type":"message","id":"m-{0}","parentId":null,"#,
+                r#""message":{{"role":"assistant","content":[{{"type":"text","text":"{0}"}}]}}}}"#,
+                "\n",
+            ),
+            id, dir
+        )
+    };
+    let mine = matching_bucket.join("2026-08-28T10-00-00-000Z_01a00000-0000-7000-8000-00000000000a.jsonl");
+    let newer_other =
+        other_bucket.join("2026-08-29T10-00-00-000Z_01a00000-0000-7000-8000-00000000000b.jsonl");
+    std::fs::write(&mine, session("mine", "/Users/me/dev/proj")).expect("write");
+    std::fs::write(&newer_other, session("other", "/Users/me/dev/other")).expect("write");
+    let at = |seconds: u64| std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+    let set = |path: &PathBuf, seconds: u64| {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .expect("open")
+            .set_modified(at(seconds))
+            .expect("mtime");
+    };
+    set(&mine, 1_000_000);
+    set(&newer_other, 1_000_060);
+
+    assert_eq!(omp::find_transcript_for(&root, cwd, home, temp).as_deref(), Some(mine.as_path()));
+    std::fs::remove_dir_all(&root).expect("cleanup");
+}

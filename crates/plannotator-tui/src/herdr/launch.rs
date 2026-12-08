@@ -142,6 +142,7 @@ pub(crate) fn known_host(name: &str) -> Option<&'static str> {
         "claude" => Some("claude"),
         "codex" => Some("codex"),
         "pi" => Some("pi"),
+        "omp" => Some("omp"),
         "opencode" => Some("opencode"),
         "agy" => Some("agy"),
         _ => None,

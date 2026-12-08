@@ -63,6 +63,14 @@ pub fn find_transcript(sessions_dir: &Path, cwd: &Path) -> Option<PathBuf> {
     pi::find_transcript(sessions_dir, cwd)
 }
 
+/// The newest OMP session for `cwd`, preferring OMP's home/temp/absolute cwd bucket
+/// before pi's `--<cwd>--` bucket, legacy flat files, and the newest session anywhere.
+pub fn find_transcript_for(sessions_dir: &Path, cwd: &Path, home: &Path, temp: &Path) -> Option<PathBuf> {
+    let preferred =
+        [sessions_dir.join(encoded_dir(cwd, home, temp)), sessions_dir.join(pi::encoded_dir(cwd))];
+    pi::find_transcript_in(sessions_dir, &preferred, cwd)
+}
+
 /// OMP writes pi's entries; the same reader applies.
 pub fn parse_messages(jsonl: &str, n: usize) -> Vec<Message> {
     pi::parse_messages(jsonl, n)
