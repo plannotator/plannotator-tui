@@ -307,6 +307,18 @@ mod tests {
     }
 
     #[test]
+    fn omp_is_recognised_by_process_name_and_status_report() {
+        let omp_proc = r#"{"foreground":{"pid":42,"name":"omp","argv0":"omp","cwd":"/Users/me/project"}}"#;
+        let fg = parse(omp_proc);
+        assert_eq!(fg.host, Some("omp"));
+        let omp_status = r#"{"records":[{"state":"idle","app":"omp","owner":{"pid":42}}]}"#;
+        assert_eq!(reported_host(&status(omp_status), 42), Some("omp"));
+        let args = argv(Path::new("/bin/pt"), "block:b", &fg, &Review::Last { newest: false }, Handoff::Send)
+            .expect("argv");
+        assert!(args.ends_with(&["last", "--pid", "42", "--host", "omp"].map(str::to_owned)), "{args:?}");
+    }
+
+    #[test]
     fn last_reads_the_agents_pid_and_sends_back_to_its_block() {
         let args = argv(
             Path::new("/bin/pt"),

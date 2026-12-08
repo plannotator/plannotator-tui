@@ -494,6 +494,73 @@ fn omp_reads_pi_format_sessions() {
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim_end(), expected.trim_end());
 }
 
+#[cfg(unix)]
+#[test]
+fn omp_discovers_the_newest_session_for_the_agents_cwd() {
+    let home = temp_dir("omp home");
+    // Its own temp root, so home is not inside it (OMP would then file the cwd under `-tmp-…`).
+    let temp = temp_dir("omp temp");
+    let cwd = home.join("work/project");
+    std::fs::create_dir_all(&cwd).expect("cwd");
+    let sessions = home.join(".omp/agent/sessions");
+    let bucket = sessions.join("-work-project");
+    let other_bucket = sessions.join("-work-other");
+    std::fs::create_dir_all(&bucket).expect("bucket");
+    std::fs::create_dir_all(&other_bucket).expect("other bucket");
+    let (transcript, expected) = newest_pi_reply();
+    let mine = bucket.join("2026-08-28T10-00-00-000Z_01a00000-0000-7000-8000-000000000001.jsonl");
+    std::fs::copy(&transcript, &mine).expect("copy");
+    let newer_other =
+        other_bucket.join("2026-08-29T10-00-00-000Z_01a00000-0000-7000-8000-000000000002.jsonl");
+    std::fs::write(
+        &newer_other,
+        concat!(
+            r#"{"type":"session","version":3,"id":"other","cwd":"/work/other"}"#,
+            "\n",
+            r#"{"type":"message","id":"m","parentId":null,"#,
+            r#""message":{"role":"assistant","content":[{"type":"text","text":"ANOTHER FOLDER"}]}}"#,
+            "\n",
+        ),
+    )
+    .expect("write");
+    let at = |seconds: u64| std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+    for (path, seconds) in [(&mine, 1_000_000), (&newer_other, 1_000_060)] {
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .expect("open")
+            .set_modified(at(seconds))
+            .expect("mtime");
+    }
+    let mut command = bin();
+    // Every marker that outranks `OMPCODE`, so the host is found the way OMP's shells set it.
+    for marker in [
+        "PLANNOTATOR_TUI_HOST",
+        "CODEX_THREAD_ID",
+        "COPILOT_CLI",
+        "ANTIGRAVITY_AGENT",
+        "ANTIGRAVITY_CONVERSATION_ID",
+        "AI_AGENT",
+        "PI_CODING_AGENT",
+        "OPENCODE",
+        "GEMINI_CLI",
+    ] {
+        command.env_remove(marker);
+    }
+    let out = command
+        .env("HOME", &home)
+        .env("TMPDIR", &temp)
+        .env("OMPCODE", "1")
+        .env("PLANNOTATOR_TUI_CWD", &cwd)
+        .env_remove("PI_CODING_AGENT_SESSION_DIR")
+        .env_remove("PI_CODING_AGENT_DIR")
+        .args(["last", "--print"])
+        .output()
+        .expect("runs");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim_end(), expected.trim_end());
+}
+
 #[test]
 fn a_session_path_without_a_host_is_sniffed() {
     let (transcript, expected) = newest_pi_reply();
