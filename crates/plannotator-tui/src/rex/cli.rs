@@ -85,7 +85,16 @@ fn launch_review(args: &[String]) -> Result<()> {
         print!("{}", crate::terminal::document(&super::terminal::read(&rex, &block, *lines)?));
         return Ok(());
     }
-    launch::run(&rex, &block, &review, handoff, configured(placement)?)
+    let popup = launch::run(&rex, &block, &review, handoff, configured(placement)?)?;
+    print_popup(popup.as_deref());
+    Ok(())
+}
+
+/// A popup's floating layer ID, alone on stdout: Rex Annotate minimizes and restores that layer.
+fn print_popup(layer: Option<&str>) {
+    if let Some(layer) = layer {
+        println!("{layer}");
+    }
 }
 
 /// `--block`, else `REX_BLOCK`: the block the launcher was run from.
@@ -148,7 +157,9 @@ fn review_block(args: &[String]) -> Result<()> {
     let folder = fg.cwd.clone().with_context(|| format!("block {block} reports no folder"))?;
     let (repo, scope) = crate::review::scope::changes(&folder, &request)?;
     let review = Review::Code { scope, repo, gate };
-    launch::open(&rex, &block, &fg, &review, handoff, configured(placement)?)
+    let popup = launch::open(&rex, &block, &fg, &review, handoff, configured(placement)?)?;
+    print_popup(popup.as_deref());
+    Ok(())
 }
 
 /// The review pane's entry point. Rex closes the pane when this exits, so an error waits for

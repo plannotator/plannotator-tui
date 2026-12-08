@@ -182,6 +182,8 @@ fn scratch_config(dir: &Path, module: &str) -> Result<PathBuf> {
 #[allow(clippy::expect_used, reason = "tests assert by panicking")]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use crate::rex::annotate_tests::lua;
 
     struct Scratch(PathBuf);
 
@@ -231,14 +233,6 @@ mod tests {
         assert!(!text.contains("@BIN@"));
         assert!(module(Path::new("plannotator-tui")).is_err(), "a relative path would break under Rex");
         assert_eq!(lua_string("a\nb"), "\"a\\10b\"");
-    }
-
-    /// A Lua on PATH to run the module with.
-    #[cfg(unix)]
-    fn lua() -> Option<&'static str> {
-        ["lua", "luajit", "lua5.4", "lua5.3", "lua5.1"].into_iter().find(|bin| {
-            std::process::Command::new(bin).arg("-v").output().is_ok_and(|out| out.status.success())
-        })
     }
 
     // Unix paths: on Windows `/bin/pt` is not absolute. Rex runs on macOS.

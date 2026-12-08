@@ -11,13 +11,31 @@
 --                                   where reviews open: a full-size tab of their own, a split
 --                                   beside the pane, or a popup over it; default: [rex]
 --                                   placement in plannotator-tui's config, else a tab
+--   toggle = true                   with popups: an action's key also hides and shows the
+--                                   review it opened (see Toggle below)
 --   keys = { annotate_gate = "ctrl+cmd+a", annotate_last = false }
 --                                   change, add or drop keys; keys = false binds none. A key
 --                                   given here to any action takes it from a default. A key
 --                                   you rex.bind yourself wins when it comes after setup{}.
+--                                   A table gives the key its own options:
+--                                   annotate_last = { key = "shift+cmd+o", placement = "popup" };
+--                                   without key, the action keeps its default key (an
+--                                   action with no default key needs one)
 --   bin = "/path/to/plannotator-tui"
 --   resume = false                  don't let Rex reopen reviews after a restart; by default
 --                                   setup trusts plannotator-tui reviews under your home folder
+--
+-- Options per key: a key bound with placement or toggle uses them over setup's own:
+--
+--   rex.bind("shift+cmd+o", "annotate_last", { placement = "popup", toggle = true })
+--
+-- Toggle: the first press opens the review in a popup. A press while the popup has focus
+-- minimizes it, and the review keeps running; any Annotate key with toggle does, pressed in a
+-- popup the module remembers. A press in the pane it reviews brings it back with focus, unless
+-- that key's placement is a tab or a split: it opens one. Each pane keeps one popup per action,
+-- so another action's key opens a second review beside a minimized one. The module remembers
+-- its popups until Rex reloads its config. A Rex without session.set_layer_state opens a review
+-- on every press in the pane; a minimize Rex refuses shows Rex's error and opens nothing.
 
 local M = {}
 
@@ -68,7 +86,8 @@ local function launch(bin, placement, review, ctx)
     argv[#argv + 1] = "--placement"
     argv[#argv + 1] = placement
   end
-  -- plannotator-tui opens the review pane and exits; the review runs in that pane.
+  -- plannotator-tui opens the review pane and exits; the review runs in that pane. For a
+  -- popup it prints the popup's floating layer ID, and nothing else.
   local r, err = rex.exec(argv, { timeout = 20 })
   if r == nil then error("Annotate: cannot run " .. bin .. ": " .. tostring(err), 0) end
   if not r.ok then
@@ -76,6 +95,80 @@ local function launch(bin, placement, review, ctx)
     if message == "" then message = "Annotate: plannotator-tui exited with status " .. tostring(r.code) end
     error(message, 0)
   end
+  return (r.stdout or ""):match("^(layer:%S+)%s*$")
+end
+
+-- The review popups toggle opened, by the pane they review and the action that opened them:
+-- each popup's floating layer ID, as the launch printed it.
+M.popups = {}
+
+local function popup_key(block, name) return block .. " " .. name end
+
+-- The floating layers of a session view, by ID.
+local function floating(view)
+  local layers = {}
+  for _, w in ipairs(view.windows or {}) do
+    for _, layer in ipairs(w.layers or {}) do
+      if layer.kind == "floating" then layers[layer.layer_id] = layer end
+    end
+  end
+  return layers
+end
+
+-- Whether a layer of the view holds `block`.
+local function holds(layer, block)
+  for _, b in ipairs(layer.blocks or {}) do
+    if b.block_id == block then return true end
+  end
+  return false
+end
+
+-- Set a popup's layer state: true, or false and Rex's message. A Rex without
+-- session.set_layer_state answers false too.
+local function set_state(layer, state, focus)
+  local ok, result, err = pcall(rex.session.set_layer_state, { layer_id = layer, state = state, focus = focus })
+  if not ok then return false, tostring(result) end
+  if result == nil then return false, tostring(err) end
+  return true
+end
+
+-- With toggle on, before a launch: minimize the remembered popup that has focus, whatever
+-- Annotate key is pressed in it, or bring back, with focus, the one this action opened over the
+-- focused pane. A press whose placement is not a popup brings nothing back. True when it did
+-- either; false to open a review.
+function M.toggle(name, ctx, placement)
+  local view = rex.session.view{}
+  if view == nil then return false end
+  local layers = floating(view)
+  for key, layer in pairs(M.popups) do
+    if layers[layer] == nil then M.popups[key] = nil end -- the review has ended
+  end
+  for _, layer in pairs(M.popups) do
+    if holds(layers[layer], ctx.block_id) then
+      local ok, message = set_state(layer, "minimized")
+      -- Launching from here would review the review: say why instead.
+      if not ok then error("Annotate: cannot minimize the review: " .. message, 0) end
+      return true
+    end
+  end
+  if placement ~= nil and placement ~= "popup" then return false end
+  local layer = M.popups[popup_key(ctx.block_id, name)]
+  return layer ~= nil and (set_state(layer, "normal", true))
+end
+
+-- Run an action: `args` are the key's own, which win over setup's `opts`.
+local function run(bin, opts, action, ctx, args)
+  args = args or {}
+  local placement = args.placement or opts.placement
+  local toggle = args.toggle
+  if toggle == nil then toggle = opts.toggle end
+  if not toggle or ctx.block_id == nil then
+    launch(bin, placement, action.args, ctx)
+    return
+  end
+  if M.toggle(action.name, ctx, placement) then return end
+  local layer = launch(bin, placement, action.args, ctx)
+  if layer ~= nil then M.popups[popup_key(ctx.block_id, action.name)] = layer end
 end
 
 -- The scope flags a code review reports after its folder, which Rex keeps when it reruns one.
@@ -104,18 +197,17 @@ end
 function M.setup(opts)
   opts = opts or {}
   local bin = opts.bin or M.bin
-  -- plannotator-tui checks the placement when a review opens.
-  local placement = opts.placement
 
   for _, action in ipairs(M.actions) do
-    local review = action.args
     rex.action{
       name = action.name,
       title = action.title,
       description = action.description,
       category = "Annotate",
       keywords = "plannotator review annotate feedback agent",
-      run = function(ctx) launch(bin, placement, review, ctx) end,
+      -- What a key may pass. plannotator-tui checks the placement when a review opens.
+      args = { placement = "string?", toggle = "boolean?" },
+      run = function(ctx, args) run(bin, opts, action, ctx, args) end,
     }
   end
 
@@ -126,7 +218,8 @@ function M.setup(opts)
   local mine = opts.keys or {}
   -- A key the setup gives any action is theirs: a default on the same key steps aside.
   local taken = {}
-  for _, key in pairs(mine) do
+  for name, value in pairs(mine) do
+    local key = M.binding(name, value)
     if key then taken[M.key_id(key)] = true end
   end
   local function sorted(t)
@@ -142,9 +235,25 @@ function M.setup(opts)
     if mine[name] == nil and not taken[M.key_id(key)] then rex.bind(key, name) end
   end
   for _, name in ipairs(sorted(mine)) do
-    local key = mine[name]
-    if key then rex.bind(key, name) end
+    local key, args = M.binding(name, mine[name])
+    if key and args then
+      rex.bind(key, name, args)
+    elseif key then
+      rex.bind(key, name)
+    end
   end
+end
+
+-- An entry of setup's keys as a key and that key's own options: a key alone, false, or a table
+-- of key, placement and toggle. A table without a key keeps the action's default key, and is an
+-- error for an action that has none.
+function M.binding(name, value)
+  if type(value) ~= "table" then return value, nil end
+  local key = value.key or M.keys[name]
+  if key == nil then
+    error("Annotate: keys." .. name .. " has no default key: give it one, as { key = \"...\" }", 0)
+  end
+  return key, { placement = value.placement, toggle = value.toggle }
 end
 
 -- A key as one string whatever its spelling: `Cmd+Ctrl+P` and `ctrl+cmd+p` are one key.

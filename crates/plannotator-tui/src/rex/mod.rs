@@ -9,6 +9,8 @@
 
 pub(crate) mod agent;
 pub(crate) mod agents;
+#[cfg(all(test, unix))]
+mod annotate_tests;
 pub(crate) mod cli;
 pub(crate) mod command;
 pub(crate) mod install;

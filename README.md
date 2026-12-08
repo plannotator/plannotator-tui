@@ -919,7 +919,8 @@ Rex for Mac binds none of these keys by default. Change or add keys, or bind non
 
 ```lua
 require("plannotator.annotate").setup{
-  placement = "split",                       -- tab | split | popup; default: [rex] placement, else tab
+  placement = "popup",                       -- tab | split | popup; default: [rex] placement, else tab
+  toggle = true,                             -- with popups: a key also minimizes and restores one
   keys = { annotate_gate = "ctrl+cmd+a", annotate_last = false },
   -- annotate_review_pick = false leaves Ctrl+Cmd+P alone;
   -- keys = false binds none; the actions stay in the palette
@@ -930,6 +931,32 @@ require("plannotator.annotate").setup{
 A key you give any action in `keys` takes it from the default that had it: with
 `annotate_gate = "ctrl+cmd+p"`, Ctrl+Cmd+P opens the gate and the picker gets no key. A key
 you bind yourself with `rex.bind` wins when that line comes after `setup{}`.
+
+A key can have its own placement, which wins over the one from `setup{}` or the config file.
+Bind the key yourself, or give the action a table in `keys`:
+
+```lua
+rex.bind("shift+cmd+o", "annotate_last", { placement = "popup" })
+rex.bind("ctrl+cmd+o", "annotate_open", { placement = "split" })
+-- or: setup{ keys = { annotate_last = { key = "shift+cmd+o", placement = "popup" } } }
+-- (a table without `key` keeps the action's default key; for an action with no default key,
+-- setup{} stops with an error)
+```
+
+`toggle = true`, in `setup{}` or for one key, makes a popup's key also hide and show it:
+
+- The first press opens the review in a popup.
+- A press while the popup has focus minimizes it. The review keeps running, with its notes.
+  Any Annotate key with toggle does this when pressed in a popup the module opened.
+- A press in the pane it reviews brings the popup back, with focus. A key of the same action
+  whose placement is a tab or a split opens one instead.
+
+Each pane keeps one popup per action. In a pane with a minimized review, another action's key
+opens a second popup, and the minimized review comes back only with its own key. The module
+forgets its popups when Rex reloads its config. After a reload, a key opens a new review, and
+the old one stays minimized in Rex. Toggle needs `session.set_layer_state`. Preview.23 and
+preview.26 have it. A Rex without it opens a new review on every press in the pane, as without
+toggle. When Rex refuses to minimize a popup, the key shows Rex's error and opens nothing.
 
 A review opens full size in a tab of its own, as Herdr's overlay does. It can open instead in
 a split to the right of the pane, so the agent stays in view, or in a floating popup over the
@@ -991,7 +1018,8 @@ plannotator-tui rex review [--staged | --unstaged | --base REF | --commit SHA | 
 
 The pane is `--block <id>`, else `REX_BLOCK`, so an agent that runs a launcher in its own
 shell reviews itself; that is how it hands you a plan. `--placement split|popup|tab` overrides the
-config. `--paste` puts the feedback in the agent's prompt without pressing Enter and focuses the
+config. A popup launch prints the popup's Rex layer ID, alone on stdout, for Rex Annotate's
+toggle. `--paste` puts the feedback in the agent's prompt without pressing Enter and focuses the
 agent's pane, so you can edit it first; the header says `claude prompt in a1d6db`.
 `rex open --gate [--result-file <path>]` adds Approve for a sign-off, as `herdr open --gate` does.
 `rex review` reviews the git repository of the pane's folder, as `herdr review` does: a folder

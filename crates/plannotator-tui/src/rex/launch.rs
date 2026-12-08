@@ -158,14 +158,14 @@ pub(crate) fn agent(rex: &Rex, block: &str) -> Result<Foreground> {
     Ok(fg)
 }
 
-/// Open the review beside or over `block`.
+/// Open the review beside or over `block`; a popup's floating layer comes back.
 pub(crate) fn run(
     rex: &Rex,
     block: &str,
     review: &Review,
     handoff: Handoff,
     placement: RexPlacement,
-) -> Result<()> {
+) -> Result<Option<String>> {
     let fg = agent(rex, block)?;
     let review = match review {
         Review::Find { lines } => Review::Open(Some(newest_markdown(rex, block, &fg, *lines)?), None),
@@ -175,7 +175,7 @@ pub(crate) fn run(
 }
 
 /// Open `review`, resolved, beside or over `block`, where `fg` runs. A code review starts in the
-/// repository's root; anything else in the block's folder.
+/// repository's root; anything else in the block's folder. A popup's floating layer comes back.
 pub(crate) fn open(
     rex: &Rex,
     block: &str,
@@ -183,7 +183,7 @@ pub(crate) fn open(
     review: &Review,
     handoff: Handoff,
     placement: RexPlacement,
-) -> Result<()> {
+) -> Result<Option<String>> {
     let exe = std::env::current_exe().context("finding the plannotator-tui binary")?;
     let mut args = argv(&exe, block, fg, review, handoff)?;
     if placement == RexPlacement::Tab {
