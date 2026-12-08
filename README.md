@@ -942,10 +942,10 @@ placement = "tab"   # tab (full size, default) | split | popup
 ```
 
 The tab is a new tab (a Rex window) in the agent's session, named `Annotate · ` and the file,
-agent or folder it reviews. Send and `P` work as in a split. When the review ends, Rex closes
-its tab and plannotator-tui shows the pane it was opened from again, unless you have moved to
-another tab by then. Earlier releases opened a split by default; set `placement = "split"` to
-keep that.
+agent or folder it reviews, and Rex switches to it as it opens. Send and `P` work as in a
+split. When the review ends, Rex closes its tab and plannotator-tui shows the pane it was
+opened from again, unless you have moved to another tab by then. Earlier releases opened a
+split by default; set `placement = "split"` to keep that.
 
 While a review is open it reports itself waiting on you with Rex's [Program Status
 Protocol](https://www.superlogical.com/rex/docs/build/program-status) (OSC 7501), so Rex marks
