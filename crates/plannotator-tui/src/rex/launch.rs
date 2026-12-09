@@ -158,7 +158,8 @@ pub(crate) fn agent(rex: &Rex, block: &str) -> Result<Foreground> {
     Ok(fg)
 }
 
-/// Open the review beside or over `block`; a popup's floating layer comes back.
+/// Open the review beside or over `block`, or in a tab; a popup's floating layer or the tab's
+/// window comes back.
 pub(crate) fn run(
     rex: &Rex,
     block: &str,
@@ -175,7 +176,8 @@ pub(crate) fn run(
 }
 
 /// Open `review`, resolved, beside or over `block`, where `fg` runs. A code review starts in the
-/// repository's root; anything else in the block's folder. A popup's floating layer comes back.
+/// repository's root; anything else in the block's folder. A popup's floating layer or a tab's
+/// window comes back.
 pub(crate) fn open(
     rex: &Rex,
     block: &str,

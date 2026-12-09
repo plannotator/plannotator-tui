@@ -14,7 +14,8 @@ use crate::config::RexPlacement;
 const POPUP_BOUNDS: [f64; 4] = [0.05, 0.075, 0.9, 0.85];
 
 /// Open a block running `argv` in `cwd` beside or over `block`, or in a tab called `label`,
-/// and focus it. A popup's floating layer comes back, so Rex Annotate can minimize it later.
+/// and focus it. A popup's floating layer or a tab's window comes back: Rex Annotate minimizes
+/// that layer later, and asks the app that ran it to show that tab.
 pub(crate) fn open(
     rex: &Rex,
     block: &str,
@@ -35,10 +36,9 @@ pub(crate) fn open(
         }
         RexPlacement::Tab => {
             let opened = rex.api("session.new_window", &tab(label, &review))?;
-            if let Some(review) = first_block(&opened) {
-                let _ = rex.api("session.focus_block", &json!({ "block_id": review }));
-            }
-            opened
+            let window = new_window(&opened);
+            focus_tab(rex, window, first_block(&opened));
+            return Ok(window.map(str::to_owned));
         }
     };
     Ok(None)
@@ -49,9 +49,30 @@ fn new_layer(opened: &Value) -> Option<&str> {
     opened.get("layer_id").and_then(Value::as_str)
 }
 
+/// The tab a `session.new_window` made.
+fn new_window(opened: &Value) -> Option<&str> {
+    opened.get("window_id").and_then(Value::as_str)
+}
+
 /// The first block a `session.new_window` made: the review, in a tab of its own.
 fn first_block(opened: &Value) -> Option<&str> {
     opened.pointer("/block_ids/0").and_then(Value::as_str)
+}
+
+/// Make `window`, the review's new tab, the session's active window. A Rex that refuses
+/// `session.focus_window` gets `session.focus_block` on `review`, which also makes its window
+/// active. If both fail the tab stays open behind. The server's active window is not the tab
+/// Rex for Mac shows: the app keeps its own (#246), so Rex Annotate also asks the app that ran
+/// it to show the tab.
+fn focus_tab(rex: &Rex, window: Option<&str>, review: Option<&str>) {
+    if let Some(window) = window
+        && rex.api("session.focus_window", &json!({ "window_id": window })).is_ok()
+    {
+        return;
+    }
+    if let Some(review) = review {
+        let _ = rex.api("session.focus_block", &json!({ "block_id": review }));
+    }
 }
 
 /// The review's block: `argv` run directly, with no shell between Rex and the app.
@@ -77,10 +98,9 @@ fn layer(window: &str, review: &Value) -> Value {
 }
 
 /// `session.new_window` arguments: a tab in the agent's session holding only `review`. It opens
-/// behind and `open` then focuses the review, so the switch to it is a change of its own, made
-/// once the tab exists, as `rex focus` makes it. Rex for Mac kept showing the old tab when the
-/// new one was made active as it was created (#246). Rex closes the tab when the review exits;
-/// the review then shows the agent again.
+/// behind and `open` then focuses it, so the switch to it is a change of its own, made once the
+/// tab exists, as `rex focus` makes it. Rex closes the tab when the review exits; the review
+/// then shows the agent again.
 fn tab(label: &str, review: &Value) -> Value {
     json!({ "window_label": label, "focus": false, "layout": review })
 }
@@ -154,16 +174,17 @@ mod tests {
 
     #[test]
     fn the_review_to_focus_is_the_first_block_of_the_new_tab() {
-        // `session.new_window`'s answer, as Rex 2202 gives it.
+        // `session.new_window`'s answer, as Rex 2202 and 1.0 give it.
         let opened = json!({ "window_id": "window:w", "block_ids": ["block:review"], "revision": 7 });
+        assert_eq!(new_window(&opened), Some("window:w"));
         assert_eq!(first_block(&opened), Some("block:review"));
         assert_eq!(first_block(&json!({ "window_id": "window:w", "block_ids": [] })), None);
         assert_eq!(first_block(&json!({})), None);
     }
 
     /// A `rex` that logs each API call as its method, then the arguments it was sent, and
-    /// answers `session.new_window` as Rex 2202 does. `focus-fails` in the directory makes
-    /// `session.focus_block` fail.
+    /// answers `session.new_window` as Rex 2202 and 1.0 do. A file `focus_window-fails` or
+    /// `focus_block-fails` in its directory makes that call fail.
     #[cfg(unix)]
     fn fake_rex(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("plannotator-tui-place-{tag}-{}", std::process::id()));
@@ -172,9 +193,11 @@ mod tests {
             r#"#!/bin/sh
 echo "$3" >> {dir}/log
 cat >> {dir}/log; echo >> {dir}/log
+fails() {{ if [ -f {dir}/$1-fails ]; then echo boom >&2; exit 1; fi; }}
 case "$3" in
   session.new_window) echo '{{"window_id":"window:review","block_ids":["block:review"],"revision":7}}' ;;
-  session.focus_block) if [ -f {dir}/focus-fails ]; then echo boom >&2; exit 1; fi; echo '{{"revision":8}}' ;;
+  session.focus_window) fails focus_window; echo '{{"revision":8}}' ;;
+  session.focus_block) fails focus_block; echo '{{"revision":8}}' ;;
 esac
 "#,
             dir = dir.display()
@@ -183,30 +206,57 @@ esac
         dir
     }
 
+    /// The calls the fake `rex` in `dir` logged, in order, each as its method and its
+    /// arguments, and a fresh log for the next step.
+    #[cfg(unix)]
+    fn logged(dir: &Path) -> Vec<(String, Value)> {
+        let log = std::fs::read_to_string(dir.join("log")).unwrap_or_default();
+        std::fs::remove_file(dir.join("log")).ok();
+        let lines: Vec<&str> = log.lines().collect();
+        lines
+            .chunks(2)
+            .map(|call| (call[0].to_owned(), serde_json::from_str(call[1]).expect("arguments are JSON")))
+            .collect()
+    }
+
+    /// Open a review of `block:agent` in a tab, as the launcher does.
+    #[cfg(unix)]
+    fn open_tab(rex: &Rex) -> Result<Option<String>> {
+        open(rex, "block:agent", RexPlacement::Tab, None, &["/bin/pt".to_owned()], "Annotate")
+    }
+
     #[cfg(unix)]
     #[test]
-    fn a_tab_opens_behind_then_its_review_is_focused_and_a_failed_focus_still_opens_it() {
+    fn a_tab_opens_behind_then_its_window_is_focused_and_its_id_comes_back_for_rex_annotate() {
         let dir = fake_rex("tab");
         let rex = Rex::new(dir.join("rex"), "session:s".to_owned());
-        let open_tab =
-            || open(&rex, "block:agent", RexPlacement::Tab, None, &["/bin/pt".to_owned()], "Annotate");
-        open_tab().expect("the tab opens");
-        let log = std::fs::read_to_string(dir.join("log")).expect("log");
-        let lines: Vec<&str> = log.lines().collect();
-        assert_eq!(lines.len(), 4, "{log}");
-        assert_eq!(lines[0], "session.new_window");
-        let created: Value = serde_json::from_str(lines[1]).expect("json");
-        assert_eq!(created["focus"], false);
-        assert_eq!(lines[2], "session.focus_block");
-        assert_eq!(
-            serde_json::from_str::<Value>(lines[3]).expect("json"),
-            json!({ "block_id": "block:review" })
-        );
+        assert_eq!(open_tab(&rex).expect("the tab opens").as_deref(), Some("window:review"));
+        let calls = logged(&dir);
+        let methods: Vec<&str> = calls.iter().map(|(m, _)| m.as_str()).collect();
+        assert_eq!(methods, ["session.new_window", "session.focus_window"]);
+        assert_eq!(calls[0].1["focus"], false, "the tab exists before anything switches to it");
+        assert_eq!(calls[1].1, json!({ "window_id": "window:review" }));
+        std::fs::remove_dir_all(dir).ok();
+    }
 
-        std::fs::write(dir.join("focus-fails"), "").expect("flag");
-        open_tab().expect("a focus Rex refuses leaves the tab open behind, not an error");
-        let log = std::fs::read_to_string(dir.join("log")).expect("log");
-        assert_eq!(log.lines().filter(|l| *l == "session.focus_block").count(), 2, "{log}");
+    #[cfg(unix)]
+    #[test]
+    fn a_rex_without_focus_window_focuses_the_review_and_a_tab_nothing_focuses_still_opens() {
+        let dir = fake_rex("tab-fallback");
+        std::fs::write(dir.join("focus_window-fails"), "").expect("flag");
+        let rex = Rex::new(dir.join("rex"), "session:s".to_owned());
+        assert_eq!(open_tab(&rex).expect("not an error").as_deref(), Some("window:review"));
+        let calls = logged(&dir);
+        let methods: Vec<&str> = calls.iter().map(|(m, _)| m.as_str()).collect();
+        assert_eq!(methods, ["session.new_window", "session.focus_window", "session.focus_block"]);
+        assert_eq!(calls[2].1, json!({ "block_id": "block:review" }));
+
+        std::fs::write(dir.join("focus_block-fails"), "").expect("flag");
+        let opened = open_tab(&rex).expect("a focus Rex refuses leaves the tab open behind, not an error");
+        assert_eq!(opened.as_deref(), Some("window:review"));
+        let calls = logged(&dir);
+        let methods: Vec<&str> = calls.iter().map(|(m, _)| m.as_str()).collect();
+        assert_eq!(methods, ["session.new_window", "session.focus_window", "session.focus_block"]);
         std::fs::remove_dir_all(dir).ok();
     }
 
