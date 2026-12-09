@@ -72,6 +72,15 @@ M.actions = {
     description = "Pick what to review in the pane's git repository (uncommitted, unstaged, staged, a recent commit) and send feedback to its agent." },
 }
 
+-- Whether an app ran the action, from one of its keys or its palette, and so can be asked to
+-- show a tab: it performs the actions the run queues for it once the run returns. Run from the
+-- CLI (`rex do`), Rex hands queued actions to the CLI, which shows nothing and fails.
+local function app_ran(ctx)
+  if ctx.client_id == nil or ctx.session_id == nil then return false end
+  if rex.client == nil or rex.client.queue == nil then return false end
+  return ctx.origin == "key" or ctx.origin == "palette"
+end
+
 local function launch(bin, placement, review, ctx)
   if ctx.block_id == nil then error("Annotate: no pane to review", 0) end
   local argv = { bin, "rex" }
@@ -87,15 +96,27 @@ local function launch(bin, placement, review, ctx)
     argv[#argv + 1] = placement
   end
   -- plannotator-tui opens the review pane and exits; the review runs in that pane. For a
-  -- popup it prints the popup's floating layer ID, and nothing else.
-  local r, err = rex.exec(argv, { timeout = 20 })
+  -- popup it prints the popup's floating layer ID, for a tab the tab's window ID, and nothing
+  -- else. PLANNOTATOR_TUI_REX_ACTION tells it that this action asks the app to show the tab;
+  -- without it, plannotator-tui asks the app that shows the pane itself.
+  local env = app_ran(ctx) and { PLANNOTATOR_TUI_REX_ACTION = "1" } or nil
+  local r, err = rex.exec(argv, { timeout = 20, env = env })
   if r == nil then error("Annotate: cannot run " .. bin .. ": " .. tostring(err), 0) end
   if not r.ok then
     local message = (r.stderr or ""):gsub("^%s+", ""):gsub("%s+$", "")
     if message == "" then message = "Annotate: plannotator-tui exited with status " .. tostring(r.code) end
     error(message, 0)
   end
-  return (r.stdout or ""):match("^(layer:%S+)%s*$")
+  local out = r.stdout or ""
+  return out:match("^(layer:%S+)%s*$"), out:match("^(window:%S+)%s*$")
+end
+
+-- Show a review's new tab, `window`, in the app that ran the action. The server has made it
+-- the active tab, but Rex for Mac keeps its own selected tab and changes it only by its own
+-- actions, such as session.select. No Remote Control is needed: the app runs it itself.
+local function show(ctx, window)
+  if window == nil or not app_ran(ctx) then return end
+  pcall(rex.client.queue, "session.select", { session_id = ctx.session_id, window_id = window })
 end
 
 -- The review popups toggle opened, by the pane they review and the action that opened them:
@@ -163,12 +184,14 @@ local function run(bin, opts, action, ctx, args)
   local toggle = args.toggle
   if toggle == nil then toggle = opts.toggle end
   if not toggle or ctx.block_id == nil then
-    launch(bin, placement, action.args, ctx)
+    local _, window = launch(bin, placement, action.args, ctx)
+    show(ctx, window)
     return
   end
   if M.toggle(action.name, ctx, placement) then return end
-  local layer = launch(bin, placement, action.args, ctx)
+  local layer, window = launch(bin, placement, action.args, ctx)
   if layer ~= nil then M.popups[popup_key(ctx.block_id, action.name)] = layer end
+  show(ctx, window)
 end
 
 -- The scope flags a code review reports after its folder, which Rex keeps when it reruns one.
