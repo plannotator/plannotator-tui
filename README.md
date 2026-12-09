@@ -969,10 +969,12 @@ placement = "tab"   # tab (full size, default) | split | popup
 ```
 
 The tab is a new tab (a Rex window) in the agent's session, named `Annotate · ` and the file,
-agent or folder it reviews, and it takes focus as it opens. The server makes it the session's
-active tab, but Rex for Mac keeps its own selected tab, so Rex Annotate also asks the app that
-ran the action to show it (Rex's `session.select` action). Send and `P` work as in a split. When the review ends, Rex closes its tab and plannotator-tui shows the pane it was
-opened from again, unless you have moved to another tab by then. Earlier releases opened a
+agent or folder it reviews. Opened from a key or the palette, Rex switches to the tab: the
+server makes it the session's active tab, and Rex Annotate asks the app that ran the action to
+show it, since Rex for Mac keeps its own selected tab. Opened from a shell or by an agent, the
+tab opens and becomes the server's active tab, but Rex may stay on the tab you are on. Send and
+`P` work as in a split. When the review ends, Rex closes its tab and plannotator-tui shows the
+pane it was opened from again, unless you have moved to another tab by then. Earlier releases opened a
 split by default; set `placement = "split"` to keep that.
 
 While a review is open it reports itself waiting on you with Rex's [Program Status
@@ -1003,13 +1005,8 @@ review now reports `review <folder> <scope flags>`, and most of them no longer m
 To see what Rex would rerun in a pane, and why it would not, run
 `rex block call -b "$REX_BLOCK" program_resume_records` there.
 
-Rex Annotate's actions work with the app's Remote Control setting off: the app runs them
-itself. Two requests need it on, because a program other than the app makes them:
-
-- A launcher run from a shell or by an agent asks the app that shows the pane to show the
-  review's tab. With Remote Control off, the tab opens behind the one you are on.
-- When a review in a tab ends, it asks the app that shows it to show the agent's tab. With
-  Remote Control off, Rex for Mac shows the tab you used last when the review's tab closes.
+Everything works with the app's Remote Control setting off: the app runs Rex Annotate's
+actions itself, and the rest goes through the Rex server.
 
 ### Launchers
 
@@ -1026,8 +1023,8 @@ plannotator-tui rex review [--staged | --unstaged | --base REF | --commit SHA | 
 The pane is `--block <id>`, else `REX_BLOCK`, so an agent that runs a launcher in its own
 shell reviews itself; that is how it hands you a plan. `--placement split|popup|tab` overrides the
 config. A popup launch prints the popup's Rex layer ID, alone on stdout, for Rex Annotate's
-toggle, and a tab launch prints the tab's Rex window ID. `--paste` puts the feedback in the agent's prompt without pressing Enter and focuses the
-agent's pane, so you can edit it first; the header says `claude prompt in a1d6db`.
+toggle, and a tab launch prints the tab's Rex window ID. `--paste` puts the feedback in the
+agent's prompt without pressing Enter and focuses the agent's pane, so you can edit it first; the header says `claude prompt in a1d6db`.
 `rex open --gate [--result-file <path>]` adds Approve for a sign-off, as `herdr open --gate` does.
 `rex review` reviews the git repository of the pane's folder, as `herdr review` does: a folder
 that is not in a repository, or a scope you named with no changes to review, fails before any

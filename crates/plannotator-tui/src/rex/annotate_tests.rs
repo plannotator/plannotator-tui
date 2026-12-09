@@ -21,7 +21,7 @@ pub(super) fn lua() -> Option<&'static str> {
 /// A fake `rex` holding one window, `window:w`, with the agent's pane `block:agent`. Each
 /// launch is logged as `exec` and its flags; a popup launch adds a floating layer `layer:N`
 /// holding `block:reviewN` and prints its ID, as `plannotator-tui rex` does, and a tab launch
-/// prints `window:review` and logs whether the action told the launcher it runs it (`action`).
+/// prints `window:review`.
 /// With `meanwhile`, someone else's popup, `layer:lazygit`, opens first. Layer state changes
 /// are logged as `state`, and client actions queued for the app as `queue`.
 /// `press(name, block, args, client, origin)` runs an action as a key (or `origin`) in the app
@@ -34,7 +34,7 @@ local can_set_state, meanwhile = true, false
 rex = {
   action = function(a) actions[a.name] = a end,
   bind = function() end,
-  exec = function(argv, opts)
+  exec = function(argv)
     local flags = {}
     for i = 3, #argv do
       if argv[i] ~= "--block" and argv[i - 1] ~= "--block" and argv[i] ~= "--session" and argv[i - 1] ~= "--session" then
@@ -42,10 +42,7 @@ rex = {
       end
     end
     log[#log + 1] = "exec " .. table.concat(flags, " ")
-    if argv[#argv] == "tab" then
-      log[#log + 1] = "action " .. tostring(opts and opts.env and opts.env.PLANNOTATOR_TUI_REX_ACTION)
-      return { ok = true, stdout = "window:review\n" }
-    end
+    if argv[#argv] == "tab" then return { ok = true, stdout = "window:review\n" } end
     if argv[#argv] ~= "popup" then return { ok = true, stdout = "" } end
     if meanwhile then
       layers[#layers + 1] = { layer_id = "layer:lazygit", kind = "floating", blocks = { { block_id = "block:lazygit" } } }
@@ -242,7 +239,6 @@ fn a_tab_key_for_the_same_action_opens_a_tab_but_minimizes_the_popup_it_is_press
             "exec last --placement popup",
             "state layer:1 minimized",
             "exec last --placement tab",
-            "action nil",
             "state layer:1 normal focus",
         ]
     );
@@ -289,28 +285,43 @@ fn a_tab_a_key_opens_is_shown_by_the_app_that_pressed_it_once_the_action_returns
                  press('annotate_open', 'block:agent', { placement = 'tab' }, 'client:mac', 'palette')\n\
                  press('annotate_open', 'block:agent', { placement = 'tab' }, 'client:cli', 'api')\n\
                  press('annotate_open', 'block:agent', { placement = 'tab' })\n\
-                 press('annotate_open', 'block:agent', { placement = 'split' }, 'client:mac')";
+                 press('annotate_open', 'block:agent', { placement = 'split' }, 'client:mac')\n\
+                 press('annotate_open', 'block:agent', { placement = 'popup' }, 'client:mac')";
     assert_eq!(
         run(lua, "tab", "{ keys = false, resume = false }", steps),
         [
             "exec last --placement tab",
-            "action 1",
             "queue session.select session:s window:review",
             "exec open --placement tab",
-            "action 1",
             "queue session.select session:s window:review",
-            // Run from the CLI, or with no client: the launcher asks the app itself.
+            // Run from the CLI, or with no client: no app ran it, so none is asked.
             "exec open --placement tab",
-            "action nil",
             "exec open --placement tab",
-            "action nil",
-            // A split shows itself.
+            // A split or a popup prints no window: nothing is queued.
             "exec open --placement split",
+            "exec open --placement popup",
         ]
     );
     let toggled = "press('annotate_last', 'block:agent', { placement = 'tab' }, 'client:mac')";
     assert_eq!(
         run(lua, "tab-toggle", "{ keys = false, resume = false, toggle = true }", toggled),
-        ["exec last --placement tab", "action 1", "queue session.select session:s window:review"]
+        ["exec last --placement tab", "queue session.select session:s window:review"]
+    );
+}
+
+#[test]
+fn a_rex_without_client_queue_opens_the_tab_as_before_without_an_error() {
+    let Some(lua) = lua() else {
+        eprintln!("no Lua on PATH; skipping");
+        return;
+    };
+    let steps = "rex.client = nil\n\
+                 press('annotate_last', 'block:agent', { placement = 'tab' }, 'client:mac')\n\
+                 rex.client = { queue = function() error('queue refused') end }\n\
+                 press('annotate_last', 'block:agent', { placement = 'tab' }, 'client:mac')";
+    assert_eq!(
+        run(lua, "no-queue", "{ keys = false, resume = false }", steps),
+        ["exec last --placement tab", "exec last --placement tab"],
+        "no error is logged"
     );
 }

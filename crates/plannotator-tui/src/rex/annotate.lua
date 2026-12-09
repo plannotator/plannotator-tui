@@ -97,10 +97,8 @@ local function launch(bin, placement, review, ctx)
   end
   -- plannotator-tui opens the review pane and exits; the review runs in that pane. For a
   -- popup it prints the popup's floating layer ID, for a tab the tab's window ID, and nothing
-  -- else. PLANNOTATOR_TUI_REX_ACTION tells it that this action asks the app to show the tab;
-  -- without it, plannotator-tui asks the app that shows the pane itself.
-  local env = app_ran(ctx) and { PLANNOTATOR_TUI_REX_ACTION = "1" } or nil
-  local r, err = rex.exec(argv, { timeout = 20, env = env })
+  -- else.
+  local r, err = rex.exec(argv, { timeout = 20 })
   if r == nil then error("Annotate: cannot run " .. bin .. ": " .. tostring(err), 0) end
   if not r.ok then
     local message = (r.stderr or ""):gsub("^%s+", ""):gsub("%s+$", "")
@@ -113,7 +111,8 @@ end
 
 -- Show a review's new tab, `window`, in the app that ran the action. The server has made it
 -- the active tab, but Rex for Mac keeps its own selected tab and changes it only by its own
--- actions, such as session.select. No Remote Control is needed: the app runs it itself.
+-- actions, such as session.select. No Remote Control is needed: the app runs it itself. Only a
+-- tab launch prints a window ID, so only a tab is shown this way.
 local function show(ctx, window)
   if window == nil or not app_ran(ctx) then return end
   pcall(rex.client.queue, "session.select", { session_id = ctx.session_id, window_id = window })

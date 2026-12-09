@@ -177,8 +177,7 @@ pub(crate) fn run(
 
 /// Open `review`, resolved, beside or over `block`, where `fg` runs. A code review starts in the
 /// repository's root; anything else in the block's folder. A popup's floating layer or a tab's
-/// window comes back. Run by Rex Annotate ([`super::place::ACTION_VAR`]), the action asks its app
-/// to show a tab; run from anywhere else, the launcher asks the app that shows `block`.
+/// window comes back.
 pub(crate) fn open(
     rex: &Rex,
     block: &str,
@@ -202,8 +201,7 @@ pub(crate) fn open(
         Review::Code { repo, .. } => Some(repo.as_path()),
         _ => fg.cwd.as_deref(),
     };
-    let action_shows = std::env::var_os(super::place::ACTION_VAR).is_some_and(|v| v == "1");
-    super::place::open(rex, block, placement, cwd, &args, &tab_label(fg, review), action_shows)
+    super::place::open(rex, block, placement, cwd, &args, &tab_label(fg, review))
 }
 
 /// The Pi session a `last` review of a Pi shows, when `registry` lists a running one for its
