@@ -254,6 +254,9 @@ esac
         std::fs::write(dir.join("focus_block-fails"), "").expect("flag");
         let opened = open_tab(&rex).expect("a focus Rex refuses leaves the tab open behind, not an error");
         assert_eq!(opened.as_deref(), Some("window:review"));
+        let calls = logged(&dir);
+        let methods: Vec<&str> = calls.iter().map(|(m, _)| m.as_str()).collect();
+        assert_eq!(methods, ["session.new_window", "session.focus_window", "session.focus_block"]);
         std::fs::remove_dir_all(dir).ok();
     }
 

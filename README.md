@@ -973,9 +973,10 @@ agent or folder it reviews. Opened from a key or the palette, Rex switches to th
 server makes it the session's active tab, and Rex Annotate asks the app that ran the action to
 show it, since Rex for Mac keeps its own selected tab. Opened from a shell or by an agent, the
 tab opens and becomes the server's active tab, but Rex may stay on the tab you are on. Send and
-`P` work as in a split. When the review ends, Rex closes its tab and plannotator-tui shows the
-pane it was opened from again, unless you have moved to another tab by then. Earlier releases opened a
-split by default; set `placement = "split"` to keep that.
+`P` work as in a split. When the review ends, Rex closes its tab and plannotator-tui focuses
+the pane it was opened from again, unless you have moved to another tab by then; Rex for Mac
+1.0 may show a different neighbouring tab. Earlier releases opened a split by default; set
+`placement = "split"` to keep that.
 
 While a review is open it reports itself waiting on you with Rex's [Program Status
 Protocol](https://www.superlogical.com/rex/docs/build/program-status) (OSC 7501), so Rex marks
