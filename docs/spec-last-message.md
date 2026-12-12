@@ -55,12 +55,16 @@ pub mod codex {
 pub enum HostError { NoTranscript(String), NoMessages(String), Io(std::io::Error) }
 ```
 
-Human-prompt filter (decision 9) applies to `Role::Human`: not `isMeta`, not sidechain, not
-`<local-command-…>` / `<system-reminder>` / `<system-notification>` / `<task-notification>`
-prefixes, not a `!` shell command (`<bash-input>`, `<bash-stdout>`, `<bash-stderr>`), not the
-`[Request interrupted by user…]` marker, and not a tool result (it has no text block). A slash
-command (`<command-name>` with `<command-message>` and `<command-args>`) is kept as the command
-typed, `/name args`.
+Human-prompt filter (decision 9) applies to `Role::Human`: not `isMeta`, not sidechain, not a
+compact summary, and not a tool result (it has no text block). A slash command (`<command-name>`
+with `<command-message>` and `<command-args>`, in either order) is kept as the command typed,
+`/name args`; a name written without the slash gets one. Otherwise each text block is kept
+unless it is machinery, by the rule Claude Code uses for its own session titles: it opens with
+a lowercase tag (`<local-command-stdout>`, `<local-command-caveat>`, `<bash-input>`,
+`<bash-stdout>`, `<system-reminder>`, `<task-notification>` and the like), or it is a marker
+Claude Code writes (`[Request interrupted…`, `[This turn ended before it finished`,
+`[Tool call did not complete`, `[Tool call interrupted`, `Operation stopped by hook:`). An
+entry with no block left is not a prompt.
 
 ### The prompt each reply answers
 
@@ -75,13 +79,25 @@ answers:
   a reply with none before it has `None`.
 - What each host yields as `Role::Human`, so as a prompt:
   - Claude Code, Droid: the filter above.
-  - Codex: the `user_message` event, which holds what was typed. A rollout with no such events
-    falls back to `user` message items, skipping the context Codex writes as user items
-    (`<environment_context>`, `<user_instructions>`, `# AGENTS.md instructions`,
-    `<permissions instructions>`, `<user_shell_command>`, `<turn_aborted>`).
-  - pi, Oh My Pi, Command Code: `user` messages; tool results (`toolResult`), shell commands
-    (`bashExecution`) and extension messages have roles of their own. pi's expansion of
-    `/skill:name args` into a `<skill …>` element reads back as `/skill:name args`.
+  - Codex: the prompt event, which holds the text submitted: `user_message` (`message`) in a
+    legacy rollout, `item_completed` with a `UserMessage` item (its `text` inputs) in a
+    paginated one, the default since 0.147. A `user_message` with a `kind` other than `plain`
+    (late-2025 versions logged context that way) is not a prompt. A rollout with no such events
+    falls back to `user` message items, skipping any item with a context block (Codex's own
+    list: `<environment_context>`, `# AGENTS.md instructions`, `<user_instructions>`, `<skill>`,
+    `<user_shell_command>`, `<turn_aborted>`, `<subagent_notification>`, `<external_…>`,
+    `<codex_internal_context …>`, `<hook_prompt …>` and the like, plus `<user_action>` review
+    results and the compaction summary) and the label blocks around an attached image. Either
+    way, context an editor adds before `## My request for Codex:` is cut, as Codex cuts it for
+    thread titles.
+  - pi, Oh My Pi, Command Code: `user` messages (content as blocks, or a plain string); tool
+    results (`toolResult`), shell commands (`bashExecution`), OMP's `developer` messages and
+    extension messages (`custom_message` entries) are not prompts. pi's expansion of
+    `/skill:name args` into a `<skill name=… location=…>` element reads back as
+    `/skill:name args`. Oh My Pi stores a skill invocation as a `custom_message` with
+    `customType` `skill-prompt`; it reads as `details.prompt` (the draft as typed), else
+    `/skill:<details.name> <details.args>`. A prompt template is stored expanded, so it reads
+    as the expanded text.
   - Antigravity: the `<USER_REQUEST>` element of a `USER_INPUT` step, without the
     `<ADDITIONAL_METADATA>` around it.
   - Copilot (`user.message` `content`, not `transformedContent`), Hermes (`user` rows) and
@@ -89,13 +105,15 @@ answers:
 - Picker: each row is two lines when any reply has a prompt: the time and first line, then
   the prompt on one line (whitespace collapsed), dimmed and cut to the width; a reply without
   one says `(no prompt in the transcript)`. The cursor marks both lines; a click on either
-  opens the reply. With no prompts at all, rows stay one line.
+  opens the reply. With no prompts at all, or in a terminal too short for a box of two-line
+  rows (fewer than 6 rows), rows stay one line. The box is never larger than the screen.
 - Reply view: the prompt is quoted above the reply, dimmed, behind a bar in the gutter column,
   in at most 4 rows (blank lines left out); a longer prompt shows 3 rows and
   `… N more rows of the prompt`. The rows are carved out of the body before the document is
   laid out, so they are never document rows: no selection or note can reach them, feedback
   never quotes them, and line numbers are the reply's. The document keeps at least 6 rows, so
-  a short pane shows fewer prompt rows, or none.
+  a short pane shows fewer prompt rows, or none. With room for one row only, a longer prompt
+  shows its first row ending in `…`.
 
 Fixtures: `crates/plannotator-tui-hosts/tests/fixtures/claude-code.jsonl` and `codex.jsonl`,
 cut from real transcripts on this machine with every text body replaced by a short
