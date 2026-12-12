@@ -79,8 +79,14 @@ impl Diff {
             }
             (theme, _) => theme.and_then(Result::ok),
         };
+        self.used_file = theme.as_ref().and(settings.theme_file.clone());
         self.file_appearance = theme.as_ref().and_then(CustomTheme::appearance);
         self.engine.set_theme(theme)
+    }
+
+    /// The theme file it draws with, when one is set and could be used.
+    pub(in crate::review) fn theme_file(&self) -> Option<&str> {
+        self.used_file.as_deref()
     }
 
     /// Dark or light, as the theme file's `type` says, when it says.

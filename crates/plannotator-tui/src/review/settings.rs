@@ -298,8 +298,11 @@ impl Screen {
                         format!("auto \u{b7} {}", if light() { "light" } else { "dark" })
                     }
                 };
-                match now.theme_file.as_deref() {
-                    Some(file) => format!("{} \u{b7} {kind}", file.rsplit('/').next().unwrap_or(file)),
+                match self.diff.theme_file() {
+                    Some(file) => {
+                        let name = std::path::Path::new(file).file_name().map(|name| name.to_string_lossy());
+                        format!("{} \u{b7} {kind}", name.unwrap_or(file.into()))
+                    }
                     None => kind,
                 }
             }
@@ -319,6 +322,9 @@ impl Screen {
         }
         let back = step == Step::Back;
         let stepped = self.split_stepped(step == Step::On);
+        // A theme file's `type` says dark or light over `theme`: the row leaves `theme` as it is
+        // rather than change, and remember, what the diff would not show.
+        let typed = self.diff.file_appearance().is_some();
         let now = &mut self.settings.now;
         match row {
             Row::Layout => {
@@ -343,6 +349,7 @@ impl Screen {
                     [InlineChanges::Word, InlineChanges::WordAlt, InlineChanges::Char, InlineChanges::None];
                 now.inline_changes = cycle(&order, now.inline_changes, back);
             }
+            Row::Theme if typed => {}
             Row::Theme => {
                 now.theme = cycle(&[DiffTheme::Auto, DiffTheme::Dark, DiffTheme::Light], now.theme, back);
             }
@@ -354,6 +361,9 @@ impl Screen {
         self.settings_changed();
         self.status = Some(match row {
             Row::Whitespace => self.whitespace_status(),
+            Row::Theme if typed => {
+                format!("colors {}, as the theme file's type says", self.setting_value(row))
+            }
             _ => format!("{} {}", row.label().to_lowercase(), self.setting_value(row)),
         });
     }

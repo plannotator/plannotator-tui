@@ -78,6 +78,8 @@ pub(super) struct Diff {
     terminal_background: bool,
     /// The theme file it draws with, as last set.
     theme_file: Option<String>,
+    /// That theme file, when it could be used: one that could not leaves Pierre's colours.
+    used_file: Option<String>,
     /// Dark or light, as that theme file's `type` says, when it says.
     file_appearance: Option<diffs_rs::theme::Appearance>,
     /// The whole-file view: always unified, so no layout or split ratio applies.
@@ -133,6 +135,7 @@ impl Diff {
             drawn: false,
             terminal_background: false,
             theme_file: None,
+            used_file: None,
             file_appearance: None,
         }
     }

@@ -16,6 +16,7 @@ use super::whole_flow::settle_whole;
 use super::*;
 use crate::config::review::{DiffTheme, ReviewConfig};
 use crate::review::diff::{Diff, Progress};
+use crate::review::settings::{ROWS, Row};
 
 fn buffer(screen: &mut Screen) -> Buffer {
     let mut terminal = Terminal::new(TestBackend::new(160, 40)).expect("terminal");
@@ -214,6 +215,30 @@ fn a_theme_file_the_diff_cannot_use_is_named_with_why_as_the_review_opens() {
     let status = screen.status.as_deref().unwrap_or_default();
     let named = status.contains(&format!("theme_file {} not used", theme.display()));
     assert!(named && status.contains("missing field `colors`"), "{status:?}");
+    let colors = screen.setting_value(Row::Theme);
+    assert!(!colors.contains("theme.json"), "the menu does not name a file it can't use: {colors:?}");
+}
+
+#[test]
+fn the_colors_row_names_a_typed_theme_file_and_leaves_theme_as_it_is() {
+    let fixture = Fixture::new("look-theme-file-menu");
+    fixture.write("notes.txt", "changed\n");
+    let theme = fixture.dir.join("dusk.json");
+    std::fs::write(&theme, THEME.replacen('{', "{\n  \"type\": \"dark\",", 1)).expect("theme");
+    fixture.write_config(&format!("[review]\ntheme_file = '{}'\ntheme = \"light\"\n", theme.display()));
+    let mut screen = fixture.open_configured();
+    assert_eq!(screen.setting_value(Row::Theme), "dusk.json \u{b7} dark");
+    buffer(&mut screen);
+    let at = ROWS.iter().position(|row| *row == Row::Theme).expect("the Colors row");
+    keys(&mut screen, &format!(",{}", "j".repeat(at)));
+    assert_eq!(screen.mode, crate::review::Mode::Settings(at));
+    press(&mut screen, KeyCode::Right);
+    buffer(&mut screen);
+    assert_eq!(screen.settings.now.theme, DiffTheme::Light, "theme as the config file says");
+    assert_eq!(screen.diff.options().appearance, Appearance::Dark, "the file's type");
+    assert!(!fixture.state().exists(), "nothing new to remember");
+    let status = screen.status.as_deref().unwrap_or_default();
+    assert!(status.contains("dusk.json") && status.contains("type says"), "{status:?}");
 }
 
 #[test]
