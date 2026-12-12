@@ -34,7 +34,7 @@ fn the_v1_reply_limit_counts_replies_with_text() {
     // n counts replies with text; the prompt between them and the aborted assistant turn
     // do not consume a slot.
     let two = opencode::messages_for_session(db.file(), "ses_main", Schema::V1, 2).expect("two");
-    assert_eq!(two.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["msg_5", "msg_4", "msg_2"]);
+    assert_eq!(two.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["msg_5", "msg_4", "msg_2", "msg_1"]);
 }
 
 #[test]

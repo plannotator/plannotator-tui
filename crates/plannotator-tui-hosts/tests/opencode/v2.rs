@@ -26,10 +26,10 @@ fn payload_text_blocks_join_in_order_and_reasoning_is_not_reply_text() {
 fn the_v2_reply_limit_counts_replies_with_payload_text() {
     let db = Db::new("v2-payload-limit");
     let _writer = populate_v2(db.file());
-    // A limit of one stops at the newest reply: the reasoning-only turn and the switch rows
-    // take no slot, so the next reply is not reached.
+    // A limit of one stops at the newest reply and the prompt it answers: the reasoning-only
+    // turn and the switch rows take no slot, and no older reply is read.
     let one = opencode::messages_for_session(db.file(), "ses2_new", Schema::V2, 1).expect("one");
-    assert_eq!(one.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["msg2_3"]);
+    assert_eq!(one.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["msg2_3", "msg2_1"]);
     let two = opencode::messages_for_session(db.file(), "ses2_new", Schema::V2, 2).expect("two");
     assert_eq!(two.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["msg2_3", "msg2_1"]);
 }

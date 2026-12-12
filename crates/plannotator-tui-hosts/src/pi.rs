@@ -258,19 +258,36 @@ fn messages_on_branch(
     let messages =
         entries.iter().rev().filter(|e| e.id.as_ref().is_some_and(|i| active.contains(i))).filter_map(|e| {
             let (role, text) = e.message.as_ref()?;
-            let role = match role.as_str() {
-                "assistant" => Role::Assistant,
-                "user" => Role::Human,
+            let (role, text) = match role.as_str() {
+                "assistant" => (Role::Assistant, text.clone()),
+                "user" => (Role::Human, typed_prompt(text)),
                 _ => return None,
             };
             (!text.trim().is_empty()).then(|| Message {
                 id: e.id.clone().unwrap_or_default(),
                 role,
-                text: text.clone(),
+                text,
                 at: e.timestamp.clone(),
             })
         });
     crate::through_replies(messages, n)
+}
+
+/// A user message as typed. pi expands `/skill:name args` into the skill's whole body in a
+/// `<skill name="…" location="…">` element followed by the arguments; that reads back as the
+/// command. Anything else is the prompt as written. (Tool results and shell commands have
+/// roles of their own and never get here.)
+fn typed_prompt(text: &str) -> String {
+    let skill = text
+        .trim_start()
+        .strip_prefix("<skill name=\"")
+        .and_then(|rest| rest.split_once('"'))
+        .and_then(|(name, rest)| rest.split_once("</skill>").map(|(_, args)| (name, args.trim())));
+    match skill {
+        Some((name, "")) => format!("/skill:{name}"),
+        Some((name, args)) => format!("/skill:{name} {args}"),
+        None => text.to_owned(),
+    }
 }
 
 fn active_branch(entries: &[Entry]) -> Option<std::collections::HashSet<String>> {

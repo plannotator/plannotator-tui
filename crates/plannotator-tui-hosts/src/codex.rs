@@ -63,8 +63,9 @@ pub fn is_subagent(path: &Path) -> bool {
         .is_some()
 }
 
-/// The newest `n` assistant messages of the active turn, newest first. `files` are the
-/// thread's transcripts oldest first; entries are read across them in order.
+/// The active turn's messages, newest first, through the `n`th newest assistant message and
+/// the prompt it answers. `files` are the thread's transcripts oldest first; entries are read
+/// across them in order.
 ///
 /// The active turn starts at the newest `task_started` that follows the newest
 /// `task_complete`; when every turn has completed, the whole thread counts.
@@ -82,38 +83,83 @@ pub fn parse_messages(files: &[String], n: usize) -> Vec<Message> {
         .find(|(i, v)| event(v, "task_started") && last_complete.is_none_or(|c| *i > c))
         .map(|(i, _)| i);
     let scope = entries.get(active_start.unwrap_or(0)..).unwrap_or_default();
-    assistant_messages(scope.iter().rev()).take(n).collect()
+    let events = scope.iter().any(|v| event(v, "user_message"));
+    let messages = scope.iter().rev().filter_map(|v| assistant_message(v).or_else(|| prompt(v, events)));
+    crate::through_replies(messages, n)
 }
 
 /// Whether any turn of the thread has an assistant message with text, the active one or an
 /// earlier one: a thread that has replied before is not new, whatever its current turn holds.
 pub fn has_reply(files: &[String]) -> bool {
-    assistant_messages(entries(files).iter()).next().is_some()
+    entries(files).iter().any(|v| assistant_message(v).is_some())
 }
 
 fn entries(files: &[String]) -> Vec<Value> {
     files.iter().flat_map(|f| f.lines()).filter_map(|l| serde_json::from_str(l.trim()).ok()).collect()
 }
 
-/// The assistant messages with text among `entries`, in the order given.
-fn assistant_messages<'a>(entries: impl Iterator<Item = &'a Value>) -> impl Iterator<Item = Message> {
-    entries
-        .filter(|v| v.get("type").and_then(Value::as_str) == Some("response_item"))
-        .filter(|v| v.pointer("/payload/type").and_then(Value::as_str) == Some("message"))
-        .filter(|v| v.pointer("/payload/role").and_then(Value::as_str) == Some("assistant"))
-        .filter_map(|v| {
-            let text: Vec<&str> = v
-                .pointer("/payload/content")?
-                .as_array()?
-                .iter()
-                .filter(|b| b.get("type").and_then(Value::as_str) == Some("output_text"))
-                .filter_map(|b| b.get("text").and_then(Value::as_str))
-                .collect();
-            (!text.is_empty()).then(|| Message {
-                id: v.pointer("/payload/id").and_then(Value::as_str).unwrap_or_default().to_owned(),
-                role: Role::Assistant,
-                text: text.join("\n\n"),
-                at: v.get("timestamp").and_then(Value::as_str).map(str::to_owned),
-            })
-        })
+/// An assistant message with text.
+fn assistant_message(v: &Value) -> Option<Message> {
+    if !is_message(v, "assistant") {
+        return None;
+    }
+    let text = texts(v, "output_text")?;
+    Some(Message {
+        id: v.pointer("/payload/id").and_then(Value::as_str).unwrap_or_default().to_owned(),
+        role: Role::Assistant,
+        text,
+        at: v.get("timestamp").and_then(Value::as_str).map(str::to_owned),
+    })
+}
+
+/// `user` items that Codex writes for context, not as something the user typed.
+const CONTEXT_PREFIXES: [&str; 6] = [
+    "<environment_context>",
+    "<user_instructions>",
+    "# AGENTS.md instructions",
+    "<permissions instructions>",
+    "<user_shell_command>",
+    "<turn_aborted>",
+];
+
+/// A prompt the user typed. Codex logs it twice: as a `user_message` event that holds just
+/// what was typed, and as a `user` message item among items that carry the environment, the
+/// AGENTS.md instructions and the like. With `events` (the turns hold such events) the event
+/// is the prompt; a rollout without them falls back to the items that are not context.
+fn prompt(v: &Value, events: bool) -> Option<Message> {
+    let text = if events {
+        let typed = v.get("type").and_then(Value::as_str) == Some("event_msg")
+            && v.pointer("/payload/type").and_then(Value::as_str) == Some("user_message");
+        typed.then(|| v.pointer("/payload/message").and_then(Value::as_str)).flatten()?.to_owned()
+    } else {
+        if !is_message(v, "user") {
+            return None;
+        }
+        texts(v, "input_text")
+            .filter(|text| !CONTEXT_PREFIXES.iter().any(|p| text.trim_start().starts_with(p)))?
+    };
+    (!text.trim().is_empty()).then(|| Message {
+        id: String::new(),
+        role: Role::Human,
+        text,
+        at: v.get("timestamp").and_then(Value::as_str).map(str::to_owned),
+    })
+}
+
+fn is_message(v: &Value, role: &str) -> bool {
+    v.get("type").and_then(Value::as_str) == Some("response_item")
+        && v.pointer("/payload/type").and_then(Value::as_str) == Some("message")
+        && v.pointer("/payload/role").and_then(Value::as_str) == Some(role)
+}
+
+/// The message item's `kind` text blocks, joined; `None` when it has none.
+fn texts(v: &Value, kind: &str) -> Option<String> {
+    let text: Vec<&str> = v
+        .pointer("/payload/content")?
+        .as_array()?
+        .iter()
+        .filter(|b| b.get("type").and_then(Value::as_str) == Some(kind))
+        .filter_map(|b| b.get("text").and_then(Value::as_str))
+        .collect();
+    (!text.is_empty()).then(|| text.join("\n\n"))
 }

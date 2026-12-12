@@ -33,8 +33,8 @@ use std::path::Path;
 
 use rusqlite::params;
 
+use crate::HostError;
 use crate::sqlite::{open_read_only, sql_error};
-use crate::{HostError, Role};
 pub use messages::messages_for_session;
 
 /// The database relative to `OpenCode`'s data directory.
@@ -139,10 +139,6 @@ fn has_table(connection: &rusqlite::Connection, name: &str) -> Result<bool, Host
 }
 
 /// How many of `messages` are assistant replies: `n` counts those, not prompts.
-fn replies(messages: &[crate::Message]) -> usize {
-    messages.iter().filter(|message| message.role == Role::Assistant).count()
-}
-
 /// Paths compare without a trailing separator; Windows drive letters case-insensitively.
 fn normalize(path: &str) -> String {
     let trimmed = path.trim_end_matches(['/', '\\']);

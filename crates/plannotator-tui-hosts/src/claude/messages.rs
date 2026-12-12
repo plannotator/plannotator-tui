@@ -5,7 +5,8 @@ use std::collections::{HashMap, HashSet};
 use super::entries::Entry;
 use crate::{Message, Role};
 
-/// Rendered messages, newest first, through the `n`th newest reply.
+/// Rendered messages, newest first, through the `n`th newest reply and the prompt
+/// it answers.
 ///
 /// The active branch is the `parentUuid` chain from the newest entry that has a uuid.
 /// File order is used instead when that chain cannot be trusted (missing ids, a dangling
@@ -80,11 +81,11 @@ fn render(entries: &[&Entry]) -> Vec<Message> {
                 by_message.insert(id.clone(), out.len());
                 out.push(Message { id, role: Role::Assistant, text, at: entry.timestamp.clone() });
             }
-        } else if entry.is_human_prompt() {
+        } else if let Some(text) = entry.prompt_text() {
             out.push(Message {
                 id: entry.uuid.clone().unwrap_or_default(),
                 role: Role::Human,
-                text: entry.texts.join("\n\n"),
+                text,
                 at: entry.timestamp.clone(),
             });
         }

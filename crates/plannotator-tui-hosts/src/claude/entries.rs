@@ -5,13 +5,19 @@ use serde_json::Value;
 /// Entry types that never render and never carry a prompt.
 const SKIPPED_TYPES: [&str; 6] =
     ["progress", "system", "file-history-snapshot", "file-history-delta", "queue-operation", "attachment"];
-/// Prefixes that mark a `user` entry as machinery rather than a typed prompt.
-const MACHINE_PREFIXES: [&str; 5] = [
+/// Prefixes that mark a `user` entry as machinery rather than a typed prompt: a local
+/// command's output, reminders and notifications the harness adds, a `!` shell command and
+/// its output, and the marker an interruption leaves.
+const MACHINE_PREFIXES: [&str; 9] = [
     "<local-command-",
-    "<command-name>",
     "<system-reminder>",
     "<system-notification>",
     "<task-notification>",
+    "<bash-input>",
+    "<bash-stdout>",
+    "<bash-stderr>",
+    "[Request interrupted by user",
+    "<command-",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,21 +92,46 @@ impl Entry {
         SKIPPED_TYPES.contains(&self.kind.as_str()) || self.hidden || self.is_sidechain
     }
 
-    /// A typed human prompt with text: not meta, not a compact summary, not machinery.
-    pub(crate) fn is_human_prompt(&self) -> bool {
+    /// The prompt a human typed, as it reads: a slash command as `/name args`, anything else
+    /// as written. `None` for an entry that is not a typed prompt: meta, a compact summary,
+    /// machinery, or no text at all (a tool result carries none).
+    pub(crate) fn prompt_text(&self) -> Option<String> {
         if self.is_skipped()
             || self.is_meta
             || self.is_compact_summary
             || self.effective_role() != Some("user")
         {
-            return false;
+            return None;
         }
-        let text = self.texts.join("\n");
-        let trimmed = text.trim_start();
-        !trimmed.is_empty() && !MACHINE_PREFIXES.iter().any(|p| trimmed.starts_with(p))
+        let text = self.texts.join("\n\n");
+        let trimmed = text.trim();
+        // Claude Code writes a slash command as tags, in either order; the expanded prompt
+        // follows as a meta entry.
+        if trimmed.starts_with("<command-")
+            && let Some(name) = tag(trimmed, "command-name")
+        {
+            let name = if name.starts_with('/') { name.to_owned() } else { format!("/{name}") };
+            return Some(match tag(trimmed, "command-args").filter(|args| !args.is_empty()) {
+                Some(args) => format!("{name} {args}"),
+                None => name,
+            });
+        }
+        if trimmed.is_empty() || MACHINE_PREFIXES.iter().any(|p| trimmed.starts_with(p)) {
+            return None;
+        }
+        Some(text)
     }
 
     pub(crate) fn is_assistant_text(&self) -> bool {
         !self.is_skipped() && self.effective_role() == Some("assistant") && !self.texts.is_empty()
     }
+}
+
+/// The trimmed text between `<name>` and `</name>`.
+fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    let open = format!("<{name}>");
+    let start = text.find(&open)? + open.len();
+    let rest = text.get(start..)?;
+    let end = rest.find(&format!("</{name}>"))?;
+    rest.get(..end).map(str::trim)
 }

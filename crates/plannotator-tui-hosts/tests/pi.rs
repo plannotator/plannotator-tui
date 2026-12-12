@@ -176,7 +176,8 @@ fn an_unreconstructable_chain_yields_nothing_rather_than_the_wrong_messages() {
 fn n_caps_the_replies_and_numeric_timestamps_become_iso() {
     let messages = parse_messages(&fixture("pi.jsonl"), 2);
     assert_eq!(messages.iter().filter(|m| m.role == Role::Assistant).count(), 2);
-    assert_eq!(messages.last().map(|m| m.role), Some(Role::Assistant), "nothing older than the 2nd reply");
+    let last = messages.last().map(|m| (m.role, m.text.as_str()));
+    assert_eq!(last, Some((Role::Human, "user prompt 1")), "only the prompt the 2nd reply answers is older");
     let line = r#"{"type":"message","id":"a1","parentId":null,"timestamp":1787938040000,"message":{"role":"assistant","content":[{"type":"text","text":"x"}]}}"#;
     assert_eq!(parse_messages(line, 1)[0].at.as_deref(), Some("2026-08-28T17:27:20.000Z"));
     let string_content = r#"{"type":"message","id":"a2","parentId":null,"timestamp":"t","message":{"role":"assistant","content":"plain string"}}"#;

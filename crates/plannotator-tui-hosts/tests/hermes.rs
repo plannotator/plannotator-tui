@@ -75,7 +75,9 @@ fn newest_active_assistant_reply_comes_first_and_n_is_honoured() {
     assert_eq!(messages[0].role, Role::Assistant);
     assert_eq!(messages[3].role, Role::Human);
     assert_eq!(messages[0].at.as_deref(), Some("1970-01-01T00:05:00.000Z"));
-    assert_eq!(hermes::messages_for_session(&db, "s1", 2).expect("two").len(), 2);
+    let two = hermes::messages_for_session(&db, "s1", 2).expect("two");
+    let texts: Vec<&str> = two.iter().map(|m| m.text.as_str()).collect();
+    assert_eq!(texts, ["newest reply", "middle reply", "first question"], "two replies and their prompt");
     // A prompt still waiting for its reply does not use up the one reply asked for.
     writer
         .execute(
@@ -85,7 +87,7 @@ fn newest_active_assistant_reply_comes_first_and_n_is_honoured() {
         .expect("prompt");
     let waiting = hermes::messages_for_session(&db, "s1", 1).expect("one reply");
     let texts: Vec<&str> = waiting.iter().map(|m| m.text.as_str()).collect();
-    assert_eq!(texts, ["and now?", "newest reply"]);
+    assert_eq!(texts, ["and now?", "newest reply", "first question"]);
     // Windows cannot delete a database another handle still holds open.
     drop(writer);
     std::fs::remove_dir_all(&dir).expect("cleanup");

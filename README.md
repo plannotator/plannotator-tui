@@ -1244,6 +1244,15 @@ reads a document; `--newest` skips the picker and opens the newest reply straigh
 as `pick` under `[last]` in the config file says, also inside Herdr and Rex, and `--pick N` for
 one run;
 `--print` writes the newest reply to stdout and always exits 0 (for hooks and scripts).
+
+Each picker row shows the reply's time and first line, and under it, dimmed, the start of the
+prompt the reply answers. Replies in one turn share its prompt. The reply view quotes that
+prompt above the reply, dimmed, in up to four rows; a longer prompt shows three and says how
+many rows were cut. The quote is not part of the reviewed document: you cannot select or
+annotate it, and it is not sent. The prompt is what you typed: a slash command reads as
+`/name args`, and tool results, shell output, reminders and the context a host adds around a
+prompt are never shown as one. A host that records no prompt shows one-line rows.
+
 A reply review keeps its annotations in memory only; nothing about it survives the run, but
 the feedback you send or copy is archived like any other (see Feedback archive below).
 

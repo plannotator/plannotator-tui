@@ -6,14 +6,14 @@ use std::path::Path;
 use rusqlite::params;
 use serde_json::Value;
 
+use super::WHAT;
 use super::parts::Parts;
 use super::payload::{json_text, part_text};
-use super::{WHAT, replies};
 use crate::sqlite::{open_read_only, sql_error};
-use crate::{HostError, Message, Role};
+use crate::{HostError, Message, Role, read_enough, reply_count};
 
 /// The user and assistant messages of `session_id` that carry text, newest first, through the
-/// `n`th newest assistant reply.
+/// `n`th newest assistant reply and the prompt it answers.
 pub fn messages_for_session(
     db: &Path,
     session_id: &str,
@@ -59,10 +59,14 @@ fn messages_v1(db: &Path, session_id: &str, n: usize) -> Result<Vec<Message>, Ho
         let (id, message_data, part_data) = row.map_err(|e| sql_error(WHAT, &e))?;
         if current.as_ref().is_none_or(|c| c.0 != id) {
             flush(&mut current, &mut messages);
-            if replies(&messages) >= n {
+            if read_enough(&messages, n) {
                 break;
             }
             let Some((role, at)) = message_meta(&message_data) else { continue };
+            // Past `n` replies only the prompt the oldest one answers is still wanted.
+            if role == Role::Assistant && reply_count(&messages) >= n {
+                continue;
+            }
             current = Some((id, role, at, Vec::new()));
         }
         if let Some((_, _, _, parts)) = current.as_mut()
@@ -71,9 +75,7 @@ fn messages_v1(db: &Path, session_id: &str, n: usize) -> Result<Vec<Message>, Ho
             parts.push(text);
         }
     }
-    if replies(&messages) < n {
-        flush(&mut current, &mut messages);
-    }
+    flush(&mut current, &mut messages);
     empty_is_an_error(messages, db, session_id)
 }
 
@@ -104,10 +106,14 @@ fn messages_v2(db: &Path, session_id: &str, n: usize) -> Result<Vec<Message>, Ho
         .map_err(|e| sql_error(WHAT, &e))?;
     let mut messages = Vec::new();
     for row in rows {
-        if replies(&messages) >= n {
+        if read_enough(&messages, n) {
             break;
         }
         let (id, kind, data, created) = row.map_err(|e| sql_error(WHAT, &e))?;
+        // Past `n` replies only the prompt the oldest one answers is still wanted.
+        if kind == "assistant" && reply_count(&messages) >= n {
+            continue;
+        }
         // A message payload that will not parse is skipped, as it always has been: it was not
         // selected for its parts, and one bad row must not hide the rest of the session.
         let Ok(json) = serde_json::from_str::<Value>(&data) else { continue };
