@@ -11,7 +11,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
-use unicode_width::UnicodeWidthStr as _;
+use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
 
 use super::{App, Mode, Open};
 use crate::keys::{self, Action};
@@ -139,13 +139,15 @@ impl App {
 
     pub(super) fn draw_pick(&mut self, frame: &mut Frame) {
         let area = self.viewport(frame.area());
-        let width = PICK_MAX_WIDTH.min(area.width.saturating_sub(4)).max(20);
+        // The box never outgrows the screen, however small: it is cut, not drawn off it.
+        let width = PICK_MAX_WIDTH.min(area.width.saturating_sub(4)).max(20).min(area.width);
         // A row is the reply's time and first line, and under it the start of the prompt it
-        // answers when the transcript gave any prompts at all.
-        let with_prompts = self.candidates.iter().any(|reply| reply.prompt.is_some());
+        // answers when the transcript gave any prompts at all and two lines fit in the box.
+        let room = area.height.saturating_sub(2);
+        let with_prompts = room >= 4 && self.candidates.iter().any(|reply| reply.prompt.is_some());
         let per_row: u16 = if with_prompts { 2 } else { 1 };
         let rows = (self.candidates.len() as u16).saturating_mul(per_row);
-        let height = (rows + 2).min(area.height.saturating_sub(2)).max(2 + per_row);
+        let height = rows.saturating_add(2).min(room).max(2 + per_row).min(area.height);
         let rect = Rect {
             x: area.x + (area.width - width) / 2,
             y: area.y + (area.height - height) / 2,
@@ -172,8 +174,8 @@ impl App {
         let inner = boxed.inner(rect);
         frame.render_widget(boxed, rect);
         let mut pick_rows = Vec::new();
-        let visible = usize::from(inner.height / per_row).max(1);
-        let start = self.pick_cursor.saturating_sub(visible - 1);
+        let visible = usize::from(inner.height / per_row);
+        let start = self.pick_cursor.saturating_sub(visible.saturating_sub(1));
         let text_width = usize::from(inner.width).saturating_sub(1);
         let mut lines: Vec<Line<'static>> = Vec::new();
         for (index, reply) in self.candidates.iter().enumerate().skip(start).take(visible) {
@@ -269,18 +271,25 @@ fn parse_utc_offset(zone: &str) -> Option<i32> {
     Some(sign * (hours * 60 + minutes))
 }
 
+/// `text` cut to `width` cells, ending in `…` when cut. A wide character that would leave
+/// no cell for the `…` is left out.
 fn fit(text: &str, width: usize) -> String {
     if text.width() <= width {
         return text.to_owned();
     }
     let mut out = String::new();
+    let mut used = 0;
     for ch in text.chars() {
-        if out.width() + 1 >= width {
+        let cells = ch.width().unwrap_or(0);
+        if used + cells + 1 > width {
             break;
         }
         out.push(ch);
+        used += cells;
     }
-    out.push('…');
+    if width > 0 {
+        out.push('…');
+    }
     out
 }
 

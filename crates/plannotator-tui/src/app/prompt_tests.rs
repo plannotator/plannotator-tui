@@ -122,6 +122,39 @@ fn two_line_rows_still_keep_the_picker_cursor_in_view() {
 }
 
 #[test]
+fn a_tiny_terminal_cuts_the_picker_to_the_screen() {
+    for (width, height) in [(80, 1), (80, 3), (80, 5), (80, 8), (12, 8), (3, 2)] {
+        let (mut app, _) = reply_review(replies());
+        let screen = draw(&mut app, width, height);
+        let inside = app.geometry.pick_rows.iter().all(|(rect, _)| rect.bottom() <= height);
+        assert!(inside, "{width}x{height}: {:?}\n{screen}", app.geometry.pick_rows);
+    }
+    // Eight rows hold two replies with their prompts; five rows drop the prompt lines.
+    let (mut app, _) = reply_review(replies());
+    let screen = draw(&mut app, 80, 8);
+    assert_eq!(app.geometry.pick_rows.len(), 2, "{screen}");
+    assert!(screen.contains("The tests fail now"), "{screen}");
+    let (mut app, _) = reply_review(replies());
+    let screen = draw(&mut app, 80, 5);
+    assert!(app.geometry.pick_rows.iter().all(|(rect, _)| rect.height == 1), "{screen}");
+}
+
+#[test]
+fn wide_text_is_cut_inside_the_picker() {
+    let prompt = "日本語のプロンプト🙂".repeat(20);
+    let (mut app, _) = reply_review(vec![
+        reply("m2", &format!("{}\n", "返信の最初の行🙂".repeat(20)), 41, Some(&prompt)),
+        reply("m1", "older\n", 30, Some("a question")),
+    ]);
+    let screen = draw(&mut app, 60, 20);
+    let newest = usize::from(row_of(&screen, "12:41"));
+    for line in &rows(&screen)[newest..=newest + 1] {
+        let cut = line.contains("\u{2026} \u{2502}") || line.contains("\u{2026}\u{2502}");
+        assert!(cut, "cut with an ellipsis inside the box: {screen}");
+    }
+}
+
+#[test]
 fn a_host_without_prompts_keeps_one_line_rows() {
     let (mut app, _) = reply_review(vec![reply("m2", "newer\n", 41, None), reply("m1", "older\n", 30, None)]);
     let screen = draw(&mut app, 80, 20);
