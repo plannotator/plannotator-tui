@@ -127,22 +127,25 @@ impl Entry {
     }
 }
 
-/// Whether a user text block is machinery, by the rule Claude Code itself uses to find the
-/// first real prompt of a session: it opens with a lowercase tag (`<bash-input>`,
-/// `<local-command-stdout>`, `<system-reminder>`, `<task-notification>`, `<ide_selection>`
-/// and the like), or it is a marker from [`MARKERS`].
+/// Whether a user text block is machinery: it opens with a tag Claude Code writes
+/// (`<bash-input>`, `<local-command-stdout>`, `<system-reminder>`, `<task-notification>`,
+/// `<ide_selection>` and the like), or it is a marker from [`MARKERS`].
+///
+/// Those tags are lowercase and their names hold a `-` or `_`. HTML's own elements and most
+/// XML do not, so a prompt that opens with pasted `<div>`, `<template>` or `<project>` stays a
+/// prompt rather than leaving its reply paired with an older one.
 fn is_machinery(text: &str) -> bool {
     if MARKERS.iter().any(|marker| text.starts_with(marker)) {
         return true;
     }
     let Some(rest) = text.strip_prefix('<') else { return false };
-    let mut chars = rest.chars();
-    if !chars.next().is_some_and(|c| c.is_ascii_lowercase()) {
+    if !rest.starts_with(|c: char| c.is_ascii_lowercase()) {
         return false;
     }
-    chars
-        .find(|c| !(c.is_ascii_alphanumeric() || *c == '_' || *c == '-'))
-        .is_some_and(|c| c.is_whitespace() || c == '>')
+    let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-')).unwrap_or(rest.len());
+    let name = &rest[..end];
+    let closed = rest[end..].starts_with(|c: char| c.is_whitespace() || c == '>');
+    closed && name.contains(['-', '_'])
 }
 
 /// The trimmed text between `<name>` and `</name>`.

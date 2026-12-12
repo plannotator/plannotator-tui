@@ -350,6 +350,40 @@ fn claude_text_blocks_the_harness_adds_beside_a_prompt_are_left_out() {
     );
 }
 
+#[test]
+fn a_claude_prompt_that_opens_with_markup_is_still_the_prompt() {
+    use serde_json::json;
+    // Pasted HTML, a Vue component or an XML file can open a typed prompt; the harness's own
+    // tags (an editor's open file, a background task's notice) still are not prompts.
+    const VUE: &str = "<template>\n  <p>{{ count }}</p>\n</template>\n\nWhy does count not update?";
+    let transcript = claude_session(&[
+        ("user", false, json!("<div class=\"row\"><span>Total</span></div>\n\nWhy is Total not centered?")),
+        ("assistant", false, said("The row is not a flex container.")),
+        (
+            "user",
+            false,
+            json!([
+                { "type": "text", "text": "<ide_opened_file>The user opened the file src/Counter.vue in the IDE.</ide_opened_file>" },
+                { "type": "text", "text": VUE },
+            ]),
+        ),
+        ("assistant", false, said("`count` is not a ref.")),
+        ("user", false, json!("<task-notification>\n<status>completed</status>\n</task-notification>")),
+        ("assistant", false, said("The build finished.")),
+    ]);
+    assert_eq!(
+        paired(claude::parse_messages(&transcript, 5)),
+        [
+            pair("The build finished.", Some(VUE)),
+            pair("`count` is not a ref.", Some(VUE)),
+            pair(
+                "The row is not a flex container.",
+                Some("<div class=\"row\"><span>Total</span></div>\n\nWhy is Total not centered?")
+            ),
+        ]
+    );
+}
+
 /// pi entry lines (session format v3), each the child of the one before it.
 fn pi_session(header: &str, entries: &[serde_json::Value]) -> String {
     let mut parent: Option<String> = None;

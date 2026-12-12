@@ -59,9 +59,10 @@ Human-prompt filter (decision 9) applies to `Role::Human`: not `isMeta`, not sid
 compact summary, and not a tool result (it has no text block). A slash command (`<command-name>`
 with `<command-message>` and `<command-args>`, in either order) is kept as the command typed,
 `/name args`; a name written without the slash gets one. Otherwise each text block is kept
-unless it is machinery, by the rule Claude Code uses for its own session titles: it opens with
-a lowercase tag (`<local-command-stdout>`, `<local-command-caveat>`, `<bash-input>`,
-`<bash-stdout>`, `<system-reminder>`, `<task-notification>` and the like), or it is a marker
+unless it is machinery: it opens with a lowercase tag whose name holds a `-` or `_`, as the
+tags Claude Code writes do (`<local-command-stdout>`, `<local-command-caveat>`, `<bash-input>`,
+`<bash-stdout>`, `<system-reminder>`, `<task-notification>`, `<ide_opened_file>` and the like),
+so a prompt that opens with pasted `<div>`, `<template>` or XML stays a prompt; or it is a marker
 Claude Code writes (`[Request interrupted…`, `[This turn ended before it finished`,
 `[Tool call did not complete`, `[Tool call interrupted`, `Operation stopped by hook:`). An
 entry with no block left is not a prompt.
