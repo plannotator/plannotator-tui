@@ -750,6 +750,8 @@ inline_changes = "word" # changed text inside a line: word (default) | word-alt 
 
 `theme_file` takes the JSON theme files VS Code and Shiki use (`colors` and `tokenColors`),
 the same themes the browser review offers, so the terminal review can match your editor.
+The file must be plain JSON: comments and trailing commas are not read. `~/` is the home
+folder, and a relative path starts at the config file's folder.
 Syntax takes the theme's token colours, and added and deleted lines are tinted from its Git
 colours, or its gutter or terminal green and red when it has none. The file's `type` says
 whether it is dark or light; `theme` does for a file without one. A file the diff can't use
