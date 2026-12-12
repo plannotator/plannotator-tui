@@ -91,6 +91,11 @@ local function launch(bin, placement, review, ctx)
     argv[#argv + 1] = "--session"
     argv[#argv + 1] = ctx.session_id
   end
+  -- The app shows a tab it ran the action for (see `show`), so it also picks the tab to show
+  -- when the review ends and its tab closes. The review then leaves the server's focus alone.
+  if app_ran(ctx) and (placement == nil or placement == "tab") then
+    argv[#argv + 1] = "--from-app"
+  end
   if placement ~= nil then
     argv[#argv + 1] = "--placement"
     argv[#argv + 1] = placement
@@ -112,7 +117,8 @@ end
 -- Show a review's new tab, `window`, in the app that ran the action. The server has made it
 -- the active tab, but Rex for Mac keeps its own selected tab and changes it only by its own
 -- actions, such as session.select. No Remote Control is needed: the app runs it itself. Only a
--- tab launch prints a window ID, so only a tab is shown this way.
+-- tab launch prints a window ID, so only a tab is shown this way. When the tab closes, the app
+-- goes back to the tab you used before it.
 local function show(ctx, window)
   if window == nil or not app_ran(ctx) then return end
   pcall(rex.client.queue, "session.select", { session_id = ctx.session_id, window_id = window })

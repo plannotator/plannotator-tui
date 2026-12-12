@@ -107,7 +107,8 @@ fn tab(label: &str, review: &Value) -> Value {
 
 /// After a review in a tab of its own ends, show `block`, the pane it was opened from, and so
 /// its tab. Only while the review's own tab (`own` is the review's block) is the one showing:
-/// a review that ends while you are elsewhere moves nobody.
+/// a review that ends while you are elsewhere moves nobody. A tab Rex Annotate had the app
+/// show never gets here: the launcher leaves it to the app.
 pub(crate) fn show_again(rex: &Rex, own: &str, block: &str) {
     let view = rex.api("session.view", &json!({}));
     if view.is_ok_and(|view| showing(&view, own)) {
