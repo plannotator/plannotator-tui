@@ -448,3 +448,161 @@ fn an_oh_my_pi_skill_prompt_reads_as_the_command_typed() {
         ]
     );
 }
+
+/// Codex rollout lines with a timestamp each, in file order.
+fn codex_rollout(items: &[serde_json::Value]) -> Vec<String> {
+    let lines: Vec<String> = items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            let mut line = item.clone();
+            line["timestamp"] = serde_json::json!(format!("2026-12-11T16:{index:02}:12.408Z"));
+            line.to_string()
+        })
+        .collect();
+    vec![lines.join("\n")]
+}
+
+fn codex_item(role: &str, blocks: &[(&str, &str)]) -> serde_json::Value {
+    let content: Vec<serde_json::Value> =
+        blocks.iter().map(|(kind, text)| serde_json::json!({ "type": kind, "text": text })).collect();
+    serde_json::json!({ "type": "response_item", "payload": { "type": "message", "role": role, "content": content } })
+}
+
+fn codex_event(payload: serde_json::Value) -> serde_json::Value {
+    let mut line = serde_json::json!({ "type": "event_msg" });
+    line["payload"] = payload;
+    line
+}
+
+const CODEX_AGENTS: &str = "# AGENTS.md instructions for /home/dev/webhook-relay\n\n<INSTRUCTIONS>\nRun `npm test` before you finish.\n</INSTRUCTIONS>";
+const CODEX_ENV: &str = "<environment_context>\n  <cwd>/home/dev/webhook-relay</cwd>\n  <shell>zsh</shell>\n</environment_context>";
+const CODEX_IDE: &str = "# Context from my IDE setup:\n\n## Active file: src/delivery.ts\n\n## My request for Codex:\nWhy 500 ms as the base delay? [Image #1]";
+
+#[test]
+fn a_legacy_codex_rollout_reads_the_user_message_event_without_ide_context() {
+    use serde_json::json;
+    let files = codex_rollout(&[
+        json!({ "type": "session_meta", "payload": { "id": "019b0c52-8e1f-7a3d-b6c2-4d5e6f7a8b9c", "cwd": "/home/dev/webhook-relay", "originator": "codex_cli_rs", "cli_version": "0.146.0" } }),
+        codex_event(json!({ "type": "task_started", "turn_id": "1", "model_context_window": 272_000 })),
+        codex_item(
+            "developer",
+            &[(
+                "input_text",
+                "<permissions instructions>\nFilesystem sandboxing: workspace-write.\n</permissions instructions>",
+            )],
+        ),
+        // Context of one role is merged into one item.
+        codex_item("user", &[("input_text", CODEX_AGENTS), ("input_text", CODEX_ENV)]),
+        // The typed prompt, an image attached: label, image, label.
+        json!({ "type": "response_item", "payload": { "type": "message", "role": "user", "content": [
+            { "type": "input_text", "text": CODEX_IDE },
+            { "type": "input_text", "text": "<image name=[Image #1] path=\"/home/dev/shot.png\">" },
+            { "type": "input_image", "image_url": "data:image/png;base64,iVBORw0KGgo=", "detail": "high" },
+            { "type": "input_text", "text": "</image>" },
+        ] } }),
+        codex_event(
+            json!({ "type": "user_message", "message": CODEX_IDE, "images": [], "local_images": ["/home/dev/shot.png"], "text_elements": [] }),
+        ),
+        codex_item("assistant", &[("output_text", "500 ms was a default, not a measured choice.")]),
+        codex_event(
+            json!({ "type": "task_complete", "turn_id": "1", "last_agent_message": "500 ms was a default." }),
+        ),
+    ]);
+    let messages = codex::parse_messages(&files, 5);
+    assert_eq!(messages.iter().filter(|m| m.role == Role::Human).count(), 1, "one prompt, read once");
+    assert_eq!(
+        paired(messages),
+        [pair(
+            "500 ms was a default, not a measured choice.",
+            Some("Why 500 ms as the base delay? [Image #1]")
+        )]
+    );
+}
+
+#[test]
+fn a_paginated_codex_rollout_reads_the_completed_user_message_item() {
+    use serde_json::json;
+    let files = codex_rollout(&[
+        json!({ "type": "session_meta", "payload": { "id": "019b0c55-1a2b-7c3d-8e4f-5a6b7c8d9e0f", "cwd": "/home/dev/webhook-relay", "originator": "codex-tui", "cli_version": "0.177.3", "history_mode": "paginated" } }),
+        codex_event(json!({ "type": "task_started", "turn_id": "t1", "model_context_window": 272_000 })),
+        codex_item("user", &[("input_text", CODEX_AGENTS), ("input_text", CODEX_ENV)]),
+        codex_item("user", &[("input_text", "Add retries to sendWebhook: at most 5 attempts.")]),
+        codex_event(
+            json!({ "type": "item_completed", "thread_id": "019b0c55-1a2b-7c3d-8e4f-5a6b7c8d9e0f", "turn_id": "t1",
+            "item": { "type": "UserMessage", "id": "item_1", "content": [{ "type": "text", "text": "Add retries to sendWebhook: at most 5 attempts.", "text_elements": [] }] },
+            "started_at_ms": 1_797_008_400_000_u64, "completed_at_ms": 1_797_008_400_000_u64 }),
+        ),
+        codex_item("assistant", &[("output_text", "Retries are in, with exponential backoff.")]),
+        codex_event(json!({ "type": "task_complete", "turn_id": "t1" })),
+        codex_event(json!({ "type": "task_started", "turn_id": "t2", "model_context_window": 272_000 })),
+        // `!npm test` writes a shell item and no prompt event.
+        codex_item(
+            "user",
+            &[(
+                "input_text",
+                "<user_shell_command>\n<command>\nnpm test\n</command>\n<result>\nExit code: 0\n</result>\n</user_shell_command>",
+            )],
+        ),
+        codex_item("user", &[("input_text", "Now pin the jitter in the tests.")]),
+        codex_event(
+            json!({ "type": "item_completed", "thread_id": "019b0c55-1a2b-7c3d-8e4f-5a6b7c8d9e0f", "turn_id": "t2",
+            "item": { "type": "UserMessage", "id": "item_2", "content": [{ "type": "text", "text": "Now pin the jitter in the tests.", "text_elements": [] }] } }),
+        ),
+        codex_item("assistant", &[("output_text", "The tests pass `() => 0.5` as the random source.")]),
+        codex_event(json!({ "type": "task_complete", "turn_id": "t2" })),
+    ]);
+    let messages = codex::parse_messages(&files, 5);
+    assert_eq!(messages.iter().filter(|m| m.role == Role::Human).count(), 2, "each prompt read once");
+    assert_eq!(
+        paired(messages),
+        [
+            pair(
+                "The tests pass `() => 0.5` as the random source.",
+                Some("Now pin the jitter in the tests.")
+            ),
+            pair(
+                "Retries are in, with exponential backoff.",
+                Some("Add retries to sendWebhook: at most 5 attempts.")
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_codex_rollout_without_prompt_events_skips_every_kind_of_context_item() {
+    let files = codex_rollout(&[
+        codex_item("user", &[("input_text", "<user_instructions>\n\nBe brief.\n\n</user_instructions>")]),
+        codex_item("user", &[("input_text", "Review src/retry.ts.")]),
+        codex_item(
+            "user",
+            &[(
+                "input_text",
+                "<skill>\n<name>review</name>\n<path>/home/dev/.codex/skills/review/SKILL.md</path>\nCheck errors.\n</skill>",
+            )],
+        ),
+        codex_item("assistant", &[("output_text", "Found one issue.")]),
+        codex_item(
+            "user",
+            &[(
+                "input_text",
+                "<user_action>\n  <context>User initiated a review task.</context>\n</user_action>",
+            )],
+        ),
+        codex_item(
+            "user",
+            &[(
+                "input_text",
+                "<turn_aborted>\nThe user interrupted the previous turn on purpose.\n</turn_aborted>",
+            )],
+        ),
+        codex_item("assistant", &[("output_text", "Stopped.")]),
+    ]);
+    assert_eq!(
+        paired(codex::parse_messages(&files, 5)),
+        [
+            pair("Stopped.", Some("Review src/retry.ts.")),
+            pair("Found one issue.", Some("Review src/retry.ts."))
+        ]
+    );
+}
