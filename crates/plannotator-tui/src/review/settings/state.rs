@@ -78,7 +78,7 @@ pub(in crate::review) fn load(path: &Path, settings: ReviewConfig) -> (ReviewCon
 
 /// The keys of `now` that differ from `before`, as the file writes them. A split ratio is
 /// written to two decimals: a drag lands anywhere, and `0.62` reads better than `0.617`.
-pub(super) fn changes(before: ReviewConfig, now: ReviewConfig) -> Vec<(&'static str, toml::Value)> {
+pub(super) fn changes(before: &ReviewConfig, now: &ReviewConfig) -> Vec<(&'static str, toml::Value)> {
     let text = |value: &str| toml::Value::String(value.to_owned());
     let layout = |layout| match layout {
         Layout::Auto => "auto",
@@ -224,7 +224,7 @@ mod tests {
     fn a_missing_file_changes_nothing_and_a_written_one_is_read_back() {
         let file = scratch("roundtrip");
         let config = ReviewConfig { wrap: true, ..ReviewConfig::DEFAULT };
-        assert_eq!(load(&file, config), (config, None));
+        assert_eq!(load(&file, config.clone()), (config.clone(), None));
         let now = ReviewConfig {
             layout: Layout::Unified,
             line_numbers: false,
@@ -235,9 +235,9 @@ mod tests {
             tab_width: TabWidth::new(8),
             inline_changes: InlineChanges::WordAlt,
             notes: Notes::Inline,
-            ..config
+            ..config.clone()
         };
-        write(&file, &changes(config, now)).expect("written");
+        write(&file, &changes(&config, &now)).expect("written");
         let text = std::fs::read_to_string(&file).expect("read");
         assert!(text.contains("split_ratio = 0.62"), "two decimals: {text}");
         assert!(text.contains("whitespace = \"ignore-change\""), "{text}");
@@ -246,10 +246,10 @@ mod tests {
         assert!(!text.contains("wrap"), "an unchanged key is not written: {text}");
         let (read, notice) = load(&file, config);
         assert_eq!(notice, None);
-        assert_eq!(read, ReviewConfig { split_ratio: SplitShare::from_permille(620), ..now });
+        assert_eq!(read, ReviewConfig { split_ratio: SplitShare::from_permille(620), ..now.clone() });
         // Nothing changed: nothing written, not even a missing file.
         let other = scratch("nothing");
-        write(&other, &changes(now, now)).expect("nothing to write");
+        write(&other, &changes(&now, &now)).expect("nothing to write");
         assert!(!other.exists());
         cleanup(&file);
         cleanup(&other);

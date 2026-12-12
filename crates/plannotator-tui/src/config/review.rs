@@ -8,7 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 
 /// `[review]`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub(crate) struct ReviewConfig {
     /// `auto` splits a diff 120 columns wide or wider and shows a narrower one unified.
@@ -22,6 +22,11 @@ pub(crate) struct ReviewConfig {
     /// `terminal` draws the diff on the terminal's own background, as the rest of the app;
     /// `theme` paints the diff theme's own (Pierre's near-black or white).
     pub(crate) background: Background,
+    /// A VS Code or Shiki theme file (JSON) the diff draws with in place of Pierre's colours.
+    /// Its `type` says whether it is dark or light; `theme` does for a file without one. `~/` is
+    /// the home folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) theme_file: Option<String>,
     /// The old side's share of a split row, from 0.1 to 0.9; the new side takes the rest.
     pub(crate) split_ratio: SplitShare,
     /// Changes that only touch whitespace: shown, or hidden as `git diff -w` or `-b` hide them.
@@ -43,6 +48,7 @@ impl ReviewConfig {
         line_numbers: true,
         theme: DiffTheme::Auto,
         background: Background::Terminal,
+        theme_file: None,
         split_ratio: SplitShare::EVEN,
         whitespace: Whitespace::Show,
         tab_width: TabWidth::DEFAULT,
@@ -252,6 +258,7 @@ mod tests {
                 line_numbers: true,
                 theme: DiffTheme::Auto,
                 background: Background::Terminal,
+                theme_file: None,
                 split_ratio: SplitShare::from_permille(500),
                 whitespace: Whitespace::Show,
                 tab_width: TabWidth::new(4),
@@ -298,9 +305,9 @@ mod tests {
 
     #[test]
     fn every_review_setting_is_read_and_roundtrips() {
-        let text = "[review]\nlayout = \"unified\"\nwrap = true\nline_numbers = false\ntheme = \"light\"\nbackground = \"theme\"\nsplit_ratio = 0.62\nwhitespace = \"ignore-all\"\ntab_width = 8\ninline_changes = \"word-alt\"\nnotes = \"both\"\n";
+        let text = "[review]\nlayout = \"unified\"\nwrap = true\nline_numbers = false\ntheme = \"light\"\nbackground = \"theme\"\nsplit_ratio = 0.62\nwhitespace = \"ignore-all\"\ntab_width = 8\ninline_changes = \"word-alt\"\nnotes = \"both\"\ntheme_file = \"~/themes/dark.json\"\n";
         let config = Config::parse(text).expect("parses");
-        let review = config.review;
+        let review = &config.review;
         assert_eq!(review.layout, Layout::Unified);
         assert!(review.wrap && !review.line_numbers);
         assert_eq!((review.theme, review.background), (DiffTheme::Light, Background::Theme));
@@ -310,6 +317,7 @@ mod tests {
         assert_eq!(review.tab_width.get(), 8);
         assert_eq!(review.inline_changes, InlineChanges::WordAlt);
         assert_eq!(review.notes, Notes::Both);
+        assert_eq!(review.theme_file.as_deref(), Some("~/themes/dark.json"));
         let shown = config.to_toml().expect("toml");
         assert!(shown.contains("[review]\nlayout = \"unified\""), "{shown}");
         assert!(shown.contains("split_ratio = 0.62\n"), "{shown}");

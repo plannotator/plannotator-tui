@@ -226,7 +226,7 @@ impl Diff {
         if !escaped && !off {
             return Ok(());
         }
-        self.notice = Some("a selection stays in one hunk");
+        self.notice = Some("a selection stays in one hunk".to_owned());
         let Some(down) = step else {
             if escaped {
                 let (first, last) = (now.first.max(first), now.last.min(last));

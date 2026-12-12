@@ -260,7 +260,18 @@ impl Config {
 
     pub(crate) fn load_from(path: &Path) -> Result<Self> {
         match std::fs::read_to_string(path) {
-            Ok(text) => Self::parse(&text).with_context(|| format!("in {}", path.display())),
+            Ok(text) => {
+                let mut config = Self::parse(&text).with_context(|| format!("in {}", path.display()))?;
+                // A relative `[review] theme_file` starts at this file's folder, wherever the
+                // review runs; `~/` is the home folder (`review::diff::settings::read_theme`).
+                if let (Some(file), Some(folder)) = (config.review.theme_file.as_mut(), path.parent())
+                    && !file.starts_with("~/")
+                    && Path::new(file.as_str()).is_relative()
+                {
+                    *file = folder.join(&*file).display().to_string();
+                }
+                Ok(config)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
         }
@@ -504,6 +515,22 @@ mod tests {
         std::fs::write(&path, "[ui]\ncopy_on_select = false\n").expect("write");
         let (config, notice) = Config::load_for_screen(&path);
         assert!(!config.ui.copy_on_select && notice.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_relative_theme_file_starts_at_the_config_files_folder() {
+        let dir = std::env::temp_dir().join(format!("plannotator-tui-config-theme-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("config.toml");
+        let theme_file = |text: &str| {
+            std::fs::write(&path, format!("[review]\ntheme_file = '{text}'\n")).expect("write");
+            Config::load_from(&path).expect("loads").review.theme_file
+        };
+        let beside = dir.join("kanagawa.json").display().to_string();
+        assert_eq!(theme_file("kanagawa.json").as_ref(), Some(&beside));
+        assert_eq!(theme_file(&beside).as_ref(), Some(&beside), "an absolute path stays");
+        assert_eq!(theme_file("~/kanagawa.json").as_deref(), Some("~/kanagawa.json"), "home, read later");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

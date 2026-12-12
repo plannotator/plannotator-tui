@@ -97,7 +97,7 @@ impl Screen {
             _ => {}
         }
         if let Some(notice) = self.active_diff_mut().and_then(Diff::take_notice) {
-            self.status = Some(notice.into());
+            self.status = Some(notice);
         }
         // A key that opened a box, the help or a menu mid-drag dropped the drag above; one
         // that did so by the mouse (a toolbar button) leaves none behind either.
