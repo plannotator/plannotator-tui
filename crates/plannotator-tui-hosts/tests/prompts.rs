@@ -211,7 +211,7 @@ fn a_session_that_starts_mid_turn_or_holds_only_prompts_pairs_what_it_can() {
             .join("\n");
     let messages = claude::parse_messages(&prompts_only, 1);
     assert_eq!(messages.len(), 2, "no reply yet: the prompts are all there is");
-    assert!(pair_prompts(messages).is_empty());
+    assert!(pair_prompts(messages).is_empty(), "no reply: nothing to pick");
 }
 
 /// A Claude Code session in the shape Claude Code 2.x writes, one entry per element:
