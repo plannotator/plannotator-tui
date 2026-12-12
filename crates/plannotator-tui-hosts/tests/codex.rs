@@ -43,7 +43,7 @@ fn the_active_turn_is_the_one_started_after_the_last_completion() {
     let files = contents(&find_transcripts(home(), Some(THREAD)));
     let messages = parse_messages(&files, 10);
     let texts: Vec<&str> = messages.iter().map(|m| m.text.as_str()).collect();
-    assert_eq!(texts, vec!["assistant text 5 (in progress)"]);
+    assert_eq!(texts, vec!["assistant text 5 (in progress)", "user prompt 3"]);
     assert_eq!(messages[0].id, "m-a5");
 }
 
@@ -52,8 +52,13 @@ fn when_every_turn_has_completed_the_whole_thread_counts_newest_first() {
     let files = contents(&find_transcripts(home(), Some(THREAD)));
     let only_first: Vec<String> = files.iter().take(1).cloned().collect();
     let texts: Vec<String> = parse_messages(&only_first, 10).into_iter().map(|m| m.text).collect();
-    assert_eq!(texts, vec!["assistant text 2 (final)", "assistant text 1 (commentary)"]);
-    assert_eq!(parse_messages(&only_first, 1).len(), 1);
+    assert_eq!(texts, vec!["assistant text 2 (final)", "assistant text 1 (commentary)", "user prompt 1"]);
+    let one: Vec<String> = parse_messages(&only_first, 1).into_iter().map(|m| m.text).collect();
+    assert_eq!(
+        one,
+        vec!["assistant text 2 (final)", "user prompt 1"],
+        "one reply, and the prompt it answers"
+    );
 }
 
 #[test]

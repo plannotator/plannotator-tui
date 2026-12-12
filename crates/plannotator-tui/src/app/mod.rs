@@ -23,6 +23,9 @@ mod no_reply;
 mod notes_rail_tests;
 mod pi_target;
 mod pick;
+mod prompt;
+#[cfg(test)]
+mod prompt_tests;
 mod replies;
 mod review;
 #[cfg(test)]
@@ -247,8 +250,9 @@ pub(crate) struct App {
     /// Whether the rail shows: `[ui] notes_rail`, the last session's choice, `toggle-notes`.
     notes_rail: crate::notes_rail::NotesRail,
     mode: Mode,
-    /// `last`: the agent's recent messages, newest first, and the picker's cursor.
-    candidates: Vec<plannotator_tui_hosts::Message>,
+    /// `last`: the agent's recent replies, newest first, each with the prompt it answers, and
+    /// the picker's cursor.
+    candidates: Vec<plannotator_tui_hosts::Reply>,
     pick_cursor: usize,
     /// Minutes east of UTC used to draw message times. Pinned in tests so the picker
     /// renders the same on any machine.

@@ -81,6 +81,13 @@ impl App {
             Constraint::Length(rail_width),
         ])
         .areas(body);
+        // The prompt a reply answers is quoted above it, in rows the document never has.
+        let prompt = self.prompt_rows(doc.width, body.height);
+        let (prompt_gutter, prompt_doc) = (gutter, doc);
+        let taken = if prompt.is_empty() { 0 } else { prompt.len() as u16 + 1 };
+        let below =
+            |rect: Rect| Rect { y: rect.y + taken, height: rect.height.saturating_sub(taken), ..rect };
+        let [tree, gutter, doc, rail] = [tree, gutter, doc, rail].map(below);
         let old_height = self.geometry.doc.height;
         self.geometry = Geometry {
             screen: frame.area(),
@@ -106,6 +113,7 @@ impl App {
         }
 
         self.draw_header(frame, header);
+        super::prompt::draw_prompt(frame, &prompt, prompt_gutter, prompt_doc);
         if show_tree {
             // A resize may have changed the tree's height; keep the window in range.
             self.tree_scroll_by(0);

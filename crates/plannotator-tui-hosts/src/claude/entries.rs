@@ -5,13 +5,14 @@ use serde_json::Value;
 /// Entry types that never render and never carry a prompt.
 const SKIPPED_TYPES: [&str; 6] =
     ["progress", "system", "file-history-snapshot", "file-history-delta", "queue-operation", "attachment"];
-/// Prefixes that mark a `user` entry as machinery rather than a typed prompt.
-const MACHINE_PREFIXES: [&str; 5] = [
-    "<local-command-",
-    "<command-name>",
-    "<system-reminder>",
-    "<system-notification>",
-    "<task-notification>",
+/// Markers Claude Code writes as user text when a turn or a tool call is cut short, and the
+/// notice a hook leaves when it stops one; none of them was typed.
+const MARKERS: [&str; 5] = [
+    "[Request interrupted",
+    "[This turn ended before it finished",
+    "[Tool call did not complete",
+    "[Tool call interrupted",
+    "Operation stopped by hook:",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,21 +87,72 @@ impl Entry {
         SKIPPED_TYPES.contains(&self.kind.as_str()) || self.hidden || self.is_sidechain
     }
 
-    /// A typed human prompt with text: not meta, not a compact summary, not machinery.
-    pub(crate) fn is_human_prompt(&self) -> bool {
+    /// The prompt a human typed, as it reads: a slash command as `/name args`, anything else
+    /// as written. `None` for an entry that is not a typed prompt: meta, a compact summary,
+    /// machinery, or no text at all (a tool result carries none).
+    pub(crate) fn prompt_text(&self) -> Option<String> {
         if self.is_skipped()
             || self.is_meta
             || self.is_compact_summary
             || self.effective_role() != Some("user")
         {
-            return false;
+            return None;
         }
-        let text = self.texts.join("\n");
-        let trimmed = text.trim_start();
-        !trimmed.is_empty() && !MACHINE_PREFIXES.iter().any(|p| trimmed.starts_with(p))
+        // Claude Code writes a slash command as tags, in either order; the expanded prompt
+        // follows as a meta entry.
+        let whole = self.texts.join("\n\n");
+        let trimmed = whole.trim();
+        if trimmed.starts_with("<command-")
+            && let Some(name) = tag(trimmed, "command-name")
+        {
+            let name = if name.starts_with('/') { name.to_owned() } else { format!("/{name}") };
+            return Some(match tag(trimmed, "command-args").filter(|args| !args.is_empty()) {
+                Some(args) => format!("{name} {args}"),
+                None => name,
+            });
+        }
+        // Text blocks the harness adds around a prompt (an IDE's open file or selection, a
+        // reminder) are dropped; an entry left with none is not a prompt.
+        let typed: Vec<&str> = self
+            .texts
+            .iter()
+            .map(|text| text.trim())
+            .filter(|text| !text.is_empty() && !is_machinery(text))
+            .collect();
+        (!typed.is_empty()).then(|| typed.join("\n\n"))
     }
 
     pub(crate) fn is_assistant_text(&self) -> bool {
         !self.is_skipped() && self.effective_role() == Some("assistant") && !self.texts.is_empty()
     }
+}
+
+/// Whether a user text block is machinery: it opens with a tag Claude Code writes
+/// (`<bash-input>`, `<local-command-stdout>`, `<system-reminder>`, `<task-notification>`,
+/// `<ide_selection>` and the like), or it is a marker from [`MARKERS`].
+///
+/// Those tags are lowercase and their names hold a `-` or `_`. HTML's own elements and most
+/// XML do not, so a prompt that opens with pasted `<div>`, `<template>` or `<project>` stays a
+/// prompt rather than leaving its reply paired with an older one.
+fn is_machinery(text: &str) -> bool {
+    if MARKERS.iter().any(|marker| text.starts_with(marker)) {
+        return true;
+    }
+    let Some(rest) = text.strip_prefix('<') else { return false };
+    if !rest.starts_with(|c: char| c.is_ascii_lowercase()) {
+        return false;
+    }
+    let end = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-')).unwrap_or(rest.len());
+    let name = &rest[..end];
+    let closed = rest[end..].starts_with(|c: char| c.is_whitespace() || c == '>');
+    closed && name.contains(['-', '_'])
+}
+
+/// The trimmed text between `<name>` and `</name>`.
+fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    let open = format!("<{name}>");
+    let start = text.find(&open)? + open.len();
+    let rest = text.get(start..)?;
+    let end = rest.find(&format!("</{name}>"))?;
+    rest.get(..end).map(str::trim)
 }

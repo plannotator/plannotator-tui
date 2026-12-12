@@ -124,20 +124,66 @@ pub struct Message {
     pub at: Option<String>,
 }
 
-/// Newest-first messages up to and including the `n`th assistant reply. `n` counts replies,
-/// never prompts: `last` offers replies, so a prompt still waiting for its answer must not
-/// crowd out the reply before it. Prompts newer than that reply are kept for context.
+/// Newest-first messages up to and including the `n`th assistant reply and the prompt it
+/// answers. `n` counts replies, never prompts: `last` offers replies, so a prompt still waiting
+/// for its answer must not crowd out the reply before it. Prompts newer than that reply are
+/// kept for context, and so is the prompt of the oldest reply, so every reply can show what
+/// it answers ([`pair_prompts`]). Replies older than the `n`th are never kept.
 pub(crate) fn through_replies(newest_first: impl IntoIterator<Item = Message>, n: usize) -> Vec<Message> {
     let mut out = Vec::new();
     let mut replies = 0;
     for message in newest_first {
         if replies >= n {
-            break;
+            if message.role == Role::Human {
+                out.push(message);
+                break;
+            }
+            continue;
         }
         replies += usize::from(message.role == Role::Assistant);
         out.push(message);
     }
     out
+}
+
+/// Whether a newest-first reader that cannot use [`through_replies`] has read enough: `n`
+/// replies and the prompt the oldest of them answers. Past `n` replies such a reader skips
+/// replies and stops at the first prompt.
+pub(crate) fn read_enough(messages: &[Message], n: usize) -> bool {
+    reply_count(messages) >= n && messages.last().is_some_and(|message| message.role == Role::Human)
+}
+
+pub(crate) fn reply_count(messages: &[Message]) -> usize {
+    messages.iter().filter(|message| message.role == Role::Assistant).count()
+}
+
+/// One reply and the prompt it answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    pub message: Message,
+    /// The nearest prompt before the reply, as the reader cleaned it; `None` when the
+    /// messages read hold none (a session that starts with a reply, or a host that gives
+    /// no prompts).
+    pub prompt: Option<String>,
+}
+
+/// The replies among newest-first `messages`, newest first, each paired with the prompt it
+/// answers: the nearest human message before it. Replies in one turn share that prompt.
+pub fn pair_prompts(messages: Vec<Message>) -> Vec<Reply> {
+    let mut prompt: Option<String> = None;
+    let mut replies: Vec<Reply> = messages
+        .into_iter()
+        .rev()
+        .filter_map(|message| match message.role {
+            Role::Human => {
+                prompt = Some(message.text);
+                None
+            }
+            Role::Assistant => Some(Reply { message, prompt: prompt.clone() }),
+        })
+        .collect();
+    replies.reverse();
+    replies
 }
 
 /// Does `messages` hold an assistant reply? A transcript with prompts only (a conversation

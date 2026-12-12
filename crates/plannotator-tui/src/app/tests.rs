@@ -190,13 +190,17 @@ fn clear_all_asks_first_and_only_yes_clears_the_document() {
     assert_eq!(app.mode, Mode::Browse, "nothing to clear, nothing to ask");
 }
 
-fn candidates() -> Vec<plannotator_tui_hosts::Message> {
-    use plannotator_tui_hosts::{Message, Role};
-    let message = |id: &str, text: &str, at: &str| Message {
-        id: id.to_owned(),
-        role: Role::Assistant,
-        text: text.to_owned(),
-        at: Some(at.to_owned()),
+/// Three replies with no prompts, as a host that gives none reads.
+fn candidates() -> Vec<plannotator_tui_hosts::Reply> {
+    use plannotator_tui_hosts::{Message, Reply, Role};
+    let message = |id: &str, text: &str, at: &str| Reply {
+        message: Message {
+            id: id.to_owned(),
+            role: Role::Assistant,
+            text: text.to_owned(),
+            at: Some(at.to_owned()),
+        },
+        prompt: None,
     };
     vec![
         message("m3", "# Third\n\nnewest message\n", "2026-08-28T12:41:00.000Z"),
@@ -326,13 +330,16 @@ fn the_picker_scrolls_to_keep_the_cursor_in_view() {
 
 /// A picker over `count` replies, `reply 0` the newest.
 fn picker_of_replies(count: usize) -> App {
-    use plannotator_tui_hosts::{Message, Role};
-    let messages: Vec<Message> = (0..count)
-        .map(|index| Message {
-            id: format!("m{index}"),
-            role: Role::Assistant,
-            text: format!("reply {index}\n"),
-            at: Some("2026-08-28T12:00:00.000Z".to_owned()),
+    use plannotator_tui_hosts::{Message, Reply, Role};
+    let messages: Vec<Reply> = (0..count)
+        .map(|index| Reply {
+            message: Message {
+                id: format!("m{index}"),
+                role: Role::Assistant,
+                text: format!("reply {index}\n"),
+                at: Some("2026-08-28T12:00:00.000Z".to_owned()),
+            },
+            prompt: None,
         })
         .collect();
     let mut app =

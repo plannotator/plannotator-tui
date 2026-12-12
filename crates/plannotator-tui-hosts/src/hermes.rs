@@ -16,7 +16,7 @@ pub const DB_FILE: &str = "state.db";
 const WHAT: &str = "Hermes";
 
 /// The user and assistant messages of `session_id`, newest first, through the `n`th newest
-/// assistant reply.
+/// assistant reply and the prompt it answers.
 ///
 /// The database is opened read-only and never written. A plain read-only open sees the
 /// live WAL; when the shared-memory index cannot be opened, the read falls back to
@@ -42,9 +42,8 @@ pub fn messages_for_session(db: &Path, session_id: &str, n: usize) -> Result<Vec
         })
         .map_err(|e| sql_error(WHAT, &e))?;
     let mut messages = Vec::new();
-    let mut replies = 0;
     for row in rows {
-        if replies >= n {
+        if crate::read_enough(&messages, n) {
             break;
         }
         let (id, role, content, timestamp) = row.map_err(|e| sql_error(WHAT, &e))?;
@@ -54,7 +53,10 @@ pub fn messages_for_session(db: &Path, session_id: &str, n: usize) -> Result<Vec
             "user" => Role::Human,
             _ => continue,
         };
-        replies += usize::from(role == Role::Assistant);
+        // Past `n` replies only the prompt the oldest one answers is still wanted.
+        if role == Role::Assistant && crate::reply_count(&messages) >= n {
+            continue;
+        }
         messages.push(Message { id: id.to_string(), role, text, at: timestamp.map(iso) });
     }
     if messages.is_empty() {

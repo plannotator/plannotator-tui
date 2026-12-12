@@ -102,11 +102,15 @@ fn the_reply_limit_counts_replies_that_have_visible_text() {
     let db = Db::new("parts-limit");
     let _writer = populate_v2_parts(db.file());
     // Only the reasoning turn is invisible, so a limit of two replies still reaches the parts
-    // reply; a limit of one stops at the newest reply and keeps the prompt after it.
+    // reply; a limit of one stops at the newest reply, keeping the prompt after it and the
+    // prompt it answers.
     let one = opencode::messages_for_session(db.file(), "ses2_mixed", Schema::V2, 1).expect("one");
-    assert_eq!(one.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["msg2_q2", "msg2_both"]);
+    assert_eq!(one.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["msg2_q2", "msg2_both", "msg2_q1"]);
     let two = opencode::messages_for_session(db.file(), "ses2_mixed", Schema::V2, 2).expect("two");
-    assert_eq!(two.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["msg2_q2", "msg2_both", "msg2_parts"]);
+    assert_eq!(
+        two.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        ["msg2_q2", "msg2_both", "msg2_parts", "msg2_q1"]
+    );
 }
 
 #[test]

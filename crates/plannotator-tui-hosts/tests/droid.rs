@@ -85,7 +85,9 @@ fn messages_come_in_file_order_newest_first_with_tool_and_hidden_entries_dropped
         messages.iter().filter(|m| m.role == Role::Human).map(|m| m.text.as_str()).collect();
     assert_eq!(humans, ["user prompt 1"], "llm_only reminders and tool results are not prompts");
     assert_eq!(messages[0].id, "b062ee96-658e-4697-90d0-5ba3d1cc1afa", "the entry id names the message");
-    assert_eq!(parse_messages(LOG, 2).len(), 2);
+    let two = parse_messages(LOG, 2);
+    assert_eq!(two.iter().filter(|m| m.role == Role::Assistant).count(), 2);
+    assert_eq!(two.last().map(|m| m.role), Some(Role::Human), "the prompt the 2nd reply answers");
 }
 
 #[test]

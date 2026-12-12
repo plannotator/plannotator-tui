@@ -156,10 +156,10 @@ fn newest_with_messages<'a>(app_data: &Path, ids: impl Iterator<Item = &'a str>)
     })
 }
 
-/// Prompts and replies, newest first, through the `n`th newest reply. A reply is a
-/// `PLANNER_RESPONSE` step's `content` as written; a prompt is a `USER_INPUT` step's
-/// `content`, wrappers and all (only replies are shown). A line that does not parse, such as
-/// one still being written, is skipped.
+/// Prompts and replies, newest first, through the `n`th newest reply and the prompt it
+/// answers. A reply is a `PLANNER_RESPONSE` step's `content` as written; a prompt is what a
+/// `USER_INPUT` step's `<USER_REQUEST>` holds, without the metadata Antigravity adds around
+/// it. A line that does not parse, such as one still being written, is skipped.
 pub fn parse_messages(jsonl: &str, n: usize) -> Vec<Message> {
     crate::through_replies(jsonl.lines().rev().filter_map(step_message), n)
 }
@@ -171,13 +171,29 @@ fn step_message(line: &str) -> Option<Message> {
         "USER_INPUT" => Role::Human,
         _ => return None,
     };
-    let text = step.get("content")?.as_str().filter(|text| !text.trim().is_empty())?;
+    let content = step.get("content")?.as_str()?;
+    let text = match role {
+        Role::Human => user_request(content),
+        Role::Assistant => content,
+    };
+    if text.trim().is_empty() {
+        return None;
+    }
     Some(Message {
         id: step.get("step_index").and_then(Value::as_u64).map(|index| index.to_string()).unwrap_or_default(),
         role,
         text: text.to_owned(),
         at: step.get("created_at").and_then(Value::as_str).map(str::to_owned),
     })
+}
+
+/// The prompt inside a `USER_INPUT` step: the `<USER_REQUEST>` element, trimmed, else the
+/// whole content.
+fn user_request(content: &str) -> &str {
+    content
+        .split_once("<USER_REQUEST>")
+        .and_then(|(_, rest)| rest.split_once("</USER_REQUEST>"))
+        .map_or(content, |(request, _)| request.trim())
 }
 
 /// The local path of a `file://` URI, percent-decoded: `file:///w/a%20b` → `/w/a b`, and the

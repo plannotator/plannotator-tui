@@ -164,7 +164,8 @@ fn newest_assistant_message_first_and_n_is_honoured() {
     assert_eq!(assistant, ["assistant text 2\n\nwith a second paragraph", "assistant text 1"]);
     assert_eq!(messages[0].id, "f3f3f3f3-7666-46b3-9a91-0ca13d2321bb", "data.messageId is the id");
     assert_eq!(messages[0].at.as_deref(), Some("2026-07-08T17:10:01.000Z"));
-    assert_eq!(parse_messages(EVENTS, 1).len(), 1);
+    let one = parse_messages(EVENTS, 1);
+    assert_eq!(one.iter().map(|m| m.role).collect::<Vec<_>>(), [Role::Assistant, Role::Human]);
 }
 
 #[test]

@@ -17,8 +17,9 @@ fn texts(role: Role, n: usize) -> Vec<String> {
 fn the_newest_entry_with_a_uuid_wins_over_trailing_bookkeeping() {
     // last-prompt, ai-title and a non-JSON line come after the newest real entry.
     let newest = parse_messages(TRANSCRIPT, 1);
-    assert_eq!(newest.len(), 1);
+    assert_eq!(newest.len(), 2, "the newest reply and the prompt it answers");
     assert_eq!(newest[0].text, "assistant text 3");
+    assert_eq!(newest[1].text, "user prompt 3");
     assert_eq!(newest[0].at.as_deref(), Some("2026-08-28T10:05:00.000Z"));
 }
 
@@ -54,9 +55,11 @@ fn machinery_meta_and_sidechain_entries_are_not_human_prompts() {
 fn newest_first_and_n_counts_replies_not_prompts() {
     let two = parse_messages(TRANSCRIPT, 2);
     let roles: Vec<Role> = two.iter().map(|m| m.role).collect();
-    assert_eq!(roles, [Role::Assistant, Role::Human, Role::Assistant]);
+    // Past the 2nd reply only the prompt it answers is read, nothing older.
+    assert_eq!(roles, [Role::Assistant, Role::Human, Role::Assistant, Role::Human]);
     assert_eq!(two[0].text, "assistant text 3");
     assert_eq!(two[1].text, "user prompt 3");
+    assert_eq!(two[3].text, "user prompt 1");
 }
 
 #[test]

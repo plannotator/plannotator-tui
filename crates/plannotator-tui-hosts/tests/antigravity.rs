@@ -92,7 +92,9 @@ fn replies_are_planner_responses_with_content_newest_first() {
     let prompts = messages.iter().filter(|m| m.role == Role::Human).count();
     assert_eq!(prompts, 2);
     assert_eq!(messages.first().and_then(|m| m.at.as_deref()), Some("2026-10-21T06:01:15Z"));
-    assert_eq!(antigravity::parse_messages(&text, 1).len(), 1, "pick caps the replies");
+    let one = antigravity::parse_messages(&text, 1);
+    let roles: Vec<Role> = one.iter().map(|m| m.role).collect();
+    assert_eq!(roles, [Role::Assistant, Role::Human], "pick caps the replies; the prompt it answers stays");
 }
 
 /// The newest step is a prompt still being answered: one pick is still the reply before it.
@@ -103,9 +105,9 @@ fn n_counts_replies_so_a_waiting_prompt_does_not_hide_the_last_reply() {
     let waiting = format!("{text}{}\n", r#"{"step_index":8,"type":"USER_INPUT","content":"and the audio?"}"#);
     let newest = antigravity::parse_messages(&waiting, 1);
     let roles: Vec<Role> = newest.iter().map(|m| m.role).collect();
-    assert_eq!(roles, [Role::Human, Role::Assistant]);
+    assert_eq!(roles, [Role::Human, Role::Assistant, Role::Human]);
     assert_eq!(
-        newest.last().map(|m| m.text.as_str()),
+        newest.get(1).map(|m| m.text.as_str()),
         Some("Done: both settings are applied in `retroarch.cfg`.")
     );
 }

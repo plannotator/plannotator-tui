@@ -115,15 +115,15 @@ pub(crate) fn run(options: &LastOptions) -> Result<()> {
         }
     };
     if options.print {
-        if let Some(newest) = located.messages.first() {
-            println!("{}", newest.text);
+        if let Some(newest) = located.replies.first() {
+            println!("{}", newest.message.text);
         }
         return Ok(());
     }
     let label = located.host.label();
     let transcript = located.transcript.display().to_string();
     let session_id = located.session_id;
-    let messages = located.messages;
+    let replies = located.replies;
     let note = discovery_note(located.discovery, crate::herdr::context::HerdrEnv::from_env().in_herdr);
     let newest = options.newest;
     cli::run_ui(|width| {
@@ -131,7 +131,7 @@ pub(crate) fn run(options: &LastOptions) -> Result<()> {
             label,
             &transcript,
             session_id.as_deref(),
-            messages,
+            replies,
             width,
             cli::delivery(true),
             newest,

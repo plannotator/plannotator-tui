@@ -4,7 +4,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use plannotator_tui_hosts::{Host, HostError, Message, Role, detect_host, sniff};
+use plannotator_tui_hosts::{Host, HostError, Reply, detect_host, pair_prompts, sniff};
 use plannotator_tui_schema::{DocumentSource, Provenance};
 
 use super::fallback::Discovery;
@@ -18,8 +18,9 @@ pub(crate) struct Located {
     /// The host-assigned session id: the one the transcript's name carries, else a valid
     /// supplied one for hosts without such names. Never a path.
     pub(crate) session_id: Option<String>,
-    /// Assistant messages, newest first, at most `options.pick`.
-    pub(crate) messages: Vec<Message>,
+    /// Assistant messages, newest first, at most `options.pick`, each with the prompt it
+    /// answers.
+    pub(crate) replies: Vec<Reply>,
     /// How the transcript was chosen; the UI says so when nothing identified it exactly.
     pub(crate) discovery: Discovery,
 }
@@ -100,16 +101,15 @@ pub(crate) fn locate(options: &LastOptions) -> Result<Located> {
         let cwd = agent_cwd()?;
         fallback::read(host, options, &cwd, &roots, pick)?
     };
-    let messages: Vec<Message> =
-        messages.into_iter().filter(|message| message.role == Role::Assistant).collect();
-    if messages.is_empty() {
+    let replies = pair_prompts(messages);
+    if replies.is_empty() {
         if discovery == Discovery::Exact {
             return Err(NoReplyYet { host, transcript, written: true }.into());
         }
         bail!("transcript {} has no assistant messages yet", transcript.display());
     }
     let session_id = session_id_for(host, &transcript, options.session_id.as_deref());
-    Ok(Located { host, transcript, session_id, messages, discovery })
+    Ok(Located { host, transcript, session_id, replies, discovery })
 }
 
 /// The id to record for a transcript. A transcript whose name carries its own id is the
@@ -252,7 +252,8 @@ mod tests {
         let located = locate(&options).expect("the named transcript is read");
 
         assert_eq!(located.discovery, Discovery::Exact);
-        assert_eq!(located.messages.first().map(|m| m.text.as_str()), Some("reply"));
+        assert_eq!(located.replies.first().map(|r| r.message.text.as_str()), Some("reply"));
+        assert_eq!(located.replies.first().and_then(|r| r.prompt.as_deref()), Some("prompt"));
         assert_eq!(located.session_id, None, "`session.jsonl` is not a session id");
         std::fs::remove_dir_all(&dir).expect("cleanup");
     }

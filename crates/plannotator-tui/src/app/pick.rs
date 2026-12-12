@@ -4,7 +4,7 @@
 use std::sync::OnceLock;
 
 use anyhow::Result;
-use plannotator_tui_hosts::Message;
+use plannotator_tui_hosts::{Message, Reply};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
@@ -22,7 +22,7 @@ use crate::ui::hints::picker as picker_help;
 const PICK_MAX_WIDTH: u16 = 90;
 
 impl App {
-    /// Open with `messages` (newest first) as candidates; the picker shows when there is a
+    /// Open with `replies` (newest first) as candidates; the picker shows when there is a
     /// choice to make. `transcript` is the path shown and archived; `session_id` is the
     /// host's own id for the session, when known.
     ///
@@ -32,17 +32,17 @@ impl App {
         host: &str,
         transcript: &str,
         session_id: Option<&str>,
-        messages: Vec<Message>,
+        replies: Vec<Reply>,
         width: usize,
         delivery: Box<dyn crate::delivery::Delivery>,
         newest: bool,
     ) -> Result<Self> {
-        let Some(first) = messages.first() else { anyhow::bail!("no message to open") };
-        let mut app = Self::open(message_source(host, session_id, first), width, delivery)?;
+        let Some(first) = replies.first() else { anyhow::bail!("no message to open") };
+        let mut app = Self::open(message_source(host, session_id, &first.message), width, delivery)?;
         host.clone_into(&mut app.message_host);
         transcript.clone_into(&mut app.message_transcript);
         app.message_session = session_id.map(str::to_owned);
-        app.candidates = messages;
+        app.candidates = replies;
         if app.candidates.len() > 1 && !newest {
             app.mode = Mode::Pick;
         }
@@ -61,8 +61,8 @@ impl App {
         let next = if let Some(open) = self.pick_cache.remove(&index) {
             open
         } else {
-            let Some(message) = self.candidates.get(index) else { return Ok(()) };
-            let source = message_source(&self.message_host, self.message_session.as_deref(), message);
+            let Some(reply) = self.candidates.get(index) else { return Ok(()) };
+            let source = message_source(&self.message_host, self.message_session.as_deref(), &reply.message);
             Open::new(source, self.open.layout.width, &self.data_dir, &self.project)?
         };
         let leaving = std::mem::replace(&mut self.open, next);
@@ -129,10 +129,8 @@ impl App {
         if mouse.kind != MouseEventKind::Down(MouseButton::Left) {
             return Ok(());
         }
-        let hit =
-            self.geometry.pick_rows.iter().find(|(rect, _)| {
-                mouse.row == rect.y && mouse.column >= rect.x && mouse.column < rect.right()
-            });
+        let at = ratatui::layout::Position { x: mouse.column, y: mouse.row };
+        let hit = self.geometry.pick_rows.iter().find(|(rect, _)| rect.contains(at));
         match hit.map(|(_, index)| *index) {
             Some(index) => self.open_candidate(index),
             None => Ok(()),
@@ -141,9 +139,15 @@ impl App {
 
     pub(super) fn draw_pick(&mut self, frame: &mut Frame) {
         let area = self.viewport(frame.area());
-        let width = PICK_MAX_WIDTH.min(area.width.saturating_sub(4)).max(20);
-        let rows = self.candidates.len() as u16;
-        let height = (rows + 2).min(area.height.saturating_sub(2)).max(3);
+        // The box never outgrows the screen, however small: it is cut, not drawn off it.
+        let width = PICK_MAX_WIDTH.min(area.width.saturating_sub(4)).max(20).min(area.width);
+        // A row is the reply's time and first line, and under it the start of the prompt it
+        // answers when the transcript gave any prompts at all and two lines fit in the box.
+        let room = area.height.saturating_sub(2);
+        let with_prompts = room >= 4 && self.candidates.iter().any(|reply| reply.prompt.is_some());
+        let per_row: u16 = if with_prompts { 2 } else { 1 };
+        let rows = (self.candidates.len() as u16).saturating_mul(per_row);
+        let height = rows.saturating_add(2).min(room).max(2 + per_row).min(area.height);
         let rect = Rect {
             x: area.x + (area.width - width) / 2,
             y: area.y + (area.height - height) / 2,
@@ -170,27 +174,37 @@ impl App {
         let inner = boxed.inner(rect);
         frame.render_widget(boxed, rect);
         let mut pick_rows = Vec::new();
-        let visible = usize::from(inner.height).max(1);
-        let start = self.pick_cursor.saturating_sub(visible - 1);
-        let lines: Vec<Line<'static>> = self
-            .candidates
-            .iter()
-            .enumerate()
-            .skip(start)
-            .take(visible)
-            .map(|(index, message)| {
-                let row =
-                    Rect { x: inner.x, y: inner.y + (index - start) as u16, width: inner.width, height: 1 };
-                pick_rows.push((row, index));
-                let text =
-                    fit(&pick_label(message, self.clock_offset), usize::from(inner.width).saturating_sub(1));
-                let style = if index == self.pick_cursor { palette().selection } else { Style::new() };
-                Line::from(Span::styled(format!(" {text}"), style))
-            })
-            .collect();
+        let visible = usize::from(inner.height / per_row);
+        let start = self.pick_cursor.saturating_sub(visible.saturating_sub(1));
+        let text_width = usize::from(inner.width).saturating_sub(1);
+        let mut lines: Vec<Line<'static>> = Vec::new();
+        for (index, reply) in self.candidates.iter().enumerate().skip(start).take(visible) {
+            let y = inner.y + (index - start) as u16 * per_row;
+            pick_rows.push((Rect { x: inner.x, y, width: inner.width, height: per_row }, index));
+            let style = if index == self.pick_cursor { palette().selection } else { Style::new() };
+            let text = fit(&pick_label(&reply.message, self.clock_offset), text_width);
+            if with_prompts {
+                // Both lines are one entry, so the cursor marks them as one block.
+                let prompt = fit(&prompt_label(reply.prompt.as_deref()), text_width);
+                let pad =
+                    |line: String| format!(" {line}{}", " ".repeat(text_width.saturating_sub(line.width())));
+                lines.push(Line::from(Span::styled(pad(text), style)));
+                lines.push(Line::from(Span::styled(pad(prompt), style.dim())));
+            } else {
+                lines.push(Line::from(Span::styled(format!(" {text}"), style)));
+            }
+        }
         frame.render_widget(Paragraph::new(lines), inner);
         self.geometry.pick_rows = pick_rows;
     }
+}
+
+/// The picker's second line: the start of the prompt, on one line and indented under the
+/// reply's first line.
+fn prompt_label(prompt: Option<&str>) -> String {
+    let Some(prompt) = prompt else { return format!("{}(no prompt in the transcript)", " ".repeat(7)) };
+    let flat = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+    format!("{}{flat}", " ".repeat(7))
 }
 
 /// `HH:MM  first line of the message`, the clock in the viewer's timezone.
@@ -257,18 +271,24 @@ fn parse_utc_offset(zone: &str) -> Option<i32> {
     Some(sign * (hours * 60 + minutes))
 }
 
+/// `text` cut to `width` cells, ending in `…` when cut. A wide character that would leave
+/// no cell for the `…` is left out. Cells are counted on the text so far, not per character:
+/// a selector or joiner can widen the character before it (`⚠` is one cell, `⚠️` two).
 fn fit(text: &str, width: usize) -> String {
     if text.width() <= width {
         return text.to_owned();
     }
     let mut out = String::new();
     for ch in text.chars() {
-        if out.width() + 1 >= width {
+        out.push(ch);
+        if out.width() + 1 > width {
+            out.pop();
             break;
         }
-        out.push(ch);
     }
-    out.push('…');
+    if width > 0 {
+        out.push('…');
+    }
     out
 }
 
@@ -276,7 +296,22 @@ fn fit(text: &str, width: usize) -> String {
 mod tests {
     #[cfg(unix)]
     use super::parse_utc_offset;
-    use super::{clock, local_offset_minutes};
+    use super::{clock, fit, local_offset_minutes};
+    use unicode_width::UnicodeWidthStr as _;
+
+    #[test]
+    fn a_cut_line_fits_its_width_with_emoji_and_combining_marks() {
+        // `⚠️` is one narrow character and a selector that makes it two cells wide.
+        for text in
+            ["\u{26a0}\u{fe0f} tests fail ".repeat(6), "cafe\u{301} ".repeat(12), "\u{200b}a".repeat(40)]
+        {
+            for width in 0..=30 {
+                let cut = fit(&text, width);
+                assert!(cut.width() <= width, "{width}: {cut:?} is {} cells", cut.width());
+                assert!(width == 0 || cut.ends_with('\u{2026}'), "{width}: {cut:?}");
+            }
+        }
+    }
 
     #[test]
     fn a_utc_stamp_is_shown_on_the_local_clock() {
