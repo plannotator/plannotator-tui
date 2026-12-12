@@ -305,7 +305,7 @@ impl Screen {
         let order = files::tree::order(&capture.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>());
         let paths: Vec<String> =
             order.into_iter().filter_map(|i| capture.files.get(i).map(|f| f.path.clone())).collect();
-        let diff = Diff::open(&capture, &paths, settings.now, light, wake.clone())?;
+        let diff = Diff::open(&capture, &paths, &settings.now, light, wake.clone())?;
         let progress = Progress::open(&capture, data_dir, viewed::saving(data_dir));
         let mut screen = Self {
             repo,
@@ -362,11 +362,15 @@ impl Screen {
         screen.notes_rail.settle(!screen.store.annotations().is_empty());
         screen.files_for_capture();
         let placed = screen.place_notes()?;
-        // What placing the notes found, and a remembered settings file that could not be read.
+        // What placing the notes found, a remembered settings file that could not be read, and
+        // a theme file the diff could not use.
         screen.status = match (placed, screen.settings.take_notice()) {
             (Some(placed), Some(notice)) => Some(format!("{placed} \u{b7} {notice}")),
             (placed, notice) => placed.or(notice),
         };
+        if let Some(notice) = screen.diff.take_notice() {
+            screen.add_notice(notice);
+        }
         screen.derive_send_state();
         Ok(screen)
     }
