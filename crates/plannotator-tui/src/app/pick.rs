@@ -11,7 +11,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
-use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
+use unicode_width::UnicodeWidthStr as _;
 
 use super::{App, Mode, Open};
 use crate::keys::{self, Action};
@@ -272,20 +272,19 @@ fn parse_utc_offset(zone: &str) -> Option<i32> {
 }
 
 /// `text` cut to `width` cells, ending in `…` when cut. A wide character that would leave
-/// no cell for the `…` is left out.
+/// no cell for the `…` is left out. Cells are counted on the text so far, not per character:
+/// a selector or joiner can widen the character before it (`⚠` is one cell, `⚠️` two).
 fn fit(text: &str, width: usize) -> String {
     if text.width() <= width {
         return text.to_owned();
     }
     let mut out = String::new();
-    let mut used = 0;
     for ch in text.chars() {
-        let cells = ch.width().unwrap_or(0);
-        if used + cells + 1 > width {
+        out.push(ch);
+        if out.width() + 1 > width {
+            out.pop();
             break;
         }
-        out.push(ch);
-        used += cells;
     }
     if width > 0 {
         out.push('…');
@@ -297,7 +296,22 @@ fn fit(text: &str, width: usize) -> String {
 mod tests {
     #[cfg(unix)]
     use super::parse_utc_offset;
-    use super::{clock, local_offset_minutes};
+    use super::{clock, fit, local_offset_minutes};
+    use unicode_width::UnicodeWidthStr as _;
+
+    #[test]
+    fn a_cut_line_fits_its_width_with_emoji_and_combining_marks() {
+        // `⚠️` is one narrow character and a selector that makes it two cells wide.
+        for text in
+            ["\u{26a0}\u{fe0f} tests fail ".repeat(6), "cafe\u{301} ".repeat(12), "\u{200b}a".repeat(40)]
+        {
+            for width in 0..=30 {
+                let cut = fit(&text, width);
+                assert!(cut.width() <= width, "{width}: {cut:?} is {} cells", cut.width());
+                assert!(width == 0 || cut.ends_with('\u{2026}'), "{width}: {cut:?}");
+            }
+        }
+    }
 
     #[test]
     fn a_utc_stamp_is_shown_on_the_local_clock() {
