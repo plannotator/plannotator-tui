@@ -163,8 +163,9 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 struct Entry {
     id: Option<String>,
     parent: Option<String>,
-    /// `Some` only for `message` entries whose `content` is an array: the role and the
-    /// `\n`-joined text blocks, as Plannotator's pi extension reads them.
+    /// `Some` for `message` entries: the role and the `\n`-joined text blocks, as Plannotator's
+    /// pi extension reads them, or a user message's string content. Oh My Pi's `/skill:` prompt, a
+    /// `skill-prompt` custom message, reads as a `user` message holding the command typed.
     message: Option<(String, String)>,
     timestamp: Option<String>,
 }
@@ -174,19 +175,26 @@ impl Entry {
         let value: Value = serde_json::from_str(line.trim()).ok()?;
         let object = value.as_object()?;
         let string = |key: &str| object.get(key).and_then(Value::as_str).map(str::to_owned);
-        let message = (object.get("type").and_then(Value::as_str) == Some("message"))
-            .then(|| object.get("message").and_then(Value::as_object))
-            .flatten()
-            .and_then(|m| {
+        let message = match object.get("type").and_then(Value::as_str) {
+            Some("message") => object.get("message").and_then(Value::as_object).and_then(|m| {
                 let role = m.get("role").and_then(Value::as_str)?.to_owned();
-                let blocks = m.get("content").and_then(Value::as_array)?;
-                let text: Vec<&str> = blocks
-                    .iter()
-                    .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
-                    .filter_map(|b| b.get("text").and_then(Value::as_str))
-                    .collect();
-                Some((role, text.join("\n")))
-            });
+                let text = match m.get("content")? {
+                    // pi types a user message's content as a string or blocks; replies are
+                    // blocks, as Plannotator's pi extension reads them.
+                    Value::String(text) if role == "user" => text.clone(),
+                    Value::Array(blocks) => blocks
+                        .iter()
+                        .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+                        .filter_map(|b| b.get("text").and_then(Value::as_str))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    _ => return None,
+                };
+                Some((role, text))
+            }),
+            Some("custom_message") => skill_prompt(object).map(|text| ("user".to_owned(), text)),
+            _ => None,
+        };
         Some(Self {
             id: string("id"),
             parent: string("parentId"),
@@ -194,6 +202,25 @@ impl Entry {
             timestamp: object.get("timestamp").and_then(iso_timestamp),
         })
     }
+}
+
+/// The command typed for an Oh My Pi `/skill:` prompt. OMP stores the skill's expanded body as
+/// a `custom_message` with `customType` `skill-prompt`; its `details` keep the draft as typed
+/// (`prompt`, since OMP added inline skill chips) and the skill's `name` and `args`.
+fn skill_prompt(entry: &serde_json::Map<String, Value>) -> Option<String> {
+    if entry.get("customType").and_then(Value::as_str) != Some("skill-prompt") {
+        return None;
+    }
+    let details = entry.get("details")?;
+    let field = |key: &str| details.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    if let Some(prompt) = field("prompt") {
+        return Some(prompt.to_owned());
+    }
+    let name = field("name")?;
+    Some(match field("args") {
+        Some(args) => format!("/skill:{name} {args}"),
+        None => format!("/skill:{name}"),
+    })
 }
 
 /// Timestamps as ISO 8601: strings pass through, numbers are Unix milliseconds.
@@ -274,15 +301,16 @@ fn messages_on_branch(
 }
 
 /// A user message as typed. pi expands `/skill:name args` into the skill's whole body in a
-/// `<skill name="…" location="…">` element followed by the arguments; that reads back as the
-/// command. Anything else is the prompt as written. (Tool results and shell commands have
-/// roles of their own and never get here.)
+/// `<skill name="…" location="…">` element, closed on a line of its own and followed by the
+/// arguments; that reads back as the command. Anything else is the prompt as written. (Tool
+/// results and shell commands have roles of their own and never get here; a prompt template
+/// is stored expanded, with nothing left of the command.)
 fn typed_prompt(text: &str) -> String {
     let skill = text
         .trim_start()
         .strip_prefix("<skill name=\"")
         .and_then(|rest| rest.split_once('"'))
-        .and_then(|(name, rest)| rest.split_once("</skill>").map(|(_, args)| (name, args.trim())));
+        .and_then(|(name, rest)| rest.split_once("\n</skill>").map(|(_, args)| (name, args.trim())));
     match skill {
         Some((name, "")) => format!("/skill:{name}"),
         Some((name, args)) => format!("/skill:{name} {args}"),

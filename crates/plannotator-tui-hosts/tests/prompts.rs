@@ -3,7 +3,7 @@
 
 #![allow(clippy::expect_used, clippy::indexing_slicing, reason = "tests assert by panicking")]
 
-use plannotator_tui_hosts::{Message, Reply, Role, antigravity, claude, codex, pair_prompts, pi};
+use plannotator_tui_hosts::{Message, Reply, Role, antigravity, claude, codex, omp, pair_prompts, pi};
 
 fn message(role: Role, text: &str) -> Message {
     Message { id: text.to_owned(), role, text: text.to_owned(), at: None }
@@ -346,6 +346,105 @@ fn claude_text_blocks_the_harness_adds_beside_a_prompt_are_left_out() {
         [
             pair("Shortened.", Some("Shorten the second bullet.")),
             pair("Drafted the notes.", Some("/release-notes"))
+        ]
+    );
+}
+
+/// pi entry lines (session format v3), each the child of the one before it.
+fn pi_session(header: &str, entries: &[serde_json::Value]) -> String {
+    let mut parent: Option<String> = None;
+    let mut lines = vec![header.to_owned()];
+    for (index, entry) in entries.iter().enumerate() {
+        let id = format!("{:08x}", 0x5e1d_a000 + index);
+        let mut line = entry.clone();
+        line["id"] = serde_json::json!(id);
+        line["parentId"] = serde_json::json!(parent);
+        line["timestamp"] = serde_json::json!(format!("2026-12-11T15:{index:02}:41.002Z"));
+        lines.push(line.to_string());
+        parent = Some(id);
+    }
+    lines.join("\n")
+}
+
+fn pi_message(role: &str, content: serde_json::Value) -> serde_json::Value {
+    let mut entry = serde_json::json!({ "type": "message", "message": { "role": role, "timestamp": 1_797_000_000_000_u64 } });
+    entry["message"]["content"] = content;
+    entry
+}
+
+#[test]
+fn a_pi_skill_command_template_and_shell_command_read_as_pi_writes_them() {
+    use serde_json::json;
+    let header = r#"{"type":"session","version":3,"id":"019b0c3e-6a1f-7d42-9e8b-2c5f0a7d3e19","timestamp":"2026-12-11T15:00:00.000Z","cwd":"/home/dev/webhook-relay"}"#;
+    // `/skill:changelog Unreleased` as pi's `_expandSkillCommand` stores it.
+    let skill = "<skill name=\"changelog\" location=\"/home/dev/.pi/agent/skills/changelog/SKILL.md\">\nReferences are relative to /home/dev/.pi/agent/skills/changelog.\n\n# Changelog entries\n\nOne bullet per change; close with </skill> only at the end.\n</skill>\n\nUnreleased";
+    let transcript = pi_session(
+        header,
+        &[
+            pi_message("user", json!([{ "type": "text", "text": skill }])),
+            pi_message(
+                "assistant",
+                json!([{ "type": "text", "text": "Added one bullet under Unreleased." }]),
+            ),
+            // `!git diff --stat`: a role of its own.
+            json!({ "type": "message", "message": { "role": "bashExecution", "command": "git diff --stat", "output": " CHANGELOG.md | 2 ++", "exitCode": 0, "cancelled": false, "truncated": false, "timestamp": 1_797_000_000_000_u64 } }),
+            // An older file can hold a user message whose content is a plain string.
+            pi_message("user", json!("Mention the new setting too.")),
+            pi_message(
+                "assistant",
+                json!([{ "type": "text", "text": "Done: `WEBHOOK_RETRY_BASE_MS` is named." }]),
+            ),
+        ],
+    );
+    assert_eq!(
+        paired(pi::parse_messages(&transcript, 5)),
+        [
+            pair("Done: `WEBHOOK_RETRY_BASE_MS` is named.", Some("Mention the new setting too.")),
+            pair("Added one bullet under Unreleased.", Some("/skill:changelog Unreleased")),
+        ]
+    );
+}
+
+#[test]
+fn an_oh_my_pi_skill_prompt_reads_as_the_command_typed() {
+    use serde_json::json;
+    // OMP puts a fixed-width title line before the session header.
+    let title = r#"{"type":"title","v":1,"title":"Webhook retries","source":"auto","updatedAt":"2026-12-11T15:00:00.000Z","pad":"    "}"#;
+    let header = format!(
+        "{title}\n{}",
+        r#"{"type":"session","version":3,"id":"019b0c41-2d7e-7a90-b3c4-5e6f7a8b9c0d","timestamp":"2026-12-11T15:00:00.000Z","cwd":"/home/dev/webhook-relay"}"#
+    );
+    let body = "[IMPORTANT: User invoked the \"review\" skill; follow its instructions. Full skill below.]\n\nCheck error handling first.\n\n---\n\n[Skill directory: /home/dev/.omp/agent/skills/review]\nResolve relative paths in this skill against this absolute directory.\nUser: src/retry.ts";
+    let skill = |details: serde_json::Value| json!({ "type": "custom_message", "customType": "skill-prompt", "content": body, "display": true, "details": details, "attribution": "user" });
+    let transcript = pi_session(
+        &header,
+        &[
+            pi_message("user", json!([{ "type": "text", "text": "Why does sendWebhook drop events?" }])),
+            pi_message("assistant", json!([{ "type": "text", "text": "It never retries." }])),
+            skill(
+                json!({ "name": "review", "path": "/home/dev/.omp/agent/skills/review/SKILL.md", "args": "src/retry.ts", "prompt": "/skill:review src/retry.ts", "lineCount": 9 }),
+            ),
+            pi_message(
+                "assistant",
+                json!([{ "type": "text", "text": "`retryWithBackoff` swallows the last error." }]),
+            ),
+            // Sessions recorded before OMP kept the draft have only the name and arguments.
+            skill(
+                json!({ "name": "review", "path": "/home/dev/.omp/agent/skills/review/SKILL.md", "args": "src/delivery.ts", "lineCount": 9 }),
+            ),
+            pi_message("assistant", json!([{ "type": "text", "text": "`sendWebhook` is fine." }])),
+            // Any other custom message is the agent's or an extension's, never a prompt.
+            json!({ "type": "custom_message", "customType": "todo-reminder", "content": "3 todos open", "display": false, "attribution": "agent" }),
+            pi_message("assistant", json!([{ "type": "text", "text": "Both files reviewed." }])),
+        ],
+    );
+    assert_eq!(
+        paired(omp::parse_messages(&transcript, 5)),
+        [
+            pair("Both files reviewed.", Some("/skill:review src/delivery.ts")),
+            pair("`sendWebhook` is fine.", Some("/skill:review src/delivery.ts")),
+            pair("`retryWithBackoff` swallows the last error.", Some("/skill:review src/retry.ts")),
+            pair("It never retries.", Some("Why does sendWebhook drop events?")),
         ]
     );
 }
