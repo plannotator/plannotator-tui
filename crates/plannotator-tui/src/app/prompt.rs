@@ -6,6 +6,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
+use unicode_width::UnicodeWidthStr as _;
 
 use super::App;
 use crate::wrap::wrap_line;
@@ -54,7 +55,15 @@ fn quoted(prompt: &str, width: usize, limit: usize) -> Vec<Line<'static>> {
         let offsets = vec![None; line.chars().count()];
         rows.extend(wrap_line(&Line::raw(line), &offsets, width).into_iter().map(|row| row.line.to_string()));
     }
-    if rows.len() > limit {
+    if rows.len() > limit && limit == 1 {
+        // No room for the count: the first row says it goes on.
+        rows.truncate(1);
+        if let Some(first) = rows.first_mut() {
+            while first.width() + 1 > width && first.pop().is_some() {}
+            first.truncate(first.trim_end().len());
+            first.push('\u{2026}');
+        }
+    } else if rows.len() > limit {
         let cut = rows.len() - (limit - 1);
         rows.truncate(limit - 1);
         let noun = if cut == 1 { "row" } else { "rows" };
@@ -92,5 +101,12 @@ mod tests {
         assert_eq!(rows.len(), 3);
         assert_eq!(rows.first().map(String::as_str), Some("one two"));
         assert!(rows.last().is_some_and(|row| row.ends_with("more rows of the prompt")), "{rows:?}");
+    }
+
+    #[test]
+    fn one_row_of_room_shows_the_start_of_the_prompt_not_just_the_count() {
+        assert_eq!(texts("first line\nsecond line", 40, 1), ["first line\u{2026}"]);
+        assert_eq!(texts("one two three four", 9, 1), ["one two\u{2026}"]);
+        assert_eq!(texts("only line", 40, 1), ["only line"]);
     }
 }
