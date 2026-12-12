@@ -5,19 +5,14 @@ use serde_json::Value;
 /// Entry types that never render and never carry a prompt.
 const SKIPPED_TYPES: [&str; 6] =
     ["progress", "system", "file-history-snapshot", "file-history-delta", "queue-operation", "attachment"];
-/// Prefixes that mark a `user` entry as machinery rather than a typed prompt: a local
-/// command's output, reminders and notifications the harness adds, a `!` shell command and
-/// its output, and the marker an interruption leaves.
-const MACHINE_PREFIXES: [&str; 9] = [
-    "<local-command-",
-    "<system-reminder>",
-    "<system-notification>",
-    "<task-notification>",
-    "<bash-input>",
-    "<bash-stdout>",
-    "<bash-stderr>",
-    "[Request interrupted by user",
-    "<command-",
+/// Markers Claude Code writes as user text when a turn or a tool call is cut short, and the
+/// notice a hook leaves when it stops one; none of them was typed.
+const MARKERS: [&str; 5] = [
+    "[Request interrupted",
+    "[This turn ended before it finished",
+    "[Tool call did not complete",
+    "[Tool call interrupted",
+    "Operation stopped by hook:",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,10 +98,10 @@ impl Entry {
         {
             return None;
         }
-        let text = self.texts.join("\n\n");
-        let trimmed = text.trim();
         // Claude Code writes a slash command as tags, in either order; the expanded prompt
         // follows as a meta entry.
+        let whole = self.texts.join("\n\n");
+        let trimmed = whole.trim();
         if trimmed.starts_with("<command-")
             && let Some(name) = tag(trimmed, "command-name")
         {
@@ -116,15 +111,38 @@ impl Entry {
                 None => name,
             });
         }
-        if trimmed.is_empty() || MACHINE_PREFIXES.iter().any(|p| trimmed.starts_with(p)) {
-            return None;
-        }
-        Some(text)
+        // Text blocks the harness adds around a prompt (an IDE's open file or selection, a
+        // reminder) are dropped; an entry left with none is not a prompt.
+        let typed: Vec<&str> = self
+            .texts
+            .iter()
+            .map(|text| text.trim())
+            .filter(|text| !text.is_empty() && !is_machinery(text))
+            .collect();
+        (!typed.is_empty()).then(|| typed.join("\n\n"))
     }
 
     pub(crate) fn is_assistant_text(&self) -> bool {
         !self.is_skipped() && self.effective_role() == Some("assistant") && !self.texts.is_empty()
     }
+}
+
+/// Whether a user text block is machinery, by the rule Claude Code itself uses to find the
+/// first real prompt of a session: it opens with a lowercase tag (`<bash-input>`,
+/// `<local-command-stdout>`, `<system-reminder>`, `<task-notification>`, `<ide_selection>`
+/// and the like), or it is a marker from [`MARKERS`].
+fn is_machinery(text: &str) -> bool {
+    if MARKERS.iter().any(|marker| text.starts_with(marker)) {
+        return true;
+    }
+    let Some(rest) = text.strip_prefix('<') else { return false };
+    let mut chars = rest.chars();
+    if !chars.next().is_some_and(|c| c.is_ascii_lowercase()) {
+        return false;
+    }
+    chars
+        .find(|c| !(c.is_ascii_alphanumeric() || *c == '_' || *c == '-'))
+        .is_some_and(|c| c.is_whitespace() || c == '>')
 }
 
 /// The trimmed text between `<name>` and `</name>`.
