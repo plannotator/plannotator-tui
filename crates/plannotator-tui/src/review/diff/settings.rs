@@ -74,7 +74,7 @@ impl Diff {
         self.theme_file.clone_from(&settings.theme_file);
         let theme = match (theme, settings.theme_file.as_deref()) {
             (Some(Err(error)), Some(path)) => {
-                self.notice = Some(format!("theme_file {path} not used: {error:#}"));
+                self.notice = Some(format!("theme_file not used: {error:#} ({path})"));
                 None
             }
             (theme, _) => theme.and_then(Result::ok),

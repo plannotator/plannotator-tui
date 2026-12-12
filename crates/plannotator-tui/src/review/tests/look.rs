@@ -213,8 +213,9 @@ fn a_theme_file_the_diff_cannot_use_is_named_with_why_as_the_review_opens() {
     fixture.write_config(&format!("[review]\ntheme_file = '{}'\n", theme.display()));
     let screen = fixture.open_configured();
     let status = screen.status.as_deref().unwrap_or_default();
-    let named = status.contains(&format!("theme_file {} not used", theme.display()));
-    assert!(named && status.contains("missing field `colors`"), "{status:?}");
+    // Why first, then the file: a narrow footer cuts the end of a long path, not the reason.
+    let why = status.starts_with("theme_file not used: ") && status.contains("missing field `colors`");
+    assert!(why && status.contains(&format!("({})", theme.display())), "{status:?}");
     let colors = screen.setting_value(Row::Theme);
     assert!(!colors.contains("theme.json"), "the menu does not name a file it can't use: {colors:?}");
 }
