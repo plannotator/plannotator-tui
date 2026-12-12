@@ -170,3 +170,46 @@ fn a_pi_skill_reads_as_the_command_typed_and_tool_results_are_not_prompts() {
     assert_eq!(replies.len(), 1);
     assert_eq!(replies[0].prompt.as_deref(), Some("/skill:review src/retry.ts"));
 }
+
+#[test]
+fn n_counts_replies_only_and_stops_at_the_oldest_replys_prompt() {
+    // Newest last in the file: an older turn, then one turn of three replies.
+    let transcript = [
+        claude_line("u1", None, "user", r#""older question""#),
+        claude_line("a1", Some("u1"), "assistant", r#""older answer""#),
+        claude_line("u2", Some("a1"), "user", r#""question""#),
+        claude_line("a2", Some("u2"), "assistant", r#""reply 1""#),
+        claude_line("a3", Some("a2"), "assistant", r#""reply 2""#),
+        claude_line("a4", Some("a3"), "assistant", r#""reply 3""#),
+    ]
+    .join("\n");
+    let texts = |n| claude::parse_messages(&transcript, n).into_iter().map(|m| m.text).collect::<Vec<_>>();
+    // Two replies: the third reply of the turn is skipped on the way to the turn's prompt.
+    assert_eq!(texts(2), ["reply 3", "reply 2", "question"]);
+    assert_eq!(texts(3), ["reply 3", "reply 2", "reply 1", "question"]);
+    assert_eq!(texts(4), ["reply 3", "reply 2", "reply 1", "question", "older answer", "older question"]);
+    assert_eq!(pair_prompts(claude::parse_messages(&transcript, 2)).len(), 2);
+}
+
+#[test]
+fn a_session_that_starts_mid_turn_or_holds_only_prompts_pairs_what_it_can() {
+    let mid_turn = [
+        claude_line("a1", None, "assistant", r#""carried over""#),
+        claude_line("u1", Some("a1"), "user", r#""question""#),
+        claude_line("a2", Some("u1"), "assistant", r#""answer""#),
+    ]
+    .join("\n");
+    assert_eq!(
+        paired(claude::parse_messages(&mid_turn, 5)),
+        [pair("answer", Some("question")), pair("carried over", None)]
+    );
+    // The oldest reply asked for has no prompt before it: everything is read, nothing invented.
+    assert_eq!(paired(claude::parse_messages(&mid_turn, 2)), paired(claude::parse_messages(&mid_turn, 5)));
+
+    let prompts_only =
+        [claude_line("u1", None, "user", r#""first""#), claude_line("u2", Some("u1"), "user", r#""second""#)]
+            .join("\n");
+    let messages = claude::parse_messages(&prompts_only, 1);
+    assert_eq!(messages.len(), 2, "no reply yet: the prompts are all there is");
+    assert!(pair_prompts(messages).is_empty());
+}
