@@ -138,7 +138,6 @@ fn has_table(connection: &rusqlite::Connection, name: &str) -> Result<bool, Host
         .map_err(|e| sql_error(WHAT, &e))
 }
 
-/// How many of `messages` are assistant replies: `n` counts those, not prompts.
 /// Paths compare without a trailing separator; Windows drive letters case-insensitively.
 fn normalize(path: &str) -> String {
     let trimmed = path.trim_end_matches(['/', '\\']);
