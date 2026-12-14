@@ -335,8 +335,13 @@ fn a_pi_pid_in_the_link_registry_picks_its_session_over_a_newer_one_in_the_same_
 /// A port that answers every request line as a running Pi answers a ping.
 fn live_pi_port() -> u16 {
     use std::io::{BufRead as _, Write as _};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listen");
-    let port = listener.local_addr().expect("addr").port();
+    let (listener, port) = loop {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listen");
+        let port = listener.local_addr().expect("addr").port();
+        if !DEAD_PORTS.lock().expect("dead ports").contains(&port) {
+            break (listener, port);
+        }
+    };
     std::thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {
             let mut line = String::new();
@@ -347,10 +352,16 @@ fn live_pi_port() -> u16 {
     port
 }
 
+/// Ports given out by `dead_pi_port`. The system can hand a freed port to the next bind of
+/// port 0, so without this a test running alongside could start a live Pi on a dead one.
+static DEAD_PORTS: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
+
 /// A port nothing listens on: the entry of a Pi that is gone.
 fn dead_pi_port() -> u16 {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("listen");
-    listener.local_addr().expect("addr").port()
+    let port = listener.local_addr().expect("addr").port();
+    DEAD_PORTS.lock().expect("dead ports").push(port);
+    port
 }
 
 /// A Pi link registry holding these entries (each gets an id, pid 4242, a running Pi's
