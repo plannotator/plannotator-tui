@@ -510,3 +510,16 @@ fn older_and_newer_message_are_brackets_while_browsing_and_yield_to_an_older_con
     let keymap = parse("comment = [\"[\"]\n").expect("loads");
     assert_eq!(keymap.action(&open, DOCUMENT), Some(Comment), "the user's meaning stays");
 }
+
+#[test]
+fn full_prompt_is_capital_l_while_browsing_and_yields_to_an_older_config() {
+    let l = press(KeyCode::Char('L'), KeyModifiers::SHIFT);
+    assert_eq!(Keymap::default().action(&l, GLOBAL), Some(FullPrompt));
+    // (config, `full-prompt`)
+    let table = [("", "L"), ("comment = [\"L\"]\n", ""), ("full-prompt = [\"ctrl+l\"]\n", "ctrl+l")];
+    for (config, hint) in table {
+        let keymap = parse(config).unwrap_or_else(|err| panic!("{config:?} loads: {err}"));
+        assert_eq!(keymap.check(), Ok(()), "{config:?}");
+        assert_eq!(keymap.hint(FullPrompt), hint, "full-prompt in {config:?}");
+    }
+}

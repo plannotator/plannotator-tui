@@ -262,6 +262,9 @@ pub(crate) struct App {
     /// The candidate currently on screen, and the one Esc goes back to.
     pick_open: usize,
     pick_return: usize,
+    /// `full-prompt`: quote the whole prompt above a reply rather than its first rows. Kept
+    /// while stepping between replies.
+    prompt_whole: bool,
     /// Documents already built for candidates. Previewing swaps `open`, and a reply
     /// review's annotations live only in memory, so the one being left is kept here
     /// rather than dropped.
@@ -365,6 +368,7 @@ impl App {
             pick_cursor: 0,
             clock_offset: pick::local_offset_minutes(),
             pick_open: 0,
+            prompt_whole: false,
             pick_return: 0,
             pick_cache: HashMap::new(),
             message_host: String::new(),

@@ -165,6 +165,10 @@ impl App {
             }
             Some(Action::OlderMessage) => return self.step_message(1),
             Some(Action::NewerMessage) => return self.step_message(-1),
+            Some(Action::FullPrompt) if self.has_open_prompt() => {
+                self.prompt_whole = !self.prompt_whole;
+                return Ok(());
+            }
             Some(Action::ToggleNotes) => {
                 self.toggle_notes();
                 return Ok(());
