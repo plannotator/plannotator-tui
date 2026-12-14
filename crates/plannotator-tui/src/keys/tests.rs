@@ -482,3 +482,31 @@ fn show_screen_is_s_while_browsing_a_document_and_yields_to_an_older_config() {
     let keymap = parse("comment = [\"s\"]\n").expect("loads");
     assert_eq!(keymap.action(&s, DOCUMENT), Some(Comment), "the user's meaning stays");
 }
+
+#[test]
+fn older_and_newer_message_are_brackets_while_browsing_and_yield_to_an_older_config() {
+    let open = press(KeyCode::Char('['), KeyModifiers::NONE);
+    let close = press(KeyCode::Char(']'), KeyModifiers::NONE);
+    let keymap = Keymap::default();
+    assert_eq!(keymap.action(&open, GLOBAL), Some(OlderMessage));
+    assert_eq!(keymap.action(&close, GLOBAL), Some(NewerMessage));
+    assert_eq!(keymap.action(&close, DIFF), Some(NextHunk), "the code review keeps its brackets");
+    // (config, `older-message`, `newer-message`)
+    let table = [
+        ("", "[", "]"),
+        ("comment = [\"[\"]\n", "", "]"),
+        ("pick-message = [\"]\"]\n", "[", ""),
+        // Brackets in the code review only: the document review keeps them.
+        ("next-hunk = [\"]\", \"J\"]\n", "[", "]"),
+        ("older-message = [\"ctrl+k\"]\n", "ctrl+k", "]"),
+        ("newer-message = []\n", "[", ""),
+    ];
+    for (config, older, newer) in table {
+        let keymap = parse(config).unwrap_or_else(|err| panic!("{config:?} loads: {err}"));
+        assert_eq!(keymap.check(), Ok(()), "{config:?}");
+        assert_eq!(keymap.hint(OlderMessage), older, "older-message in {config:?}");
+        assert_eq!(keymap.hint(NewerMessage), newer, "newer-message in {config:?}");
+    }
+    let keymap = parse("comment = [\"[\"]\n").expect("loads");
+    assert_eq!(keymap.action(&open, DOCUMENT), Some(Comment), "the user's meaning stays");
+}

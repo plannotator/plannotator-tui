@@ -163,6 +163,8 @@ impl App {
                 self.reopen_picker();
                 return Ok(());
             }
+            Some(Action::OlderMessage) => return self.step_message(1),
+            Some(Action::NewerMessage) => return self.step_message(-1),
             Some(Action::ToggleNotes) => {
                 self.toggle_notes();
                 return Ok(());

@@ -148,6 +148,10 @@ pub(crate) enum Action {
     /// On the page `last` opens for a session with no reply yet: show the agent pane's recent
     /// output instead.
     ShowScreen,
+    /// In a review of the agent's replies: open the next older reply, as the picker would.
+    OlderMessage,
+    /// In a review of the agent's replies: open the next newer reply.
+    NewerMessage,
 }
 
 use Action::{
@@ -164,7 +168,7 @@ use Action::{
 };
 use Action::{DiffSettings, MarkCommit, PickChanges, PostToGithub, SplitLeft, SplitRight, ToggleWhitespace};
 use Action::{FilterFiles, FilterKinds, GoToDefinition, HideViewed, JumpBack, JumpForward};
-use Action::{JoinBlock, ShowScreen, SplitBlock};
+use Action::{JoinBlock, NewerMessage, OlderMessage, ShowScreen, SplitBlock};
 use Action::{NarrowColumn, NarrowFiles, NarrowNotes, ToggleNotes, WidenColumn, WidenFiles, WidenNotes};
 
 /// Browsing, before the focused pane gets the key.
@@ -188,6 +192,8 @@ pub(crate) const GLOBAL: &[Action] = &[
     PickTarget,
     ToggleNotes,
     ShowScreen,
+    OlderMessage,
+    NewerMessage,
 ];
 pub(crate) const TREE: &[Action] = &[Down, Up, Confirm, Right, ToggleHidden, Back];
 pub(crate) const RAIL: &[Action] = &[Down, Up, Confirm, Edit, Remove, AttachImage, RemoveImage, Back];
@@ -605,15 +611,21 @@ const DEFAULTS: &[(Action, &[Key])] = &[
     (SplitBlock, &[ch('K')]),
     // s for screen; free wherever a document review reads keys.
     (ShowScreen, &[ch('s')]),
+    // The code review's hunk keys; free wherever a document review reads keys.
+    (OlderMessage, &[ch('[')]),
+    (NewerMessage, &[ch(']')]),
 ];
 
 /// Actions added after configs were written: `approve` (live only in a gated review), `copy`
 /// (on a waiting selection), `word-end`, `visual-line`, the code review's own, the reading
-/// column's, `toggle-notes` and search. The newest come first (`show-screen`, then `join-block`
+/// column's, `toggle-notes` and search. The newest come first (`older-message` and
+/// `newer-message`, then `show-screen`, then `join-block`
 /// and `split-block`, then `mark-commit`, then `post-to-github`, then `pick-changes`, then
 /// `toggle-whitespace`, then `diff-settings`, `split-left` and `split-right`, then
 /// `copy-lines`), so they yield a key before an older action does.
 const LATE: &[Action] = &[
+    OlderMessage,
+    NewerMessage,
     ShowScreen,
     JoinBlock,
     SplitBlock,
@@ -890,6 +902,8 @@ impl Action {
             Self::JoinBlock => "join-block",
             Self::SplitBlock => "split-block",
             Self::ShowScreen => "show-screen",
+            Self::OlderMessage => "older-message",
+            Self::NewerMessage => "newer-message",
         }
     }
 }

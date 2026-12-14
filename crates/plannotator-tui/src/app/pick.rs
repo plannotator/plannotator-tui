@@ -88,6 +88,21 @@ impl App {
         Ok(())
     }
 
+    /// Open the reply `by` places down the picker's list (older for positive) without showing
+    /// the picker. Past either end the reply stays and the status says which end it is.
+    pub(super) fn step_message(&mut self, by: isize) -> Result<()> {
+        let count = self.candidates.len();
+        if count < 2 {
+            return Ok(());
+        }
+        let Some(index) = self.pick_open.checked_add_signed(by).filter(|&index| index < count) else {
+            let end = if by > 0 { "oldest" } else { "newest" };
+            self.status = Some(format!("message {} of {count} is the {end}", self.pick_open + 1));
+            return Ok(());
+        };
+        self.open_candidate(index)
+    }
+
     pub(super) fn reopen_picker(&mut self) {
         if self.candidates.len() > 1 {
             self.pick_return = self.pick_open;
