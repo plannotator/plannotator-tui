@@ -13,7 +13,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
 use unicode_width::UnicodeWidthStr as _;
 
-use super::{App, Mode, Open};
+use super::{App, Focus, Mode, Open};
 use crate::keys::{self, Action};
 use crate::last::message_source;
 use crate::theme::palette;
@@ -73,6 +73,10 @@ impl App {
         self.cursor = (0, 0);
         self.rail_cursor = 0;
         self.clear_selection();
+        // A reply with no notes has no rail to keep the focus on.
+        if self.focus == Focus::Rail && !self.rail_shown() {
+            self.focus = Focus::Document;
+        }
         self.derive_send_state();
         Ok(())
     }
@@ -86,6 +90,21 @@ impl App {
         self.mode = Mode::Browse;
         self.status = Some(format!("message {} of {}", index + 1, self.candidates.len()));
         Ok(())
+    }
+
+    /// Open the reply `by` places down the picker's list (older for positive) without showing
+    /// the picker. Past either end the reply stays and the status says which end it is.
+    pub(super) fn step_message(&mut self, by: isize) -> Result<()> {
+        let count = self.candidates.len();
+        if count < 2 {
+            return Ok(());
+        }
+        let Some(index) = self.pick_open.checked_add_signed(by).filter(|&index| index < count) else {
+            let end = if by > 0 { "oldest" } else { "newest" };
+            self.status = Some(format!("message {} of {count} is the {end}", self.pick_open + 1));
+            return Ok(());
+        };
+        self.open_candidate(index)
     }
 
     pub(super) fn reopen_picker(&mut self) {

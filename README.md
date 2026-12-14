@@ -849,6 +849,7 @@ added in a later release leaves its default key to whatever your file already bo
 | `quick-open` | `ctrl+p` | find a file by name in a folder review |
 | `review-menu` | `m` | the Review menu |
 | `pick-target` | `P` | choose the agent Send goes to (see [Choosing the agent](#choosing-the-agent)) |
+| `older-message` `newer-message` | `[` `]` | in a review of agent replies: the next older or newer reply, without the picker |
 | `show-screen` | `s` | on the page for a session with no reply yet (see [Agent replies](#agent-replies)): the agent pane's recent output instead |
 | `pick-changes` | `p` | code review: [pick what to review](#pick-what-to-review); in the picker, back to the review |
 | `mark-commit` | `Space` | change picker: mark a commit or unmark it; `enter` then reviews the commits from the first mark to the last as one |
@@ -1252,6 +1253,9 @@ many rows were cut. The quote is not part of the reviewed document: you cannot s
 annotate it, and it is not sent. The prompt is what you typed: a slash command reads as
 `/name args`, and tool results, shell output, reminders and the context a host adds around a
 prompt are never shown as one. A host that records no prompt shows one-line rows.
+
+Once a reply is open, `[` and `]` (`older-message`, `newer-message`) step to the next older or
+newer reply without the picker, so you can read through a turn and annotate as you go.
 
 A reply review keeps its annotations in memory only; nothing about it survives the run, but
 the feedback you send or copy is archived like any other (see Feedback archive below).
