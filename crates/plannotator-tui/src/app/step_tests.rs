@@ -9,7 +9,7 @@ use plannotator_tui_hosts::{Message, Reply, Role};
 use plannotator_tui_schema::Kind;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent};
 
-use super::{App, Mode};
+use super::{App, Focus, Mode};
 use crate::delivery::Discard;
 
 fn reply(id: &str, text: &str, minute: u32) -> Reply {
@@ -92,6 +92,19 @@ fn notes_on_a_reply_are_still_there_after_stepping_away_and_back() {
 
     assert_eq!(app.open.doc.source, "# Third\n\nnewest message\n");
     assert_eq!(app.open.store.placed().len(), 1, "a reply review only holds annotations in memory");
+}
+
+#[test]
+fn stepping_from_the_notes_to_a_reply_without_any_gives_the_keys_back_to_the_reply() {
+    let mut app = reply_review(three());
+    app.add_block_annotation(0, Kind::Comment, "keep me".to_owned()).expect("annotate");
+    app.handle_event(&Event::Key(KeyEvent::from(KeyCode::Tab))).expect("tab");
+    assert_eq!(app.focus, Focus::Rail, "tab moves to the notes");
+
+    key(&mut app, '[');
+    assert_eq!(app.focus, Focus::Document, "the older reply has no notes to stay on");
+    key(&mut app, 'j');
+    assert_eq!(app.selected, 1, "j moves down the reply, not down an empty rail");
 }
 
 #[test]

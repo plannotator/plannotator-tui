@@ -13,7 +13,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
 use unicode_width::UnicodeWidthStr as _;
 
-use super::{App, Mode, Open};
+use super::{App, Focus, Mode, Open};
 use crate::keys::{self, Action};
 use crate::last::message_source;
 use crate::theme::palette;
@@ -73,6 +73,10 @@ impl App {
         self.cursor = (0, 0);
         self.rail_cursor = 0;
         self.clear_selection();
+        // A reply with no notes has no rail to keep the focus on.
+        if self.focus == Focus::Rail && !self.rail_shown() {
+            self.focus = Focus::Document;
+        }
         self.derive_send_state();
         Ok(())
     }
