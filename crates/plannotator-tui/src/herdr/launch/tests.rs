@@ -259,6 +259,31 @@ fn a_last_launch_carries_the_pid_and_host_instead_of_a_file() {
     assert!(!args.iter().any(|a| a.starts_with("PLANNOTATOR_TUI_FILE=")));
 }
 
+#[test]
+fn only_a_pane_reading_the_agents_transcripts_is_told_where_they_are() {
+    let context = HerdrContext {
+        focused_pane_id: Some("w1:p1".into()),
+        focused_pane_agent: Some("claude".into()),
+        focused_pane_cwd: Some("/w".into()),
+        ..HerdrContext::default()
+    };
+    let herdr = env(None, Some(context));
+    let launch =
+        plan_last(&herdr, &Config::default(), OpenArgs::default(), Path::new("/"), Some(PROCESS_INFO), None)
+            .expect("plans");
+    let mut args = argv(&launch);
+    passing_homes(&mut args, &launch, || vec!["CLAUDE_CONFIG_DIR=/Users/me/.config/claude".to_owned()]);
+    assert!(
+        args.ends_with(&["--env".to_owned(), "CLAUDE_CONFIG_DIR=/Users/me/.config/claude".to_owned()]),
+        "{args:?}"
+    );
+    let open = plan(&herdr, &Config::default(), OpenArgs::default(), Path::new("/")).expect("plans");
+    let mut args = argv(&open);
+    let before = args.clone();
+    passing_homes(&mut args, &open, || unreachable!("a file review reads no transcript"));
+    assert_eq!(args, before);
+}
+
 /// Command Code under Herdr: agent `cmd`, no session reported, `node` in the foreground.
 #[test]
 fn herdrs_cmd_label_selects_command_code_while_the_pid_comes_from_the_process() {

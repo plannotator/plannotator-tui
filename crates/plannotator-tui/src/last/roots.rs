@@ -158,6 +158,17 @@ mod tests {
     }
 
     #[test]
+    fn every_agent_home_a_launcher_passes_on_moves_a_root() {
+        let unset = Roots::from_lookup(PathBuf::from("home"), |_| None);
+        for name in crate::agent_homes::VARS {
+            let set = Roots::from_lookup(PathBuf::from("home"), |key| {
+                (key == name).then(|| OsString::from("/elsewhere"))
+            });
+            assert_ne!(set, unset, "{name} is passed to the pane but nothing reads it");
+        }
+    }
+
+    #[test]
     fn the_configured_claude_projects_dir_is_searched_before_the_listed_profiles() {
         let roots = Roots::from_lookup(PathBuf::from("home"), |key| {
             (key == "CLAUDE_CONFIG_DIR").then(|| OsString::from("home/.claude-max"))

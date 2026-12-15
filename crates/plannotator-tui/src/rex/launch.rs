@@ -191,6 +191,7 @@ pub(crate) fn open(
     if placement == RexPlacement::Tab {
         returning_to(&mut args, block);
     }
+    passing_homes(&mut args, review, crate::agent_homes::for_agent);
     // The pane checks the session in the registry the launcher found it in.
     let registry = crate::pi::root();
     if let Some(session) = pi_session(fg, review, &registry) {
@@ -220,6 +221,14 @@ pub(crate) const RETURN_VAR: &str = "PLANNOTATOR_TUI_REX_RETURN";
 /// Have the pane `args` runs (`/usr/bin/env …`) show `block` again when the review ends.
 fn returning_to(args: &mut Vec<String>, block: &str) {
     args.insert(1, format!("{RETURN_VAR}={block}"));
+}
+
+/// Have the pane `args` runs (`/usr/bin/env …`) look for the agent's transcripts where the agent
+/// keeps them: it starts in Rex's environment, not the agent's (see [`crate::agent_homes`]).
+fn passing_homes(args: &mut Vec<String>, review: &Review, homes: impl FnOnce() -> Vec<String>) {
+    if matches!(review, Review::Last { .. }) {
+        args.splice(1..1, homes());
+    }
 }
 
 /// A tab's label: `Annotate · ` and the file or folder an `open` reviews, else the agent,
@@ -461,6 +470,32 @@ mod tests {
             )
         );
         assert_eq!(args.iter().rev().take(2).collect::<Vec<_>>(), ["--gate", "/Users/me/project/plan.md"]);
+    }
+
+    #[test]
+    fn only_a_pane_reading_the_agents_transcripts_is_told_where_they_are() {
+        let homes = || vec!["CLAUDE_CONFIG_DIR=/Users/me/.config/claude".to_owned()];
+        let last = Review::Last { newest: false };
+        let mut args =
+            argv(Path::new("/bin/pt"), "block:b", &parse(CLAUDE), &last, Handoff::Send).expect("argv");
+        passing_homes(&mut args, &last, homes);
+        assert_eq!(
+            args.get(..3),
+            Some(
+                &[
+                    "/usr/bin/env",
+                    "CLAUDE_CONFIG_DIR=/Users/me/.config/claude",
+                    "PLANNOTATOR_TUI_REX_BLOCK=block:b"
+                ]
+                .map(String::from)[..]
+            )
+        );
+        let open = Review::Open(None, None);
+        let mut args =
+            argv(Path::new("/bin/pt"), "block:b", &parse(CLAUDE), &open, Handoff::Send).expect("argv");
+        let before = args.clone();
+        passing_homes(&mut args, &open, || unreachable!("a file review reads no transcript"));
+        assert_eq!(args, before);
     }
 
     #[test]

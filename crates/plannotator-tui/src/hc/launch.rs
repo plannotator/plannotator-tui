@@ -107,6 +107,14 @@ pub(crate) fn argv(
     Ok(args)
 }
 
+/// Have the program `args` runs (`env …`) look for the agent's transcripts where the agent keeps
+/// them: it starts in hc's environment, not the agent's (see [`crate::agent_homes`]).
+fn passing_homes(args: &mut Vec<String>, review: &Review, homes: impl FnOnce() -> Vec<String>) {
+    if matches!(review, Review::Last { .. }) {
+        args.splice(1..1, homes());
+    }
+}
+
 /// A terminal name hc accepts (1-32 of `a-z 0-9 - _`) for the review of `target`.
 fn terminal_name(target: &str) -> String {
     let tail: String = target
@@ -180,7 +188,8 @@ pub(crate) fn start(
     direction: SplitDirection,
 ) -> Result<()> {
     let exe = std::env::current_exe().context("finding the plannotator-tui binary")?;
-    let program = argv(&exe, &absolute(hc), target, fg, review)?;
+    let mut program = argv(&exe, &absolute(hc), target, fg, review)?;
+    passing_homes(&mut program, review, crate::agent_homes::for_agent);
     let cwd = match review {
         Review::Open(Some(path), _) if path.is_file() => path.parent().map(Path::to_path_buf),
         Review::Open(Some(path), _) => Some(path.clone()),
@@ -256,6 +265,23 @@ mod tests {
                 "--newest",
             ])
         );
+    }
+
+    #[test]
+    fn only_a_terminal_reading_the_agents_transcripts_is_told_where_they_are() {
+        let (exe, hc) = (Path::new("/bin/plannotator-tui"), Path::new("/opt/hc"));
+        let last = Review::Last { newest: false, session: None };
+        let mut args = argv(exe, hc, "t7", &pi(), &last).expect("an argv");
+        passing_homes(&mut args, &last, || vec!["PI_CODING_AGENT_DIR=/p/pi".to_owned()]);
+        assert_eq!(
+            args.get(..3),
+            Some(&strs(&["env", "PI_CODING_AGENT_DIR=/p/pi", "PLANNOTATOR_TUI_HC_TERMINAL=t7"])[..])
+        );
+        let open = Review::Open(None, None);
+        let mut args = argv(exe, hc, "t7", &pi(), &open).expect("an argv");
+        let before = args.clone();
+        passing_homes(&mut args, &open, || unreachable!("a file review reads no transcript"));
+        assert_eq!(args, before);
     }
 
     #[test]
