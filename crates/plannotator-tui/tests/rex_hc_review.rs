@@ -21,7 +21,7 @@ fn temp_root(tag: &str) -> PathBuf {
 
 /// Fake `rex`, `hc` and `herdr-app` in `root/fake/`. Each logs its arguments, one call per
 /// line, to `calls.log` there; `rex api call` logs its stdin as the next line. The agent in
-/// the block or terminal is codex, pid 4242, in `$FAKE_CWD`.
+/// the block or terminal is codex, pid `$FAKE_PID` (else 4242), in `$FAKE_CWD`.
 fn fakes(root: &Path) -> PathBuf {
     let dir = root.join("fake");
     std::fs::create_dir_all(&dir).expect("fake dir");
@@ -29,7 +29,7 @@ fn fakes(root: &Path) -> PathBuf {
 printf 'rex %s\n' "$*" >> "$FAKE_LOG"
 case "$1 $2" in
   "do com.superlogical.terminal.process")
-    printf '{"foreground":{"pid":4242,"name":"codex","argv0":"codex","cwd":"%s"}}' "$FAKE_CWD" ;;
+    printf '{"foreground":{"pid":%s,"name":"codex","argv0":"codex","cwd":"%s"}}' "${FAKE_PID:-4242}" "$FAKE_CWD" ;;
   "do com.superlogical.terminal.program_status") printf '{"records":[]}' ;;
   "api call") cat >> "$FAKE_LOG"; printf '\n' >> "$FAKE_LOG"; printf '{}' ;;
   *) exit 1 ;;
@@ -80,7 +80,13 @@ fn repo(root: &Path) -> PathBuf {
 
 /// Run the binary with the fakes first on `PATH` and the agent working in `folder`.
 fn plannotator(root: &Path, fake: &Path, folder: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_plannotator-tui"))
+    command(root, fake, folder, args).output().expect("runs")
+}
+
+/// The command [`plannotator`] runs.
+fn command(root: &Path, fake: &Path, folder: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_plannotator-tui"));
+    command
         .args(args)
         .current_dir(root)
         .stdin(Stdio::null())
@@ -96,9 +102,8 @@ fn plannotator(root: &Path, fake: &Path, folder: &Path, args: &[&str]) -> Output
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env_remove("REX_BLOCK")
         .env_remove("HC_TERMINAL_ID")
-        .env_remove("PLANNOTATOR_TUI_PLACEMENT")
-        .output()
-        .expect("runs")
+        .env_remove("PLANNOTATOR_TUI_PLACEMENT");
+    command
 }
 
 /// The split's arguments from the `session.new_split` call the fake logged.
@@ -152,6 +157,56 @@ fn rex_review_opens_the_blocks_repository_in_a_split_when_asked_wired_to_its_age
             &root_dir,
         ]
     );
+    std::fs::remove_dir_all(root).expect("cleanup");
+}
+
+/// Set in the agent [`rex_last_tells_the_pane_the_homes_the_agent_was_started_with`] starts.
+const AGENT_VAR: &str = "PLANNOTATOR_TUI_TEST_REX_AGENT";
+
+/// Stands in for an agent when this test binary runs as one; a no-op otherwise.
+#[test]
+fn as_an_agent_waits_to_be_read() {
+    if std::env::var_os(AGENT_VAR).is_some() {
+        std::thread::sleep(std::time::Duration::from_mins(1));
+    }
+}
+
+/// The agent's own homes reach the pane, read from the system and not from a `ps` that comes
+/// first on `PATH`; a home only the launcher has is cleared.
+#[test]
+fn rex_last_tells_the_pane_the_homes_the_agent_was_started_with() {
+    let root = temp_root("rex last homes");
+    let fake = fakes(&root);
+    let ps = "#!/bin/sh\ncase \"$1\" in -E) echo 'agent CODEX_HOME=/a/ps/on/path' ;; *) echo agent ;; esac\n";
+    support::write_script(&fake.join("ps"), ps);
+    let mut agent = Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--exact", "as_an_agent_waits_to_be_read"])
+        .env(AGENT_VAR, "1")
+        .env("CODEX_HOME", "/agent/codex home")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawns");
+
+    let out = command(&root, &fake, &root, &["rex", "last", "--block", "block:b", "--placement", "split"])
+        .env("FAKE_PID", agent.id().to_string())
+        .env("CODEX_HOME", "/launcher/codex")
+        .env("CLAUDE_CONFIG_DIR", "/launcher/claude")
+        .output()
+        .expect("runs");
+    agent.kill().expect("kill");
+    agent.wait().expect("wait");
+
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let split = new_split(&calls(&fake));
+    let argv = split.pointer("/layout/block/options/command").and_then(Value::as_array).expect("command");
+    let homes: Vec<&str> = argv
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|arg| arg.starts_with("CODEX_HOME=") || arg.starts_with("CLAUDE_CONFIG_DIR="))
+        .collect();
+    assert_eq!(homes, ["CLAUDE_CONFIG_DIR=", "CODEX_HOME=/agent/codex home"], "{argv:?}");
     std::fs::remove_dir_all(root).expect("cleanup");
 }
 

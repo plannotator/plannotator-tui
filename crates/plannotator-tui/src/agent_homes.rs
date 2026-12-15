@@ -51,11 +51,11 @@ fn started_with(pid: u32) -> Option<Vec<(String, String)>> {
 /// The homes process `pid` was started with, as `ps -E` shows them. `ps` reads them with
 /// `sysctl(KERN_PROCARGS2)`, which this crate cannot call without `unsafe`. macOS shows another
 /// process's environment only to its owner, and never that of Apple's own programs; an agent is
-/// not one.
+/// not one. The system's `ps`, not one earlier on `PATH` that prints something else.
 #[cfg(target_os = "macos")]
 fn started_with(pid: u32) -> Option<Vec<(String, String)>> {
     let command = |flags: &[&str]| {
-        let output = crate::program_resume::child("ps")
+        let output = crate::program_resume::child("/bin/ps")
             .args(flags)
             .args(["-ww", "-o", "command=", "-p", &pid.to_string()])
             // In the C locale `ps` escapes every byte outside ASCII.
