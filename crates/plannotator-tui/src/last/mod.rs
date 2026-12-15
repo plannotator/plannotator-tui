@@ -124,7 +124,12 @@ pub(crate) fn run(options: &LastOptions) -> Result<()> {
     let transcript = located.transcript.display().to_string();
     let session_id = located.session_id;
     let replies = located.replies;
-    let note = discovery_note(located.discovery, crate::herdr::context::HerdrEnv::from_env().in_herdr);
+    let profile = located.profile.as_deref().map(locate::home_relative);
+    let note = discovery_note(
+        located.discovery,
+        crate::herdr::context::HerdrEnv::from_env().in_herdr,
+        profile.as_deref(),
+    );
     let newest = options.newest;
     cli::run_ui(|width| {
         let mut app = App::open_message(
@@ -143,18 +148,20 @@ pub(crate) fn run(options: &LastOptions) -> Result<()> {
     })
 }
 
-/// What to say about a transcript nobody identified exactly, and `None` when one did.
+/// What to say about a transcript nobody identified exactly, and `None` when one did. A guess
+/// from a profile other than the configured one names that profile.
 ///
 /// Inside Herdr the missing session id is the fact worth reporting: Herdr reports one only
 /// for sessions that started after its integration was installed, so a session older than
 /// the integration lands here even though the integration is present.
-fn discovery_note(discovery: Discovery, in_herdr: bool) -> Option<String> {
+fn discovery_note(discovery: Discovery, in_herdr: bool, profile: Option<&str>) -> Option<String> {
     let shown = match discovery {
         Discovery::Exact => return None,
         Discovery::Folder => "showing the newest transcript for this folder",
         Discovery::Session => "showing the newest session",
     };
-    Some(if in_herdr { format!("no session id from Herdr, {shown}") } else { shown.to_owned() })
+    let shown = profile.map_or_else(|| shown.to_owned(), |profile| format!("{shown} in {profile}"));
+    Some(if in_herdr { format!("no session id from Herdr, {shown}") } else { shown })
 }
 
 /// A message as a document: transient, provenance names the host, the host-assigned
@@ -180,23 +187,43 @@ mod tests {
 
     #[test]
     fn an_exactly_identified_transcript_is_never_annotated() {
-        assert_eq!(discovery_note(Discovery::Exact, true), None);
-        assert_eq!(discovery_note(Discovery::Exact, false), None);
+        assert_eq!(discovery_note(Discovery::Exact, true, None), None);
+        assert_eq!(discovery_note(Discovery::Exact, false, None), None);
     }
 
     #[test]
     fn inside_herdr_a_guessed_transcript_names_the_missing_session_id() {
-        let note = discovery_note(Discovery::Folder, true).expect("a guess is reported");
+        let note = discovery_note(Discovery::Folder, true, None).expect("a guess is reported");
         assert_eq!(note, "no session id from Herdr, showing the newest transcript for this folder");
-        let note = discovery_note(Discovery::Session, true).expect("a guess is reported");
+        let note = discovery_note(Discovery::Session, true, None).expect("a guess is reported");
         assert_eq!(note, "no session id from Herdr, showing the newest session");
     }
 
     #[test]
     fn outside_herdr_a_guessed_transcript_says_what_was_shown_without_naming_herdr() {
-        let note = discovery_note(Discovery::Folder, false).expect("a guess is reported");
+        let note = discovery_note(Discovery::Folder, false, None).expect("a guess is reported");
         assert_eq!(note, "showing the newest transcript for this folder");
         assert!(!note.contains("Herdr"));
-        assert_eq!(discovery_note(Discovery::Session, false).as_deref(), Some("showing the newest session"));
+        assert_eq!(
+            discovery_note(Discovery::Session, false, None).as_deref(),
+            Some("showing the newest session")
+        );
+    }
+
+    #[test]
+    fn a_guess_from_a_listed_claude_profile_names_the_profile() {
+        let note = discovery_note(Discovery::Folder, false, Some("~/.config/claude"));
+        assert_eq!(
+            note.as_deref(),
+            Some("showing the newest transcript for this folder in ~/.config/claude")
+        );
+        let note = discovery_note(Discovery::Folder, true, Some("~/.config/claude"));
+        assert_eq!(
+            note.as_deref(),
+            Some(
+                "no session id from Herdr, showing the newest transcript for this folder in ~/.config/claude"
+            )
+        );
+        assert_eq!(discovery_note(Discovery::Exact, false, Some("~/.config/claude")), None);
     }
 }

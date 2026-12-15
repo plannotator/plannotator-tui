@@ -2,7 +2,7 @@
 
 #![allow(clippy::expect_used, reason = "tests assert by panicking")]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use plannotator_tui_hosts::{Role, claude, codex, copilot, droid, omp, pi};
@@ -29,7 +29,7 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-fn codex_rollout(home: &std::path::Path, day: &str, time: &str, id: &str, text: &str) {
+fn codex_rollout(home: &Path, day: &str, time: &str, id: &str, text: &str) {
     let file =
         home.join("sessions/2026/08").join(day).join(format!("rollout-2026-08-{day}T{time}-{id}.jsonl"));
     std::fs::create_dir_all(file.parent().expect("parent")).expect("sessions");
@@ -213,6 +213,100 @@ fn an_exact_claude_id_in_an_unlisted_profile_dir_is_not_found() {
     let (out, _) = exact_claude_lookup_in_profile("claude unlisted profile", ".claude-max", "");
     assert!(out.stdout.is_empty(), "{}", String::from_utf8_lossy(&out.stdout));
     assert!(String::from_utf8_lossy(&out.stderr).contains("no Claude Code session"));
+}
+
+/// A Claude Code transcript in `profile`, filed under `folder`, whose only reply is `reply`,
+/// last written `age` seconds ago.
+fn claude_transcript(profile: &Path, folder: &Path, id: &str, reply: &str, age: u64) {
+    let file = profile.join("projects").join(claude::project_slug(folder)).join(format!("{id}.jsonl"));
+    std::fs::create_dir_all(file.parent().expect("parent")).expect("project");
+    let lines = [
+        serde_json::json!({"type": "user", "uuid": "u1", "message": {"role": "user", "content": "prompt"},
+            "timestamp": "2026-08-28T10:00:00.000Z"}),
+        serde_json::json!({"type": "assistant", "uuid": "a1", "parentUuid": "u1",
+            "message": {"role": "assistant", "content": [{"type": "text", "text": reply}]},
+            "timestamp": "2026-08-28T10:01:00.000Z"}),
+    ];
+    std::fs::write(&file, lines.map(|line| line.to_string() + "\n").concat()).expect("transcript");
+    let written = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+    std::fs::File::options().write(true).open(&file).and_then(|f| f.set_modified(written)).expect("mtime");
+}
+
+/// `last --host claude --pid 4242 --print` in `cwd`, with `home` as the home directory, no
+/// `CLAUDE_CONFIG_DIR` and `config` as the config file: the stdout, else the stderr.
+fn claude_last_by_pid(home: &Path, cwd: &Path, config: &str) -> String {
+    let config_file = home.join("plannotator.toml");
+    std::fs::write(&config_file, config).expect("config");
+    std::fs::create_dir_all(cwd).expect("cwd");
+    let out = bin()
+        .current_dir(cwd)
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("PLANNOTATOR_TUI_CONFIG", &config_file)
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env("PLANNOTATOR_TUI_CWD", cwd)
+        .args(["last", "--host", "claude", "--pid", "4242", "--print"])
+        .output()
+        .expect("runs");
+    let stdout = String::from_utf8_lossy(&out.stdout).trim_end().to_owned();
+    if stdout.is_empty() { String::from_utf8_lossy(&out.stderr).into_owned() } else { stdout }
+}
+
+const LISTS_CONFIG_CLAUDE: &str = "[last]\nclaude_profile_dirs = [\"~/.config/claude\"]\n";
+
+#[test]
+fn a_claude_pid_registered_in_a_listed_profile_beats_the_default_profiles_folder() {
+    let root = temp_dir("claude pid in profile");
+    let (home, cwd) = (root.join("home"), root.join("work tree"));
+    let id = "0b7c4c5e-6b0a-4a8e-9d55-1f6f2a3b4c5d";
+    claude_transcript(&home.join(".claude"), &cwd, "1d0c0c0c-0000-4000-8000-000000000001", "months old", 0);
+    let profile = home.join(".config/claude");
+    claude_transcript(&profile, &cwd, id, "the agent's reply", 3600);
+    std::fs::create_dir_all(profile.join("sessions")).expect("sessions");
+    let session = serde_json::json!({"pid": 4242, "sessionId": id, "cwd": cwd, "startedAt": 1});
+    std::fs::write(profile.join("sessions/4242.json"), session.to_string()).expect("session");
+
+    assert_eq!(claude_last_by_pid(&home, &cwd, LISTS_CONFIG_CLAUDE), "the agent's reply");
+    std::fs::remove_dir_all(root).expect("cleanup");
+}
+
+#[test]
+fn a_claude_folder_guess_is_the_newest_transcript_for_the_folder_across_listed_profiles() {
+    let root = temp_dir("claude guess across profiles");
+    let (home, cwd) = (root.join("home"), root.join("work tree"));
+    claude_transcript(&home.join(".claude"), &cwd, "1d0c0c0c-0000-4000-8000-000000000001", "older", 7200);
+    claude_transcript(
+        &home.join(".config/claude"),
+        &cwd,
+        "1d0c0c0c-0000-4000-8000-000000000002",
+        "newer",
+        60,
+    );
+    assert_eq!(claude_last_by_pid(&home, &cwd, LISTS_CONFIG_CLAUDE), "newer");
+    assert_eq!(claude_last_by_pid(&home, &cwd, ""), "older", "an unlisted profile is not searched");
+    std::fs::remove_dir_all(root).expect("cleanup");
+}
+
+#[test]
+fn a_claude_transcript_for_the_folder_itself_beats_a_newer_one_for_a_parent_folder() {
+    let root = temp_dir("claude guess parent");
+    let (home, cwd) = (root.join("home"), root.join("work tree"));
+    claude_transcript(
+        &home.join(".claude"),
+        &cwd,
+        "1d0c0c0c-0000-4000-8000-000000000001",
+        "this folder's",
+        7200,
+    );
+    claude_transcript(
+        &home.join(".config/claude"),
+        &root,
+        "1d0c0c0c-0000-4000-8000-000000000002",
+        "parent's",
+        0,
+    );
+    assert_eq!(claude_last_by_pid(&home, &cwd, LISTS_CONFIG_CLAUDE), "this folder's");
+    std::fs::remove_dir_all(root).expect("cleanup");
 }
 
 #[test]
