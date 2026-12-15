@@ -437,7 +437,8 @@ pub(crate) fn run(env: &HerdrEnv, launch: &Launch) -> Result<()> {
         anyhow::bail!("not inside Herdr (HERDR_ENV is not set)");
     }
     let mut args = argv(launch);
-    passing_homes(&mut args, launch, crate::agent_homes::for_agent);
+    let pid = launch.message.as_ref().and_then(|message| message.pid);
+    passing_homes(&mut args, launch, || crate::agent_homes::for_agent(pid));
     let status = crate::program_resume::child(&env.bin)
         .args(args)
         .status()

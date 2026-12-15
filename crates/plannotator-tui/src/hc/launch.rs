@@ -189,7 +189,7 @@ pub(crate) fn start(
 ) -> Result<()> {
     let exe = std::env::current_exe().context("finding the plannotator-tui binary")?;
     let mut program = argv(&exe, &absolute(hc), target, fg, review)?;
-    passing_homes(&mut program, review, crate::agent_homes::for_agent);
+    passing_homes(&mut program, review, || crate::agent_homes::for_agent(Some(fg.pid)));
     let cwd = match review {
         Review::Open(Some(path), _) if path.is_file() => path.parent().map(Path::to_path_buf),
         Review::Open(Some(path), _) => Some(path.clone()),

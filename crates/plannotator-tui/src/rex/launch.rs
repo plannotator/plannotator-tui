@@ -191,7 +191,7 @@ pub(crate) fn open(
     if placement == RexPlacement::Tab {
         returning_to(&mut args, block);
     }
-    passing_homes(&mut args, review, crate::agent_homes::for_agent);
+    passing_homes(&mut args, review, || crate::agent_homes::for_agent(Some(fg.pid)));
     // The pane checks the session in the registry the launcher found it in.
     let registry = crate::pi::root();
     if let Some(session) = pi_session(fg, review, &registry) {
