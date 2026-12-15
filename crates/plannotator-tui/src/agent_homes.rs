@@ -108,10 +108,11 @@ fn starts_entry(word: &str) -> bool {
     })
 }
 
-/// The homes set to something among `NAME=value` `entries`. No entries at all, a home set twice
-/// or to bytes that are not text: the environment says nothing for certain, so `None`.
+/// The homes set to something among `NAME=value` `entries`. Not one `NAME=value` entry (`ps`
+/// printing only spaces, or a process title written over the environment), a home set twice or
+/// to bytes that are not text: the environment says nothing for certain, so `None`.
 fn homes_in(entries: &[&[u8]]) -> Option<Vec<(String, String)>> {
-    if entries.is_empty() {
+    if !entries.iter().any(|entry| starts_entry(&String::from_utf8_lossy(entry))) {
         return None;
     }
     let mut homes = Vec::new();
@@ -183,6 +184,7 @@ mod tests {
         );
         assert_eq!(from_environ(b"PATH=/usr/bin\0"), Some(Vec::new()), "read, and no homes in it");
         assert_eq!(from_environ(b""), None, "an empty environment was not read");
+        assert_eq!(from_environ(b"python3: worker\0\0\0"), None, "a title written over it is no environment");
         assert_eq!(from_environ(b"CODEX_HOME=/a\0CODEX_HOME=/b\0"), None, "a home set twice is not trusted");
         assert_eq!(from_environ(b"CODEX_HOME=/\xff\0"), None, "a home that is not text is not trusted");
     }
@@ -200,6 +202,7 @@ mod tests {
             Some(homes(&[("CLAUDE_CONFIG_DIR", "/Users/me/Library/Application Support/claude ü")]))
         );
         assert_eq!(from_ps(PS_ARGUMENTS, PS_ARGUMENTS), None, "a hidden environment was not read");
+        assert_eq!(from_ps("claude  \n", "claude \n"), None, "nothing but spaces is no environment");
         assert_eq!(
             from_ps(PS_ENVIRONMENT, "claude -p other\n"),
             None,
