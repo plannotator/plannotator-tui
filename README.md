@@ -576,21 +576,22 @@ repository. The development manifest has them as the `review` and `review-pick` 
 no default key, on macOS and Linux (Herdr manifests cannot declare keys; bind one in Herdr).
 
 A Claude Code session is looked up in `CLAUDE_CONFIG_DIR`, else `~/.claude`. Herdr, Rex and
-herdr-core start the review pane in their own environment, not the agent's, so the launcher
-passes the agent's `CLAUDE_CONFIG_DIR` on to it, and `CODEX_HOME`, `PI_CODING_AGENT_DIR` and the
-other variables that move an agent's transcripts. On macOS and Linux it reads the values the
-agent process was started with; elsewhere, or when Herdr names the session by id, it passes its
-own. If you run several Claude Code profiles, list them to have them searched as well:
+herdr-core start the review pane in their own environment, not the agent's. So the launcher
+passes on `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR` and the other variables that
+move an agent's transcripts. On macOS and Linux it uses the values the agent process was started
+with, when the system shows them. Otherwise, and when Herdr names the session by id, it passes
+its own. If you run several Claude Code profiles, or the pane still looks in the wrong one, list
+them:
 
 ```toml
 [last]
 claude_profile_dirs = ["~/.claude-max", "~/.claude-work"]
 ```
 
-They are searched after the first two, for a session id, for the agent's pid
-(`sessions/<pid>.json`) and for its folder. When no profile has a session for the pid, the
-newest transcript for the folder across all of them is shown, and the status line names a
-listed profile it came from: `showing the newest transcript for this folder in ~/.claude-work`.
+They are searched after that folder, by session id, by the agent's pid (`sessions/<pid>.json`)
+and by folder. If no profile has a session for the pid, the pane shows the newest transcript for
+the folder from any of them. When it comes from a listed profile, the status line names it:
+`showing the newest transcript for this folder in ~/.claude-work`.
 
 `plannotator-tui config` prints the file's path and the values in effect. The `herdr/`
 directory in this repo is the development manifest; users should install Herdr Annotate.
