@@ -235,7 +235,18 @@ mod tests {
             .stderr(std::process::Stdio::null())
             .spawn()
             .expect("spawns");
-        let read = started_with(child.id());
+        // Until the child has exec'd, its environment reads as empty or as ours: wait for its own.
+        let expected = ("CLAUDE_CONFIG_DIR".to_owned(), "/p/claude profile ü".to_owned());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let read = loop {
+            let read = started_with(child.id());
+            if read.as_ref().is_some_and(|read| read.contains(&expected))
+                || std::time::Instant::now() > deadline
+            {
+                break read;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
         child.kill().expect("kill");
         child.wait().expect("wait");
         let read = read.expect("the environment of our own child is readable");
