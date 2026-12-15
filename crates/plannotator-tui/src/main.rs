@@ -1,5 +1,6 @@
 //! plannotator-tui: annotate Markdown in the terminal.
 
+mod agent_homes;
 mod app;
 mod archive;
 mod base64;

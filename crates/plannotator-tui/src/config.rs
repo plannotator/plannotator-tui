@@ -85,8 +85,8 @@ impl Default for UiConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub(crate) struct LastConfig {
-    /// Claude Code config dirs to also search for a known session id, in order, for agents
-    /// whose `CLAUDE_CONFIG_DIR` does not reach this process. `~/` means the home directory.
+    /// Claude Code config dirs to also search for a session by id, pid or folder, in order, for
+    /// agents whose `CLAUDE_CONFIG_DIR` does not reach this process. `~/` means the home directory.
     pub(crate) claude_profile_dirs: Vec<String>,
     /// How many recent messages the picker offers; `--pick` overrides it.
     pub(crate) pick: usize,

@@ -405,6 +405,14 @@ pub(crate) fn argv(launch: &Launch) -> Vec<String> {
     out
 }
 
+/// Have a pane that reads the agent's transcripts look for them where the agent keeps them: Herdr
+/// starts it in its own environment, not the agent's (see [`crate::agent_homes`]).
+fn passing_homes(args: &mut Vec<String>, launch: &Launch, homes: impl FnOnce() -> Vec<String>) {
+    if launch.message.is_some() && launch.terminal.is_none() {
+        args.extend(homes().into_iter().flat_map(|home| ["--env".to_owned(), home]));
+    }
+}
+
 /// `herdr pane process-info --pane <pane>`, raw JSON.
 pub(crate) fn process_info(env: &HerdrEnv, pane: &str) -> Result<String> {
     let output = crate::program_resume::child(&env.bin)
@@ -428,8 +436,11 @@ pub(crate) fn run(env: &HerdrEnv, launch: &Launch) -> Result<()> {
     if !env.in_herdr {
         anyhow::bail!("not inside Herdr (HERDR_ENV is not set)");
     }
+    let mut args = argv(launch);
+    let pid = launch.message.as_ref().and_then(|message| message.pid);
+    passing_homes(&mut args, launch, || crate::agent_homes::for_agent(pid));
     let status = crate::program_resume::child(&env.bin)
-        .args(argv(launch))
+        .args(args)
         .status()
         .with_context(|| format!("running {}", env.bin.display()))?;
     if !status.success() {

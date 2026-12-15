@@ -157,5 +157,9 @@ plannotator-tui last [--host H] [--pid N] [--session PATH] [--stdin] [--print] [
   `PLANNOTATOR_TUI_MESSAGE_PID`, `PLANNOTATOR_TUI_HOST`, `PLANNOTATOR_TUI_DELIVER_TO`.
 - `herdr last --newest` adds `PLANNOTATOR_TUI_NEWEST=1`, which the pane reads as `--newest`.
   `herdr open` has no picker to skip and rejects the flag.
-- In the pane, `find_transcript` starts at that pid (`sessions/<pid>.json` is a direct hit).
+- In the pane, `find_transcript` starts at that pid (`sessions/<pid>.json` is a direct hit), in
+  `CLAUDE_CONFIG_DIR` (else `~/.claude`) and then in each `[last] claude_profile_dirs` entry.
+  The launcher adds `--env` for each agent home (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, …): the
+  value the agent process was started with where macOS or Linux shows it, else its own
+  (`src/agent_homes.rs`). Rex and herdr-core launchers do the same through `env`.
 - Manifest pane command becomes `plannotator-tui herdr pane`.
