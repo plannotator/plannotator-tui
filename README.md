@@ -575,16 +575,22 @@ no scope and nothing to review, the pane opens the [change picker](#pick-what-to
 repository. The development manifest has them as the `review` and `review-pick` actions with
 no default key, on macOS and Linux (Herdr manifests cannot declare keys; bind one in Herdr).
 
-A Claude Code session is looked up in `CLAUDE_CONFIG_DIR`, else `~/.claude`. An agent's own
-`CLAUDE_CONFIG_DIR` doesn't reach a pane Herdr opens, so if you run several profiles, list
-them to have them searched for a session Herdr identifies by id:
+A Claude Code session is looked up in `CLAUDE_CONFIG_DIR`, else `~/.claude`. Herdr, Rex and
+herdr-core start the review pane in their own environment, not the agent's, so the launcher
+passes the agent's `CLAUDE_CONFIG_DIR` on to it, and `CODEX_HOME`, `PI_CODING_AGENT_DIR` and the
+other variables that move an agent's transcripts. On macOS and Linux it reads the values the
+agent process was started with; elsewhere, or when Herdr names the session by id, it passes its
+own. If you run several Claude Code profiles, list them to have them searched as well:
 
 ```toml
 [last]
 claude_profile_dirs = ["~/.claude-max", "~/.claude-work"]
 ```
 
-Finding a session by pid or folder still uses only the first two.
+They are searched after the first two, for a session id, for the agent's pid
+(`sessions/<pid>.json`) and for its folder. When no profile has a session for the pid, the
+newest transcript for the folder across all of them is shown, and the status line names a
+listed profile it came from: `showing the newest transcript for this folder in ~/.claude-work`.
 
 `plannotator-tui config` prints the file's path and the values in effect. The `herdr/`
 directory in this repo is the development manifest; users should install Herdr Annotate.
@@ -1036,7 +1042,9 @@ plannotator-tui rex review [--staged | --unstaged | --base REF | --commit SHA | 
 ```
 
 The pane is `--block <id>`, else `REX_BLOCK`, so an agent that runs a launcher in its own
-shell reviews itself; that is how it hands you a plan. `--placement split|popup|tab` overrides the
+shell reviews itself; that is how it hands you a plan. `rex last` reads the agent's transcripts
+where the agent keeps them, as [Inside Herdr](#inside-herdr) describes for `CLAUDE_CONFIG_DIR`
+and `claude_profile_dirs`. `--placement split|popup|tab` overrides the
 config. A popup launch prints the popup's Rex layer ID, alone on stdout, for Rex Annotate's
 toggle, and a tab launch prints the tab's Rex window ID. `--paste` puts the feedback in the
 agent's prompt without pressing Enter and focuses the agent's pane, so you can edit it first; the header says `claude prompt in a1d6db`.
