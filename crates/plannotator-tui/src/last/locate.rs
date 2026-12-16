@@ -23,6 +23,9 @@ pub(crate) struct Located {
     pub(crate) replies: Vec<Reply>,
     /// How the transcript was chosen; the UI says so when nothing identified it exactly.
     pub(crate) discovery: Discovery,
+    /// The Claude Code profile a guessed transcript came from, when it is not the configured
+    /// one; the UI names it.
+    pub(crate) profile: Option<PathBuf>,
 }
 
 /// The session is known exactly and has no reply yet: its transcript is not written yet
@@ -53,13 +56,18 @@ impl NoReplyYet {
     /// The page's status line: what is missing first, so a long path cuts the path and not
     /// the reason, and the home folder as `~`.
     pub(crate) fn status(&self) -> String {
-        let path = self.transcript.display().to_string();
-        let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
-        let path = match home.as_deref().and_then(|home| path.strip_prefix(home)) {
-            Some(rest) if rest.starts_with('/') => format!("~{rest}"),
-            Some(_) | None => path,
-        };
+        let path = home_relative(&self.transcript);
         if self.written { format!("no reply yet in {path}") } else { format!("not written yet: {path}") }
+    }
+}
+
+/// `path` with the home directory written `~`, for a status line.
+pub(crate) fn home_relative(path: &Path) -> String {
+    let path = path.display().to_string();
+    let home = std::env::var("HOME").ok().filter(|home| !home.is_empty());
+    match home.as_deref().and_then(|home| path.strip_prefix(home)) {
+        Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+        Some(_) | None => path,
     }
 }
 
@@ -109,7 +117,23 @@ pub(crate) fn locate(options: &LastOptions) -> Result<Located> {
         bail!("transcript {} has no assistant messages yet", transcript.display());
     }
     let session_id = session_id_for(host, &transcript, options.session_id.as_deref());
-    Ok(Located { host, transcript, session_id, replies, discovery })
+    let profile = guessed_in_listed_profile(host, discovery, &transcript, &roots.claude_config);
+    Ok(Located { host, transcript, session_id, replies, discovery, profile })
+}
+
+/// The Claude Code profile (`<profile>/projects/<folder>/<session>.jsonl`) a guessed transcript
+/// was found in, when it is not `configured`, the one searched first.
+fn guessed_in_listed_profile(
+    host: Host,
+    discovery: Discovery,
+    transcript: &Path,
+    configured: &Path,
+) -> Option<PathBuf> {
+    if host != Host::ClaudeCode || discovery == Discovery::Exact {
+        return None;
+    }
+    let profile = transcript.parent()?.parent()?.parent()?;
+    (profile != configured).then(|| profile.to_path_buf())
 }
 
 /// The id to record for a transcript. A transcript whose name carries its own id is the
@@ -408,6 +432,19 @@ mod tests {
         std::fs::write(&garbled, b"{\"type\":\"session\"}\n\xff\xfe\n").expect("transcript");
         assert_eq!(no_reply_yet(&pi_options(garbled)), None);
         std::fs::remove_dir_all(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn only_a_claude_guess_from_a_listed_profile_names_its_profile() {
+        let configured = Path::new("/Users/me/.claude");
+        let listed = Path::new("/Users/me/.config/claude/projects/-w/0c0c.jsonl");
+        let named = guessed_in_listed_profile(Host::ClaudeCode, Discovery::Folder, listed, configured);
+        assert_eq!(named.as_deref(), Some(Path::new("/Users/me/.config/claude")));
+        let exact = guessed_in_listed_profile(Host::ClaudeCode, Discovery::Exact, listed, configured);
+        assert_eq!(exact, None, "the agent's own session is no guess");
+        let own = Path::new("/Users/me/.claude/projects/-w/0c0c.jsonl");
+        let default = guessed_in_listed_profile(Host::ClaudeCode, Discovery::Folder, own, configured);
+        assert_eq!(default, None, "the configured profile goes without saying");
     }
 
     #[test]

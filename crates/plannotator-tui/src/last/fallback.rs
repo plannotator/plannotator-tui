@@ -12,6 +12,7 @@ use super::LastOptions;
 use super::exact;
 use super::readers;
 use super::roots::Roots;
+use crate::config::Config;
 
 /// How a transcript was chosen, so the UI can say when nothing identified it exactly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,17 +160,51 @@ fn find_codex_transcript(pid: u32) -> Result<PathBuf> {
     transcripts.into_iter().next().with_context(|| format!("no transcript for Codex process {pid}"))
 }
 
+/// The agent's transcript in the configured Claude Code profile or a listed one. The session the
+/// agent registered is its own in whichever profile it is; failing that, [`best_guess`].
 fn find_claude_transcript(pid: Option<u32>, cwd: &Path, roots: &Roots) -> Result<(PathBuf, Match)> {
-    let sessions_dir = roots.claude_config.join("sessions");
-    let projects_dir = roots.claude_config.join("projects");
+    // A config that fails to parse must not cost a lookup that doesn't need it.
+    let profiles = roots.claude_profiles(&Config::load().unwrap_or_default().last.claude_profile_dirs);
     let (start_pid, table) = process_context(pid);
-    claude::find_transcript(&sessions_dir, &projects_dir, cwd, &table, start_pid).ok_or_else(|| {
-        anyhow::anyhow!(
-            "no Claude Code transcript for pid {start_pid} (looked in {} and {})",
-            sessions_dir.display(),
-            projects_dir.join(claude::project_slug(cwd)).display()
-        )
+    let mut guesses = Vec::new();
+    for profile in &profiles {
+        let (sessions, projects) = (profile.join("sessions"), profile.join("projects"));
+        match claude::find_transcript(&sessions, &projects, cwd, &table, start_pid) {
+            Some((path, Match::Session)) => return Ok((path, Match::Session)),
+            Some(guess) => guesses.push(guess),
+            None => {}
+        }
+    }
+    best_guess(guesses, cwd).ok_or_else(|| {
+        let looked: Vec<String> = profiles
+            .iter()
+            .map(|profile| {
+                let folder = profile.join("projects").join(claude::project_slug(cwd));
+                format!("{} and {}", profile.join("sessions").display(), folder.display())
+            })
+            .collect();
+        anyhow::anyhow!("no Claude Code transcript for pid {start_pid} (looked in {})", looked.join("; "))
     })
+}
+
+/// The guess to show when no profile holds the agent's own session: a transcript filed under
+/// cwd itself before one under a parent folder, then the newest; a tie goes to the profile
+/// searched first.
+fn best_guess(guesses: Vec<(PathBuf, Match)>, cwd: &Path) -> Option<(PathBuf, Match)> {
+    let slug = claude::project_slug(cwd);
+    let rank = |path: &Path| {
+        let folder = path.parent().and_then(Path::file_name).and_then(|name| name.to_str());
+        let modified = std::fs::metadata(path).and_then(|meta| meta.modified()).ok();
+        (folder.is_some_and(|name| name.eq_ignore_ascii_case(&slug)), modified)
+    };
+    let mut best: Option<(_, (PathBuf, Match))> = None;
+    for guess in guesses {
+        let key = rank(&guess.0);
+        if best.as_ref().is_none_or(|(top, _)| key > *top) {
+            best = Some((key, guess));
+        }
+    }
+    best.map(|(_, guess)| guess)
 }
 
 #[cfg(unix)]

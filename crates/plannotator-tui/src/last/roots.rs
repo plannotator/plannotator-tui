@@ -55,16 +55,18 @@ impl Roots {
         })
     }
 
-    /// Claude Code `projects` dirs to search for a known session id: the configured one
-    /// first, then those of `profile_dirs` in order.
-    pub(super) fn claude_projects_dirs(&self, profile_dirs: &[String]) -> Vec<PathBuf> {
-        let configured = self.claude_config.join("projects");
+    /// Claude Code config dirs to search: the configured one first, then `profile_dirs` in order.
+    pub(super) fn claude_profiles(&self, profile_dirs: &[String]) -> Vec<PathBuf> {
         let listed = profile_dirs
             .iter()
             .map(|dir| dir.strip_prefix("~/").map_or_else(|| PathBuf::from(dir), |rest| self.home.join(rest)))
-            .map(|dir| dir.join("projects"))
-            .filter(|projects| *projects != configured);
-        std::iter::once(configured.clone()).chain(listed).collect()
+            .filter(|dir| *dir != self.claude_config);
+        std::iter::once(self.claude_config.clone()).chain(listed).collect()
+    }
+
+    /// The `projects` dirs of [`Self::claude_profiles`], to search for a known session id.
+    pub(super) fn claude_projects_dirs(&self, profile_dirs: &[String]) -> Vec<PathBuf> {
+        self.claude_profiles(profile_dirs).into_iter().map(|dir| dir.join("projects")).collect()
     }
 
     /// Command Code reads `$HOME` (else `%USERPROFILE%`) and has no override of its own.
@@ -155,6 +157,17 @@ mod tests {
         assert_eq!(roots.pi_sessions(".pi/agent"), PathBuf::from("root/pi sessions"));
         assert_eq!(roots.hermes_database(), PathBuf::from("root/hermes").join(hermes::DB_FILE));
         assert_eq!(roots.opencode_databases(), vec![PathBuf::from("root/opencode/custom.db")]);
+    }
+
+    #[test]
+    fn every_agent_home_a_launcher_passes_on_moves_a_root() {
+        let unset = Roots::from_lookup(PathBuf::from("home"), |_| None);
+        for name in crate::agent_homes::VARS {
+            let set = Roots::from_lookup(PathBuf::from("home"), |key| {
+                (key == name).then(|| OsString::from("/elsewhere"))
+            });
+            assert_ne!(set, unset, "{name} is passed to the pane but nothing reads it");
+        }
     }
 
     #[test]
