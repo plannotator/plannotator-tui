@@ -857,6 +857,7 @@ added in a later release leaves its default key to whatever your file already bo
 | `review-menu` | `m` | the Review menu |
 | `pick-target` | `P` | choose the agent Send goes to (see [Choosing the agent](#choosing-the-agent)) |
 | `older-message` `newer-message` | `[` `]` | in a review of agent replies: the next older or newer reply, without the picker |
+| `full-prompt` | `L` | in a review of agent replies: the whole prompt above the reply, or only its first rows again |
 | `show-screen` | `s` | on the page for a session with no reply yet (see [Agent replies](#agent-replies)): the agent pane's recent output instead |
 | `pick-changes` | `p` | code review: [pick what to review](#pick-what-to-review); in the picker, back to the review |
 | `mark-commit` | `Space` | change picker: mark a commit or unmark it; `enter` then reviews the commits from the first mark to the last as one |
@@ -1258,7 +1259,9 @@ one run;
 Each picker row shows the reply's time and first line, and under it, dimmed, the start of the
 prompt the reply answers. Replies in one turn share its prompt. The reply view quotes that
 prompt above the reply, dimmed, in up to four rows; a longer prompt shows three and says how
-many rows were cut. The quote is not part of the reviewed document: you cannot select or
+many rows were cut and that `L` (`full-prompt`) shows them. `L` again goes back to the
+first rows; the whole prompt stays shown while you step between replies, and still leaves
+the reply some rows. The quote is not part of the reviewed document: you cannot select or
 annotate it, and it is not sent. The prompt is what you typed: a slash command reads as
 `/name args`, and tool results, shell output, reminders and the context a host adds around a
 prompt are never shown as one. A host that records no prompt shows one-line rows.
