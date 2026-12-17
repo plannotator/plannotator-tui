@@ -9,8 +9,9 @@ plannotator-tui and opens it in a pane:
 
 | Key | Opens |
 |---|---|
-| `prefix+o` | the focused pane's folder |
-| `prefix+shift+o` | the agent's last reply |
+| `prefix+d` | the documents in the focused pane's folder |
+| `prefix+shift+o` | the agent's recent replies, to pick one |
+| `prefix+ctrl+o` | the agent's newest reply |
 
 Send goes straight to the agent as its next message: `Send 3 new ▸ claude in w1:p2 (E)`. A
 folder review sends one message for every file: `Send 3 new across 2 files`.
