@@ -206,7 +206,19 @@ fn rex_last_tells_the_pane_the_homes_the_agent_was_started_with() {
         .filter_map(Value::as_str)
         .filter(|arg| arg.starts_with("CODEX_HOME=") || arg.starts_with("CLAUDE_CONFIG_DIR="))
         .collect();
-    assert_eq!(homes, ["CLAUDE_CONFIG_DIR=", "CODEX_HOME=/agent/codex home"], "{argv:?}");
+    let expected = ["CLAUDE_CONFIG_DIR=", "CODEX_HOME=/agent/codex home"];
+    // Some macOS build sandboxes forbid executing the system ps: then the pane gets the launcher's homes.
+    #[cfg(target_os = "macos")]
+    let expected = if Command::new("/bin/ps")
+        .args(["-p", &std::process::id().to_string()])
+        .output()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+    {
+        ["CLAUDE_CONFIG_DIR=/launcher/claude", "CODEX_HOME=/launcher/codex"]
+    } else {
+        expected
+    };
+    assert_eq!(homes, expected, "{argv:?}");
     std::fs::remove_dir_all(root).expect("cleanup");
 }
 
