@@ -226,6 +226,17 @@ mod tests {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn the_homes_a_child_was_started_with_are_read() {
+        // Some macOS build sandboxes forbid executing the system ps: then nothing is read.
+        #[cfg(target_os = "macos")]
+        if std::process::Command::new("/bin/ps")
+            .args(["-p", &std::process::id().to_string()])
+            .output()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+        {
+            assert!(started_with(std::process::id()).is_none(), "ps cannot run, so nothing is read");
+            return;
+        }
+
         let mut child = std::process::Command::new(std::env::current_exe().expect("test binary"))
             .args(["--exact", "agent_homes::tests::as_an_agent_waits_to_be_read"])
             .env(CHILD_VAR, "1")
