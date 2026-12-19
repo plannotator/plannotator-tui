@@ -85,12 +85,17 @@ fn plannotator(root: &Path, fake: &Path, folder: &Path, args: &[&str]) -> Output
 
 /// The command [`plannotator`] runs.
 fn command(root: &Path, fake: &Path, folder: &Path, args: &[&str]) -> Command {
+    let inherited_path = std::env::var_os("PATH").unwrap_or_default();
+    let search_path = std::env::join_paths(
+        std::iter::once(fake.to_path_buf()).chain(std::env::split_paths(&inherited_path)),
+    )
+    .expect("PATH");
     let mut command = Command::new(env!("CARGO_BIN_EXE_plannotator-tui"));
     command
         .args(args)
         .current_dir(root)
         .stdin(Stdio::null())
-        .env("PATH", format!("{}:/usr/bin:/bin", fake.display()))
+        .env("PATH", search_path)
         .env("FAKE_LOG", fake.join("calls.log"))
         .env("FAKE_CWD", folder)
         .env("REX_BIN_DIR", fake)
