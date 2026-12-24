@@ -290,9 +290,9 @@ fn a_tab_a_key_opens_is_shown_by_the_app_that_pressed_it_once_the_action_returns
     assert_eq!(
         run(lua, "tab", "{ keys = false, resume = false }", steps),
         [
-            "exec last --placement tab",
+            "exec last --from-app --placement tab",
             "queue session.select session:s window:review",
-            "exec open --placement tab",
+            "exec open --from-app --placement tab",
             "queue session.select session:s window:review",
             // Run from the CLI, or with no client: no app ran it, so none is asked.
             "exec open --placement tab",
@@ -305,7 +305,7 @@ fn a_tab_a_key_opens_is_shown_by_the_app_that_pressed_it_once_the_action_returns
     let toggled = "press('annotate_last', 'block:agent', { placement = 'tab' }, 'client:mac')";
     assert_eq!(
         run(lua, "tab-toggle", "{ keys = false, resume = false, toggle = true }", toggled),
-        ["exec last --placement tab", "queue session.select session:s window:review"]
+        ["exec last --from-app --placement tab", "queue session.select session:s window:review"]
     );
 }
 
@@ -321,7 +321,31 @@ fn a_rex_without_client_queue_opens_the_tab_as_before_without_an_error() {
                  press('annotate_last', 'block:agent', { placement = 'tab' }, 'client:mac')";
     assert_eq!(
         run(lua, "no-queue", "{ keys = false, resume = false }", steps),
-        ["exec last --placement tab", "exec last --placement tab"],
+        ["exec last --placement tab", "exec last --from-app --placement tab"],
         "no error is logged"
+    );
+}
+
+#[test]
+fn a_tab_the_app_is_asked_to_show_leaves_the_tab_after_it_to_the_app() {
+    let Some(lua) = lua() else {
+        eprintln!("no Lua on PATH; skipping");
+        return;
+    };
+    let steps = "press('annotate_last', 'block:agent', { placement = 'tab' }, 'client:mac')\n\
+                 press('annotate_last', 'block:agent', {}, 'client:mac')\n\
+                 press('annotate_last', 'block:agent', { placement = 'tab' }, 'client:cli', 'api')\n\
+                 press('annotate_last', 'block:agent', { placement = 'split' }, 'client:mac')";
+    assert_eq!(
+        run(lua, "from-app", "{ keys = false, resume = false }", steps),
+        [
+            "exec last --from-app --placement tab",
+            "queue session.select session:s window:review",
+            // No placement: the config may say tab, so the launcher is told too.
+            "exec last --from-app",
+            // No app ran it: the review shows the agent again itself when it ends.
+            "exec last --placement tab",
+            "exec last --placement split",
+        ]
     );
 }

@@ -84,8 +84,10 @@ placement = "tab"   # tab (full size, default) | split | popup
 ```
 
 A tab is a new Rex window in the agent's session, named `Annotate · ` and what it reviews. When
-the review ends, Rex closes the tab and focus returns to the pane it came from. Earlier
-releases opened a split by default; set `placement = "split"` to keep that.
+the review ends, Rex closes the tab. If you opened it with a key or from the palette, Rex picks
+the tab to show next. If a shell or an agent opened it, focus returns to the pane it came from,
+unless you have moved to another tab. Earlier releases opened a split by default; set
+`placement = "split"` to keep that.
 
 ## Launchers
 

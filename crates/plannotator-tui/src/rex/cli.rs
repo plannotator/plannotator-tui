@@ -18,8 +18,9 @@ use crate::gate::{self, GateError};
 /// `--placement` or `[rex] placement` says. The block defaults to `REX_BLOCK`, so an agent
 /// running this from its own block reviews itself. `rex install` writes the Rex Annotate
 /// module. `--paste` leaves the feedback in the agent's prompt instead of sending it;
-/// `open --gate` adds Approve, as `herdr open --gate` does. `rex pane` is what the review pane
-/// runs. A gated open with a result file fails as a [`GateError`], like the direct gate.
+/// `open --gate` adds Approve, as `herdr open --gate` does. `--from-app` is Rex Annotate saying
+/// the app that ran it shows a tab and so picks the tab after it. `rex pane` is what the review
+/// pane runs. A gated open with a result file fails as a [`GateError`], like the direct gate.
 pub(crate) fn run(args: &[String]) -> Result<()> {
     let strict = args.first().is_some_and(|sub| sub == "open") && gate::is_strict(args);
     launch_review(args).map_err(|err| if strict { GateError(err).into() } else { err })
@@ -43,12 +44,14 @@ fn launch_review(args: &[String]) -> Result<()> {
     let mut gated = false;
     let mut result_file = None;
     let mut placement = None;
+    let mut from_app = false;
     let mut rest = args.get(1..).unwrap_or_default().iter();
     while let Some(arg) = rest.next() {
         match (arg.as_str(), &mut review) {
             ("--block", _) => block = Some(rest.next().context("--block needs a value")?.clone()),
             ("--session", _) => session = Some(rest.next().context("--session needs a value")?.clone()),
             ("--paste", _) => handoff = Handoff::Paste,
+            ("--from-app", _) => from_app = true,
             ("--placement", _) => {
                 let value = rest.next().context("--placement needs split, popup or tab")?;
                 placement = Some(value.parse::<RexPlacement>()?);
@@ -85,7 +88,7 @@ fn launch_review(args: &[String]) -> Result<()> {
         print!("{}", crate::terminal::document(&super::terminal::read(&rex, &block, *lines)?));
         return Ok(());
     }
-    let opened = launch::run(&rex, &block, &review, handoff, configured(placement)?)?;
+    let opened = launch::run(&rex, &block, &review, handoff, configured(placement)?, from_app)?;
     print_opened(opened.as_deref());
     Ok(())
 }
@@ -136,6 +139,7 @@ fn review_block(args: &[String]) -> Result<()> {
     let mut session = None;
     let mut handoff = Handoff::Send;
     let mut placement = None;
+    let mut from_app = false;
     let mut scope = Vec::new();
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
@@ -143,6 +147,7 @@ fn review_block(args: &[String]) -> Result<()> {
             "--block" => block = Some(rest.next().context("--block needs a value")?.clone()),
             "--session" => session = Some(rest.next().context("--session needs a value")?.clone()),
             "--paste" => handoff = Handoff::Paste,
+            "--from-app" => from_app = true,
             "--placement" => {
                 let value = rest.next().context("--placement needs split, popup or tab")?;
                 placement = Some(value.parse::<RexPlacement>()?);
@@ -158,14 +163,14 @@ fn review_block(args: &[String]) -> Result<()> {
     let folder = fg.cwd.clone().with_context(|| format!("block {block} reports no folder"))?;
     let (repo, scope) = crate::review::scope::changes(&folder, &request)?;
     let review = Review::Code { scope, repo, gate };
-    let opened = launch::open(&rex, &block, &fg, &review, handoff, configured(placement)?)?;
+    let opened = launch::open(&rex, &block, &fg, &review, handoff, configured(placement)?, from_app)?;
     print_opened(opened.as_deref());
     Ok(())
 }
 
 /// The review pane's entry point. Rex closes the pane when this exits, so an error waits for
 /// Enter rather than flash by unread. A review in a tab of its own then shows the pane it was
-/// opened from again.
+/// opened from again, unless an app showed the tab: that app picks the tab after it.
 fn pane(args: &[String]) -> Result<()> {
     let result = match args.first().map(String::as_str) {
         Some("last") => last_command(args.get(1..).unwrap_or_default()),
@@ -243,6 +248,20 @@ mod tests {
     fn a_placement_is_split_popup_or_tab_and_named_when_wrong() {
         let err = run(&args(&["open", "--placement", "overlay"])).expect_err("refused").to_string();
         assert!(err.contains("\"overlay\"") && err.contains("split, popup or tab"), "{err}");
+    }
+
+    #[test]
+    fn every_launcher_rex_annotate_runs_takes_from_app() {
+        let err = |list: &[&str]| run(&args(list)).map(drop).err().map(|e| e.to_string()).unwrap_or_default();
+        let mut launchers = vec!["last", "open", "terminal", "find"];
+        if cfg!(unix) {
+            launchers.push("review");
+        }
+        for launcher in launchers {
+            // A flag the launcher took leaves the bad placement after it to be refused.
+            let refused = err(&[launcher, "--from-app", "--placement", "overlay"]);
+            assert!(refused.contains("split, popup or tab"), "{launcher}: {refused}");
+        }
     }
 
     #[cfg(unix)]
