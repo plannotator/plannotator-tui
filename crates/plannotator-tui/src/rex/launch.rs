@@ -159,25 +159,27 @@ pub(crate) fn agent(rex: &Rex, block: &str) -> Result<Foreground> {
 }
 
 /// Open the review beside or over `block`, or in a tab; a popup's floating layer or the tab's
-/// window comes back.
+/// window comes back. `from_app`: see [`open`].
 pub(crate) fn run(
     rex: &Rex,
     block: &str,
     review: &Review,
     handoff: Handoff,
     placement: RexPlacement,
+    from_app: bool,
 ) -> Result<Option<String>> {
     let fg = agent(rex, block)?;
     let review = match review {
         Review::Find { lines } => Review::Open(Some(newest_markdown(rex, block, &fg, *lines)?), None),
         other => other.clone(),
     };
-    open(rex, block, &fg, &review, handoff, placement)
+    open(rex, block, &fg, &review, handoff, placement, from_app)
 }
 
 /// Open `review`, resolved, beside or over `block`, where `fg` runs. A code review starts in the
 /// repository's root; anything else in the block's folder. A popup's floating layer or a tab's
-/// window comes back.
+/// window comes back. A tab shows `block` again when the review ends, unless `from_app`: the
+/// app that ran Rex Annotate shows the tab itself, and picks the tab to show after it closes.
 pub(crate) fn open(
     rex: &Rex,
     block: &str,
@@ -185,10 +187,11 @@ pub(crate) fn open(
     review: &Review,
     handoff: Handoff,
     placement: RexPlacement,
+    from_app: bool,
 ) -> Result<Option<String>> {
     let exe = std::env::current_exe().context("finding the plannotator-tui binary")?;
     let mut args = argv(&exe, block, fg, review, handoff)?;
-    if placement == RexPlacement::Tab {
+    if placement == RexPlacement::Tab && !from_app {
         returning_to(&mut args, block);
     }
     passing_homes(&mut args, review, || crate::agent_homes::for_agent(Some(fg.pid)));
@@ -214,8 +217,10 @@ fn pi_session(fg: &Foreground, review: &Review, registry: &Path) -> Option<Strin
     crate::pi::live_entry_for_pid(registry, fg.pid).map(|entry| entry.id)
 }
 
-/// The block a review in a tab of its own shows again when it ends: when a tab closes, Rex
-/// shows a neighbouring tab, which need not be the agent's.
+/// The block a review in a tab of its own shows again when it ends: when a tab closes, Rex's
+/// server may make a neighbouring tab active, which need not be the agent's. A tab an app
+/// showed gets none: the app picks the tab to show after it, and the server's focus is left
+/// alone while the app still shows the review.
 pub(crate) const RETURN_VAR: &str = "PLANNOTATOR_TUI_REX_RETURN";
 
 /// Have the pane `args` runs (`/usr/bin/env …`) show `block` again when the review ends.
@@ -470,6 +475,50 @@ mod tests {
             )
         );
         assert_eq!(args.iter().rev().take(2).collect::<Vec<_>>(), ["--gate", "/Users/me/project/plan.md"]);
+    }
+
+    /// The command of the review a tab opens of `block:b`, as the `session.new_window` a fake
+    /// `rex` was sent: `from_app` as Rex Annotate passes it.
+    #[cfg(unix)]
+    fn tab_command(tag: &str, from_app: bool) -> Vec<String> {
+        let dir = std::env::temp_dir().join(format!("plannotator-tui-launch-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let script = format!(
+            r#"#!/bin/sh
+case "$3" in
+  session.new_window) cat > {dir}/new_window; echo '{{"window_id":"window:review","block_ids":["block:review"]}}' ;;
+  *) cat > /dev/null; echo '{{"revision":8}}' ;;
+esac
+"#,
+            dir = dir.display()
+        );
+        crate::test_support::write_script(&dir.join("rex"), &script);
+        let rex = Rex::new(dir.join("rex"), "session:s".to_owned());
+        let review = Review::Open(Some(PathBuf::from("/p/plan.md")), None);
+        let opened =
+            open(&rex, "block:b", &parse(CLAUDE), &review, Handoff::Send, RexPlacement::Tab, from_app);
+        assert_eq!(opened.expect("the tab opens").as_deref(), Some("window:review"));
+        let sent = std::fs::read_to_string(dir.join("new_window")).expect("a tab was asked for");
+        std::fs::remove_dir_all(&dir).ok();
+        let sent: Value = serde_json::from_str(&sent).expect("arguments are JSON");
+        let command = sent.pointer("/layout/block/options/command").cloned().expect("a command");
+        serde_json::from_value(command).expect("a list of arguments")
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_tab_the_app_showed_leaves_the_tab_after_it_to_the_app() {
+        let returns = |command: &[String]| command.iter().any(|arg| arg.starts_with(RETURN_VAR));
+        assert!(
+            returns(&tab_command("tab-cli", false)),
+            "opened from a shell: the review shows the agent again"
+        );
+        let from_app = tab_command("tab-app", true);
+        assert!(!returns(&from_app), "the app picks the next tab: {from_app:?}");
+        assert!(
+            from_app.contains(&"PLANNOTATOR_TUI_REX_BLOCK=block:b".to_owned()),
+            "feedback still goes back"
+        );
     }
 
     #[test]
