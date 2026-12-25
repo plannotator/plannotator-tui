@@ -21,14 +21,18 @@ impl App {
     /// the document a note on the selected block (the rail's selection when it is on it),
     /// one that covers it from a block before included.
     pub(super) fn current_note(&self) -> Option<String> {
-        let placed = self.open.store.placed();
         if self.focus == Focus::Rail {
-            return placed.get(self.rail_cursor).map(|p| p.annotation.id.clone());
+            return self.open.store.listed().get(self.rail_cursor).map(|note| note.id.clone());
         }
+        let placed = self.open.store.placed();
         let in_block = |index: &usize| {
             placed.get(*index).is_some_and(|p| self.open.doc.overlaps(self.selected, p.range))
         };
-        let index = Some(self.rail_cursor).filter(in_block).or_else(|| (0..placed.len()).find(in_block))?;
+        let index = self
+            .rail_cursor
+            .checked_sub(self.open.store.globals().len())
+            .filter(in_block)
+            .or_else(|| (0..placed.len()).find(in_block))?;
         placed.get(index).map(|p| p.annotation.id.clone())
     }
 

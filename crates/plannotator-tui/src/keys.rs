@@ -75,7 +75,8 @@ pub(crate) enum Action {
     Suggest,
     /// Comment on the whole file under the cursor.
     FileComment,
-    /// Comment on the whole change: a review-level note on no file.
+    /// Comment on the whole change: a review-level note on no file. In a document or an
+    /// agent's reply, on the whole of it ([`Keymap::comments_on_document`]).
     ChangeComment,
     NextHunk,
     PreviousHunk,
@@ -378,6 +379,10 @@ pub(crate) const HELP: &[Action] = &[Back, Help, Quit, Interrupt, Down, Up, Page
 /// yields to.
 #[cfg_attr(not(unix), allow(dead_code, reason = "only the code review, Unix-only, asks"))]
 const REVIEW_BROWSING: [&[Action]; 4] = [REVIEW_GLOBAL, DIFF, NOTES, FILES];
+
+/// What reads a keypress while browsing a document or a reply, which `change-comment` yields to.
+const DOCUMENT_BROWSING: [&[Action]; 8] =
+    [GLOBAL, TREE, RAIL, DOCUMENT, BLOCK_MARKS, MOTION, VISUAL, TOOLBAR];
 
 /// Contexts that read the same keypress: the global keys come first while browsing, and
 /// roaming tries the motions before the document's own keys.
@@ -734,6 +739,15 @@ impl Keymap {
         let taken =
             |key: &Key| context.iter().any(|&other| other != action && self.keys(other).contains(key));
         self.keys(action).iter().find(|key| !taken(key)).map(|key| key.hint()).unwrap_or_default()
+    }
+
+    /// Whether `key` comments on the whole open document: a `change-comment` key that no other
+    /// document action takes. `change-comment` was the code review's alone, and is in no
+    /// document context, so a config that gave its key to a document action, or gave it a
+    /// document action's key, still loads and keeps both meanings.
+    pub(crate) fn comments_on_document(&self, key: &KeyEvent) -> bool {
+        self.is(ChangeComment, key)
+            && !DOCUMENT_BROWSING.iter().copied().flatten().any(|&other| self.is(other, key))
     }
 
     /// Whether `key` approves a gated code review: an `approve` key that no other code review

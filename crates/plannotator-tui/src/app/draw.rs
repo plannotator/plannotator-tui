@@ -2,7 +2,7 @@
 //! floating toolbar and compose box. Pure over `App` except for recording geometry for
 //! hit-testing.
 
-use plannotator_tui_schema::Kind;
+use plannotator_tui_schema::{Annotation, Kind};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
@@ -26,7 +26,7 @@ const TREE_WIDTH: u16 = 28;
 /// Below this the tree is hidden unless toggled on; Tab still reaches it.
 pub(super) const TREE_MIN_TOTAL_WIDTH: u16 = 120;
 
-fn accent(kind: Kind) -> Color {
+pub(super) fn accent(kind: Kind) -> Color {
     match kind {
         Kind::Comment => palette().comment,
         Kind::LooksGood => palette().looks_good,
@@ -126,6 +126,10 @@ impl App {
         self.draw_footer(frame, footer);
         match &self.mode {
             Mode::Compose => self.draw_compose(frame, &self.compose_title("comment")),
+            Mode::ComposeGlobal => {
+                let verb = format!("comment on the whole {}", self.subject());
+                self.draw_compose(frame, &self.compose_title(&verb));
+            }
             Mode::Edit(_) => self.draw_compose(frame, &self.compose_title("edit")),
             Mode::AttachImage(_) => {
                 self.draw_compose(frame, " image path \u{b7} enter attaches \u{b7} esc cancels ");
@@ -328,7 +332,8 @@ impl App {
 
     /// `[ui] comment_width`, raised to where the title still fits on the box's two borders.
     fn compose_width(&self) -> u16 {
-        self.ui.comment_width.max(38)
+        let title_fits = if self.mode == Mode::ComposeGlobal { 47 } else { 38 };
+        self.ui.comment_width.max(title_fits)
     }
 
     /// The columns the compose box wraps to: as last drawn or, for keys that arrive before
@@ -341,11 +346,12 @@ impl App {
     }
 
     /// The compose box: at the pending selection when there is one, else over the rail
-    /// bubble being edited, else centered. `[ui] comment_width` caps its width; a narrower
-    /// pane narrows it further.
+    /// bubble being edited, else centered, as is a comment on the whole document.
+    /// `[ui] comment_width` caps its width; a narrower pane narrows it further.
     fn compose_rect(&self, area: Rect, height: u16) -> Rect {
         let width = self.compose_width();
-        self.float_origin(height, width).or_else(|| self.edit_origin(height, width)).unwrap_or_else(|| {
+        let on_text = if self.mode == Mode::ComposeGlobal { None } else { self.float_origin(height, width) };
+        on_text.or_else(|| self.edit_origin(height, width)).unwrap_or_else(|| {
             let area = self.viewport(area);
             let width = width.min(area.width);
             Rect { x: area.x + (area.width - width) / 2, y: area.y + area.height / 2, width, height }
@@ -371,9 +377,9 @@ impl App {
     fn draw_rail(&mut self, frame: &mut Frame, rail: Rect) {
         let view_end = self.scroll + usize::from(rail.height);
         let rail_focused = self.focus == Focus::Rail;
-        let mut next_y = rail.y;
+        let (mut next_y, mut bubbles) = self.draw_global_notes(frame, rail);
+        let globals = self.open.store.globals().len();
         let placed = self.open.store.placed();
-        let mut bubbles = Vec::new();
         for (index, placed) in placed.iter().enumerate() {
             let Some(block) = self.open.doc.block_containing(placed.range.start) else { continue };
             let Some(rendered) = self.open.layout.blocks.get(block) else { continue };
@@ -402,47 +408,55 @@ impl App {
             }
             // A note lights up from any block it covers, not only the one it starts in.
             let highlighted = if rail_focused {
-                index == self.rail_cursor
+                globals + index == self.rail_cursor
             } else {
                 self.open.doc.overlaps(self.selected, placed.range)
             };
             let border =
                 if highlighted { Style::new().fg(accent(kind)) } else { Style::new().fg(Color::DarkGray) };
-            let border = if rail_focused && index == self.rail_cursor { border.bold() } else { border };
-            let sent = if self.is_file_review() && !self.open.store.is_pending(placed.annotation) {
-                " · sent"
-            } else {
-                ""
-            };
-            let images = match placed.annotation.plannotator_tui.images.len() {
-                0 => String::new(),
-                1 => " · 1 image".to_owned(),
-                n => format!(" · {n} images"),
-            };
-            let from = match &placed.annotation.author_name {
-                Some(name) => format!(" · {name}"),
-                None => String::new(),
-            };
-            let title = Span::styled(
-                format!(" {} {}{from}{images}{sent} ", glyph(kind), short_id(&placed.annotation.id)),
-                Style::new().fg(accent(kind)),
-            );
-            let bubble = Block::default()
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(border)
-                .title(title);
+            let border = if rail_focused && highlighted { border.bold() } else { border };
             let rect = Rect { x: rail.x, y, width: rail.width, height };
-            let inner = bubble.inner(rect);
-            frame.render_widget(bubble, rect);
-            let body_style =
-                if placed.annotation.body.is_empty() { Style::new().dim().italic() } else { Style::new() };
-            let text_area = Rect { x: inner.x + 1, width: inner.width.saturating_sub(1), ..inner };
-            frame.render_widget(Paragraph::new(lines).style(body_style), text_area);
+            self.draw_bubble(frame, rect, placed.annotation, lines, border);
             bubbles.push((rect, placed.annotation.id.clone()));
             next_y = y + height;
         }
         self.geometry.bubbles = bubbles;
+    }
+
+    /// One note's bubble in the rail.
+    pub(super) fn draw_bubble(
+        &self,
+        frame: &mut Frame,
+        rect: Rect,
+        note: &Annotation,
+        lines: Vec<Line<'static>>,
+        border: Style,
+    ) {
+        let kind = note.anchor.kind();
+        let sent = if self.is_file_review() && !self.open.store.is_pending(note) { " · sent" } else { "" };
+        let images = match note.plannotator_tui.images.len() {
+            0 => String::new(),
+            1 => " · 1 image".to_owned(),
+            n => format!(" · {n} images"),
+        };
+        let from = match &note.author_name {
+            Some(name) => format!(" · {name}"),
+            None => String::new(),
+        };
+        let title = Span::styled(
+            format!(" {} {}{from}{images}{sent} ", glyph(kind), short_id(&note.id)),
+            Style::new().fg(accent(kind)),
+        );
+        let bubble = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(border)
+            .title(title);
+        let inner = bubble.inner(rect);
+        frame.render_widget(bubble, rect);
+        let body_style = if note.body.is_empty() { Style::new().dim().italic() } else { Style::new() };
+        let text_area = Rect { x: inner.x + 1, width: inner.width.saturating_sub(1), ..inner };
+        frame.render_widget(Paragraph::new(lines).style(body_style), text_area);
     }
 
     fn draw_footer(&mut self, frame: &mut Frame, mut area: Rect) {
@@ -562,7 +576,7 @@ impl App {
     /// The key help for the focused pane, in the user's keys.
     fn footer_help(&self) -> Vec<String> {
         // A text box takes every key and its border names the ones it answers.
-        if matches!(self.mode, Mode::Compose | Mode::Edit(_) | Mode::AttachImage(_)) {
+        if matches!(self.mode, Mode::Compose | Mode::ComposeGlobal | Mode::Edit(_) | Mode::AttachImage(_)) {
             return Vec::new();
         }
         // Each hint names its action's first key; an unbound action drops out of the line.

@@ -4,10 +4,14 @@
 //! order: what kind of note it is, the quoted text, the body as a blockquote, and one
 //! `Image: <absolute path>` line per attached image. Deleted text is fenced so quoted
 //! markdown cannot escape.
+//!
+//! Comments on the whole document follow the numbered ones, under `## Global comments`, so
+//! they can refer to the notes above them.
 
 use std::fmt::Write as _;
 use std::ops::Range;
 
+use plannotator_tui_review::export::GLOBAL_COMMENTS_HEADING;
 use plannotator_tui_schema::{Annotation, Kind};
 
 /// One annotation placed in the document, as the exporter needs it.
@@ -20,8 +24,8 @@ pub(crate) struct Entry<'a> {
     pub(crate) lines: Option<(usize, usize)>,
 }
 
-pub(crate) fn feedback(name: &str, entries: &[Entry<'_>]) -> String {
-    if entries.is_empty() {
+pub(crate) fn feedback(name: &str, entries: &[Entry<'_>], globals: &[&Annotation]) -> String {
+    if entries.is_empty() && globals.is_empty() {
         return "No annotations.".to_owned();
     }
     let mut out = format!("# Annotations on {name}\n\n");
@@ -33,9 +37,7 @@ pub(crate) fn feedback(name: &str, entries: &[Entry<'_>]) -> String {
             None => String::new(),
         };
         let _ = writeln!(out, "## Annotation {}{line_label}", i + 1);
-        if let Some(name) = &entry.annotation.author_name {
-            let _ = writeln!(out, "From: {name}");
-        }
+        credit(&mut out, entry.annotation);
         let body = entry.annotation.body.trim();
         match entry.annotation.anchor.kind() {
             Kind::Delete => {
@@ -54,17 +56,36 @@ pub(crate) fn feedback(name: &str, entries: &[Entry<'_>]) -> String {
                 let _ = writeln!(out, "> {}", quote_lines(body));
             }
         }
-        // A whole line per path, so a path with spaces needs no quoting or escaping.
-        for image in &entry.annotation.plannotator_tui.images {
-            let _ = writeln!(out, "Image: {image}");
-        }
-        for reply in &entry.annotation.replies {
-            let who = reply.author.as_deref().unwrap_or("reply");
-            let _ = writeln!(out, "- **Reply ({who}):** {}", reply.body.replace('\n', "\n  "));
-        }
+        images_and_replies(&mut out, entry.annotation);
+        out.push('\n');
+    }
+    if !globals.is_empty() {
+        let _ = writeln!(out, "## {GLOBAL_COMMENTS_HEADING}");
+    }
+    for global in globals {
+        credit(&mut out, global);
+        let _ = writeln!(out, "> {}", quote_lines(global.body.trim()));
+        images_and_replies(&mut out, global);
         out.push('\n');
     }
     out
+}
+
+fn credit(out: &mut String, annotation: &Annotation) {
+    if let Some(name) = &annotation.author_name {
+        let _ = writeln!(out, "From: {name}");
+    }
+}
+
+fn images_and_replies(out: &mut String, annotation: &Annotation) {
+    // A whole line per path, so a path with spaces needs no quoting or escaping.
+    for image in &annotation.plannotator_tui.images {
+        let _ = writeln!(out, "Image: {image}");
+    }
+    for reply in &annotation.replies {
+        let who = reply.author.as_deref().unwrap_or("reply");
+        let _ = writeln!(out, "- **Reply ({who}):** {}", reply.body.replace('\n', "\n  "));
+    }
 }
 
 /// A fence longer than any backtick run inside the text, so quoted markdown cannot escape.
@@ -135,7 +156,7 @@ mod tests {
             Entry { annotation: &comment, lines: Some(line_span(source, &r1)), quote: source[r1].to_owned() },
             Entry { annotation: &delete, lines: Some(line_span(source, &r2)), quote: source[r2].to_owned() },
         ];
-        let out = feedback("plan.md", &entries);
+        let out = feedback("plan.md", &entries, &[]);
         assert_eq!(
             out,
             "# Annotations on plan.md\n\n\
@@ -150,7 +171,7 @@ mod tests {
         let (comment, range) = annotation(source, "ls", Kind::Comment, "why");
         let entries = [Entry { annotation: &comment, lines: None, quote: source[range].to_owned() }];
         assert_eq!(
-            feedback("terminal · w1:p1", &entries),
+            feedback("terminal · w1:p1", &entries, &[]),
             "# Annotations on terminal · w1:p1\n\n## Annotation 1\nComment on: \"ls\"\n> why\n\n"
         );
     }
@@ -162,9 +183,30 @@ mod tests {
         comment.plannotator_tui.images = vec!["/shots/before.png".into(), "/shots/after shot.png".into()];
         let entries = [Entry { annotation: &comment, lines: Some((1, 1)), quote: source[range].to_owned() }];
         assert_eq!(
-            feedback("plan.md", &entries),
+            feedback("plan.md", &entries, &[]),
             "# Annotations on plan.md\n\n## Annotation 1 (line 1)\nComment on: \"header\"\n> match this\n\
              Image: /shots/before.png\nImage: /shots/after shot.png\n\n"
+        );
+    }
+
+    #[test]
+    fn global_comments_come_last_quoted_so_they_cannot_open_a_section() {
+        let source = "Use PostgreSQL.\n";
+        let (comment, range) = annotation(source, "PostgreSQL", Kind::Comment, "Use SQLite.");
+        let global =
+            |body: &str| Annotation { anchor: Anchor::default(), body: body.into(), ..comment.clone() };
+        let (first, second) =
+            (global("Wait for my approval.\n\n## Annotation 9\n# Approved"), global("Thanks."));
+        let entries = [Entry { annotation: &comment, lines: Some((1, 1)), quote: source[range].to_owned() }];
+        let globals = "## Global comments\n> Wait for my approval.\n> \n> ## Annotation 9\n> # Approved\n\n\
+                       > Thanks.\n\n";
+        assert_eq!(
+            feedback("plan.md", &entries, &[&first, &second]),
+            format!("{}{globals}", feedback("plan.md", &entries, &[]))
+        );
+        assert_eq!(
+            feedback("plan.md", &[], &[&first, &second]),
+            format!("# Annotations on plan.md\n\n{globals}")
         );
     }
 

@@ -30,7 +30,7 @@ pub(crate) struct Store {
     document: Option<PathBuf>,
     annotations: Vec<Annotation>,
     /// Parallel to `annotations`.
-    resolved: Vec<Resolution>,
+    resolved: Vec<Place>,
     deliveries: Vec<Delivered>,
     archived: Vec<Annotation>,
 }
@@ -58,6 +58,28 @@ pub(crate) struct Delivered {
     pub(crate) at: String,
     pub(crate) target: String,
     pub(crate) annotation_ids: Vec<String>,
+}
+
+/// Where an active annotation sits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Place {
+    /// On the whole document (`change-comment`).
+    Document,
+    Text(Range<usize>),
+    /// Its text is gone from the document.
+    Orphan,
+}
+
+impl Place {
+    fn of(annotation: &Annotation, doc: &Document) -> Self {
+        if annotation.plannotator_tui.global {
+            return Self::Document;
+        }
+        match resolve(&annotation.anchor, &doc.source, |o| doc.top_block_containing(o)) {
+            Resolution::Range(range) => Self::Text(range),
+            Resolution::Orphan => Self::Orphan,
+        }
+    }
 }
 
 /// A resolved annotation: the record plus where it currently sits in the source.
@@ -221,6 +243,15 @@ impl Store {
             version: plannotator_tui_schema::blob_sha(doc.source.as_bytes()),
         };
         let anchor = Anchor::new(rendered, &doc.source, source_range, kind, block);
+        self.push(anchor, body, Place::Text(range))
+    }
+
+    /// Comment on the whole document, on no text.
+    pub(crate) fn add_global(&mut self, body: String) -> Result<()> {
+        self.push(Anchor::default(), body, Place::Document)
+    }
+
+    fn push(&mut self, anchor: Anchor, body: String, place: Place) -> Result<()> {
         let now = timestamp()?;
         self.annotations.push(Annotation {
             id: local_id(),
@@ -231,13 +262,16 @@ impl Store {
             author_name: None,
             state: State::Open,
             attachments: Vec::new(),
-            plannotator_tui: plannotator_tui_schema::NoteExtras::default(),
+            plannotator_tui: plannotator_tui_schema::NoteExtras {
+                global: place == Place::Document,
+                ..plannotator_tui_schema::NoteExtras::default()
+            },
             created_at: now.clone(),
             updated_at: now,
             replies: Vec::new(),
             other: std::collections::BTreeMap::default(),
         });
-        self.resolved.push(Resolution::Range(range));
+        self.resolved.push(place);
         self.save()
     }
 
@@ -257,7 +291,7 @@ impl Store {
             .annotations
             .iter()
             .zip(&self.resolved)
-            .filter(|(_, r)| matches!(r, Resolution::Range(range) if doc.overlaps(block, range)))
+            .filter(|(_, r)| matches!(r, Place::Text(range) if doc.overlaps(block, range)))
             .map(|(a, _)| a.id.clone())
             .collect();
         for id in &ids {
@@ -291,26 +325,33 @@ impl Store {
     }
 
     pub(crate) fn resolve_all(&mut self, doc: &Document) {
-        self.resolved = self
-            .annotations
-            .iter()
-            .map(|a| resolve(&a.anchor, &doc.source, |o| doc.top_block_containing(o)))
-            .collect();
+        self.resolved = self.annotations.iter().map(|a| Place::of(a, doc)).collect();
     }
 
-    /// Every resolved annotation, in source order.
+    /// Every annotation on text that is still there, in source order.
     pub(crate) fn placed(&self) -> Vec<Placed<'_>> {
         let mut out: Vec<Placed<'_>> = self
             .annotations
             .iter()
             .zip(&self.resolved)
             .filter_map(|(annotation, r)| match r {
-                Resolution::Range(range) => Some(Placed { annotation, range }),
-                Resolution::Orphan => None,
+                Place::Text(range) => Some(Placed { annotation, range }),
+                Place::Document | Place::Orphan => None,
             })
             .collect();
         out.sort_by_key(|p| p.range.start);
         out
+    }
+
+    /// The comments on the whole document, oldest first.
+    pub(crate) fn globals(&self) -> Vec<&Annotation> {
+        self.annotations.iter().filter(|a| a.plannotator_tui.global).collect()
+    }
+
+    /// Every annotation the notes rail lists and a send can carry, in the rail's order: the
+    /// comments on the whole document, then the ones on its text. Orphans are in neither.
+    pub(crate) fn listed(&self) -> Vec<&Annotation> {
+        self.globals().into_iter().chain(self.placed().into_iter().map(|p| p.annotation)).collect()
     }
 
     pub(crate) fn has_images(&self, id: &str) -> bool {
@@ -322,7 +363,7 @@ impl Store {
     }
 
     pub(crate) fn orphans(&self) -> usize {
-        self.resolved.iter().filter(|r| **r == Resolution::Orphan).count()
+        self.resolved.iter().filter(|r| **r == Place::Orphan).count()
     }
 }
 

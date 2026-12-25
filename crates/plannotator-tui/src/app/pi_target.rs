@@ -76,7 +76,7 @@ impl App {
     }
 
     fn take_pi_note(&mut self, note: &Note) -> Value {
-        if matches!(self.mode, Mode::Compose | Mode::Edit(_) | Mode::AttachImage(_)) {
+        if matches!(self.mode, Mode::Compose | Mode::ComposeGlobal | Mode::Edit(_) | Mode::AttachImage(_)) {
             return link::error("busy", "the person is typing a note; try again shortly");
         }
         let wanted = std::fs::canonicalize(&note.file).unwrap_or_else(|_| note.file.clone());

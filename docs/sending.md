@@ -14,6 +14,8 @@ archive.
 …
 ```
 
+Comments on the whole document (`M`) follow under `## Global comments`.
+
 Where it goes, in order:
 
 1. The agent that opened the review: through a [Herdr](herdr.md), [Rex](rex.md) or

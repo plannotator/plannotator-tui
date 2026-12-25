@@ -26,7 +26,7 @@ fn reply(id: &str, text: &str, minute: u32) -> Reply {
 
 /// A reply review over `replies` (newest first), past the picker, isolated from the
 /// developer's data.
-fn reply_review(replies: Vec<Reply>) -> App {
+pub(super) fn reply_review(replies: Vec<Reply>) -> App {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let mut app =
         App::open_message("claude", "/tmp/transcript.jsonl", None, replies, 80, Box::new(Discard), true)
@@ -37,7 +37,7 @@ fn reply_review(replies: Vec<Reply>) -> App {
     app
 }
 
-fn three() -> Vec<Reply> {
+pub(super) fn three() -> Vec<Reply> {
     vec![
         reply("m3", "# Third\n\nnewest message\n", 41),
         reply("m2", "# Second\n\nmiddle message\n", 38),

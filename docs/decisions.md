@@ -702,3 +702,21 @@ and the workspace forbids `unsafe`.
 Out of scope: scroll and cursor position, resuming `last`, and carrying the delivery target
 across a restart. After a restart Send falls back to the deliver command, then the clipboard,
 and the agent picker can aim it again.
+
+## 22. A comment on the whole document is a note without text (2026-12-25)
+
+`M` (`change-comment`) works in documents and agent replies as it does in the code review. The
+comment is an ordinary annotation with an empty anchor and `{"global": true}` in its
+`plannotator_tui` namespace, omitted otherwise, so older records load unchanged and records
+without one keep their shape. An older plannotator-tui keeps such a note, flag included, and
+counts it as an orphan. The Plannotator browser app does not read these records; its own name
+for the same thing is `GLOBAL_COMMENT`. The feedback archive, which it does read, gets its
+`scope: "general"`.
+
+The feedback lists these comments after the numbered notes, so an instruction can refer to the
+notes above it. The code review keeps them first, as the browser does. The notes rail shows them
+first in both, where they stay in view.
+
+`change-comment` stays out of the document contexts the key check reads. A config that gave `M`
+to a document action, or `change-comment` a document action's key, loads as before, and the
+document's own action wins.

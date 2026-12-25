@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use plannotator_tui_schema::{Kind, Provenance};
+use plannotator_tui_schema::{Annotation, Kind, Provenance};
 
 use super::App;
 use crate::archive::AnnotationRecord;
@@ -31,9 +31,9 @@ pub(super) struct ReviewCounts {
 
 impl ReviewCounts {
     pub(super) fn for_store(store: &Store) -> Self {
-        let placed = store.placed();
-        let pending = placed.iter().filter(|p| store.is_pending(p.annotation)).count();
-        Self { pending, sent: placed.len() - pending, archived: store.archived().len() }
+        let listed = store.listed();
+        let pending = listed.iter().filter(|note| store.is_pending(note)).count();
+        Self { pending, sent: listed.len() - pending, archived: store.archived().len() }
     }
 }
 
@@ -86,18 +86,24 @@ impl Feedback {
                 ),
             })
             .collect();
-        if entries.is_empty() {
+        let globals: Vec<&Annotation> = store
+            .globals()
+            .into_iter()
+            .filter(|note| scope == SendScope::All || store.is_pending(note))
+            .collect();
+        if entries.is_empty() && globals.is_empty() {
             return;
         }
         if !self.text.is_empty() {
             self.text.push('\n');
         }
-        self.text.push_str(&export::feedback(name, &entries));
-        let ids = entries.iter().map(|e| e.annotation.id.clone()).collect();
-        self.count += entries.len();
-        self.images += entries.iter().map(|e| e.annotation.plannotator_tui.images.len()).sum::<usize>();
-        self.annotations.extend(entries.iter().map(|entry| {
-            let a = entry.annotation;
+        self.text.push_str(&export::feedback(name, &entries, &globals));
+        // In the order the text lists them.
+        let sent: Vec<&Annotation> = entries.iter().map(|e| e.annotation).chain(globals).collect();
+        let ids = sent.iter().map(|a| a.id.clone()).collect();
+        self.count += sent.len();
+        self.images += sent.iter().map(|a| a.plannotator_tui.images.len()).sum::<usize>();
+        self.annotations.extend(sent.iter().map(|a| {
             AnnotationRecord {
                 id: Some(a.id.clone()),
                 kind: Some(
@@ -110,6 +116,8 @@ impl Feedback {
                 ),
                 text: (!a.body.is_empty()).then(|| a.body.clone()),
                 original_text: (!a.anchor.original_text.is_empty()).then(|| a.anchor.original_text.clone()),
+                // Plannotator's word in this archive for a comment on no file and no lines.
+                scope: a.plannotator_tui.global.then(|| "general".to_owned()),
                 ..AnnotationRecord::default()
             }
         }));

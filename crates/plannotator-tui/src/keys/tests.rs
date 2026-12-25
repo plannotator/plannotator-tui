@@ -205,6 +205,25 @@ fn change_comment_is_m_in_the_code_review_and_yields_to_an_older_config() {
 }
 
 #[test]
+fn change_comment_is_m_in_a_document_too_and_yields_to_every_document_key() {
+    let m = press(KeyCode::Char('M'), KeyModifiers::SHIFT);
+    assert!(Keymap::default().comments_on_document(&m), "free by default");
+    // Loaded before `change-comment` reached documents: both meanings stay as they were.
+    let keymap = parse("clear-block = [\"M\"]\n").expect("an older config keeps loading");
+    assert_eq!(keymap.action(&m, DOCUMENT), Some(ClearBlock));
+    assert!(!keymap.comments_on_document(&m), "the document's own key wins");
+    assert_eq!(keymap.action(&m, REVIEW_GLOBAL), Some(ChangeComment));
+    let keymap = parse("change-comment = [\"K\"]\n").expect("an older config keeps loading");
+    let k = press(KeyCode::Char('K'), KeyModifiers::SHIFT);
+    assert_eq!(keymap.action(&k, DOCUMENT), Some(SplitBlock));
+    assert!(!keymap.comments_on_document(&k), "K still splits a block");
+    assert_eq!(keymap.action(&k, REVIEW_GLOBAL), Some(ChangeComment));
+    let ctrl_t = press(KeyCode::Char('t'), KeyModifiers::CONTROL);
+    let keymap = parse("change-comment = [\"ctrl+t\"]\n").expect("rebinds");
+    assert!(keymap.comments_on_document(&ctrl_t), "a free key works in both");
+}
+
+#[test]
 fn whole_file_is_o_and_whole_base_shifted_o_in_the_diff_and_yield_to_an_older_config() {
     let keymap = Keymap::default();
     assert_eq!(keymap.action(&press(KeyCode::Char('o'), KeyModifiers::NONE), DIFF), Some(WholeFile));

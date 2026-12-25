@@ -98,6 +98,11 @@ impl App {
             }
             let path = self.review_file_name(&item.path);
             let quote = item.annotation.anchor.original_text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let on = if item.annotation.plannotator_tui.global {
+                "whole document".to_owned()
+            } else {
+                format!("“{quote}”")
+            };
             let body = item.annotation.body.split_whitespace().collect::<Vec<_>>().join(" ");
             let style = if index == self.archive_cursor {
                 // Reversed accent: the row text takes the terminal background, which an accent
@@ -111,7 +116,7 @@ impl App {
                     format!(" {path} · {}", label(item.annotation.anchor.kind())),
                     style,
                 )),
-                Line::from(Span::styled(format!(" “{quote}”"), style)),
+                Line::from(Span::styled(format!(" {on}"), style)),
                 Line::from(Span::styled(format!(" {body}"), style)),
             ];
             let row_rect = Rect { x: inner.x, y, width: inner.width, height: 3.min(inner.bottom() - y) };
