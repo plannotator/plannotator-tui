@@ -9,10 +9,11 @@ use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr as _;
 
 use super::App;
+use crate::keys::Action;
 use crate::wrap::wrap_line;
 
-/// The most rows the prompt takes. A longer prompt shows one row fewer and a row that says
-/// how much was cut.
+/// The most rows the prompt takes until `full-prompt` asks for all of it. A longer prompt
+/// shows one row fewer and a row that says how much was cut.
 pub(super) const PROMPT_ROWS: usize = 4;
 /// The document keeps at least this many rows; a shorter pane drops the prompt.
 const MIN_DOC_ROWS: u16 = 6;
@@ -23,16 +24,27 @@ impl App {
         self.candidates.get(self.pick_open)?.prompt.as_deref().filter(|prompt| !prompt.trim().is_empty())
     }
 
+    /// Whether the open reply has a prompt to quote, so `full-prompt` has something to do.
+    pub(super) fn has_open_prompt(&self) -> bool {
+        self.open_prompt().is_some()
+    }
+
     /// The prompt's rows for text `width` columns wide in a body `height` rows tall. Empty
     /// when there is no prompt or no room for one.
     pub(super) fn prompt_rows(&self, width: u16, height: u16) -> Vec<Line<'static>> {
         let Some(prompt) = self.open_prompt() else { return Vec::new() };
         // One row is the gap between the prompt and the reply.
-        let room = usize::from(height.saturating_sub(MIN_DOC_ROWS + 1)).min(PROMPT_ROWS);
+        let mut room = usize::from(height.saturating_sub(MIN_DOC_ROWS + 1));
+        // The key that shows the rest, named on the row that says how much was cut.
+        let mut more = String::new();
+        if !self.prompt_whole {
+            room = room.min(PROMPT_ROWS);
+            more = self.keys.hint(Action::FullPrompt);
+        }
         if room == 0 {
             return Vec::new();
         }
-        quoted(prompt, usize::from(width).max(1), room)
+        quoted(prompt, usize::from(width).max(1), room, &more)
     }
 }
 
@@ -48,8 +60,9 @@ pub(super) fn draw_prompt(frame: &mut Frame, rows: &[Line<'static>], gutter: Rec
 }
 
 /// `prompt` wrapped to `width`, dimmed, in at most `limit` rows. Blank lines are left out so
-/// the rows hold text. When it does not fit, the last row says how many rows were cut.
-fn quoted(prompt: &str, width: usize, limit: usize) -> Vec<Line<'static>> {
+/// the rows hold text. When it does not fit, the last row says how many rows were cut and,
+/// when `more` names a key, that the key shows them.
+fn quoted(prompt: &str, width: usize, limit: usize, more: &str) -> Vec<Line<'static>> {
     let mut rows: Vec<String> = Vec::new();
     for line in prompt.lines().map(str::trim_end).filter(|line| !line.trim().is_empty()) {
         let offsets = vec![None; line.chars().count()];
@@ -67,7 +80,11 @@ fn quoted(prompt: &str, width: usize, limit: usize) -> Vec<Line<'static>> {
         let cut = rows.len() - (limit - 1);
         rows.truncate(limit - 1);
         let noun = if cut == 1 { "row" } else { "rows" };
-        rows.push(format!("\u{2026} {cut} more {noun} of the prompt"));
+        rows.push(if more.is_empty() {
+            format!("\u{2026} {cut} more {noun} of the prompt")
+        } else {
+            format!("\u{2026} {cut} more {noun} of the prompt, {more} shows them")
+        });
     }
     rows.into_iter().map(|row| Line::from(Span::styled(row, Style::new().dim()))).collect()
 }
@@ -77,7 +94,7 @@ mod tests {
     use super::quoted;
 
     fn texts(prompt: &str, width: usize, limit: usize) -> Vec<String> {
-        quoted(prompt, width, limit).iter().map(ToString::to_string).collect()
+        quoted(prompt, width, limit, "").iter().map(ToString::to_string).collect()
     }
 
     #[test]

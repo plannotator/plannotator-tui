@@ -122,6 +122,7 @@ These keys are fixed.
 | `S` | `send-and-close` | Send and close. |
 | `p` | `pick-message` | Choose another reply. |
 | `[` `]` | `older-message` `newer-message` | The next older or newer reply. |
+| `L` | `full-prompt` | Expand or collapse the quoted prompt above a reply. |
 | `s` | `show-screen` | On a session with no reply yet: show the pane's recent output. |
 
 ## Approval gate

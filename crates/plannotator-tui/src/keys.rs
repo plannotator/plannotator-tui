@@ -152,6 +152,9 @@ pub(crate) enum Action {
     OlderMessage,
     /// In a review of the agent's replies: open the next newer reply.
     NewerMessage,
+    /// In a review of the agent's replies: quote the whole prompt above the reply, or only its
+    /// first rows again.
+    FullPrompt,
 }
 
 use Action::{
@@ -168,7 +171,7 @@ use Action::{
 };
 use Action::{DiffSettings, MarkCommit, PickChanges, PostToGithub, SplitLeft, SplitRight, ToggleWhitespace};
 use Action::{FilterFiles, FilterKinds, GoToDefinition, HideViewed, JumpBack, JumpForward};
-use Action::{JoinBlock, NewerMessage, OlderMessage, ShowScreen, SplitBlock};
+use Action::{FullPrompt, JoinBlock, NewerMessage, OlderMessage, ShowScreen, SplitBlock};
 use Action::{NarrowColumn, NarrowFiles, NarrowNotes, ToggleNotes, WidenColumn, WidenFiles, WidenNotes};
 
 /// Browsing, before the focused pane gets the key.
@@ -194,6 +197,7 @@ pub(crate) const GLOBAL: &[Action] = &[
     ShowScreen,
     OlderMessage,
     NewerMessage,
+    FullPrompt,
 ];
 pub(crate) const TREE: &[Action] = &[Down, Up, Confirm, Right, ToggleHidden, Back];
 pub(crate) const RAIL: &[Action] = &[Down, Up, Confirm, Edit, Remove, AttachImage, RemoveImage, Back];
@@ -614,16 +618,19 @@ const DEFAULTS: &[(Action, &[Key])] = &[
     // The code review's hunk keys; free wherever a document review reads keys.
     (OlderMessage, &[ch('[')]),
     (NewerMessage, &[ch(']')]),
+    // L for long; free wherever a document review reads keys.
+    (FullPrompt, &[ch('L')]),
 ];
 
 /// Actions added after configs were written: `approve` (live only in a gated review), `copy`
 /// (on a waiting selection), `word-end`, `visual-line`, the code review's own, the reading
-/// column's, `toggle-notes` and search. The newest come first (`older-message` and
-/// `newer-message`, then `show-screen`, then `join-block`
+/// column's, `toggle-notes` and search. The newest come first (`full-prompt`, then
+/// `older-message` and `newer-message`, then `show-screen`, then `join-block`
 /// and `split-block`, then `mark-commit`, then `post-to-github`, then `pick-changes`, then
 /// `toggle-whitespace`, then `diff-settings`, `split-left` and `split-right`, then
 /// `copy-lines`), so they yield a key before an older action does.
 const LATE: &[Action] = &[
+    FullPrompt,
     OlderMessage,
     NewerMessage,
     ShowScreen,
@@ -904,6 +911,7 @@ impl Action {
             Self::ShowScreen => "show-screen",
             Self::OlderMessage => "older-message",
             Self::NewerMessage => "newer-message",
+            Self::FullPrompt => "full-prompt",
         }
     }
 }

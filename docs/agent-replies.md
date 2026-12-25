@@ -9,14 +9,17 @@ plannotator-tui last --newest   # open the newest reply at once
 
 `last` finds the transcript of the agent that launched your shell and shows a picker of its
 recent replies. Each row shows the reply's time and first line and, dimmed, the start of the
-prompt it answers. The open reply quotes that prompt above it, dimmed; the quote is not part of
-the review and is not sent.
+prompt it answers. The open reply quotes that prompt above it, dimmed, in up to four rows.
+Press `L` to expand it, then press `L` again to collapse; the setting stays when stepping
+between replies and keeps at least six rows for the reply when there is room. The quote is not
+part of the review and is not sent.
 
 In a reply:
 
 | Key | Does |
 |---|---|
 | `[` / `]` | The next older or newer reply, without the picker. |
+| `L` | Expand or collapse the quoted prompt, within the available space. |
 | `p` | Back to the picker. |
 | `S` | Send and close. See [Sending feedback](sending.md#agent-replies). |
 
