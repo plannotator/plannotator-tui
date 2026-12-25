@@ -28,6 +28,27 @@ cut, and `J`/`K` join or split one for the session.
 Notes appear in the notes rail on the right. `Tab` moves to it; `e` edits a note and `x`
 removes it. `z` hides or shows the rail.
 
+## Comment on the whole document
+
+`M` comments on the whole document, or on the whole agent reply, instead of one block. Use it
+for an instruction that covers all your notes. You can add several.
+
+They sit at the top of the notes rail under `Whole document` (`Whole reply` for a reply), and
+`e` and `x` work on them as on any note. The agent gets them last, after the numbered notes:
+
+```
+# Annotations on plan.md
+
+## Annotation 1 (line 12)
+Comment on: "PostgreSQL"
+> Use SQLite for the prototype.
+
+## Global comments
+> Revise the plan, but wait for my approval before implementing.
+```
+
+`E` sends them with the other notes or on their own. In a folder, each file keeps its own.
+
 ## Attach an image
 
 `I` attaches a local image to the selected note, or to the note on the block under the cursor.

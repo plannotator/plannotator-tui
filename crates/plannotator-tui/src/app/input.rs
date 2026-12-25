@@ -60,12 +60,14 @@ impl App {
                 }
                 Mode::ReviewMenu => self.menu_key(*key),
                 Mode::PickTarget => self.pick_target_key(*key),
-                Mode::Compose | Mode::Edit(_) => self.text_key(*key),
+                Mode::Compose | Mode::ComposeGlobal | Mode::Edit(_) => self.text_key(*key),
                 Mode::AttachImage(_) => self.image_prompt_key(*key),
             },
             // A paste lands in the comment box verbatim, newlines included; anywhere else
             // it is ignored rather than replayed as keystrokes.
-            Event::Paste(text) if matches!(self.mode, Mode::Compose | Mode::Edit(_)) => {
+            Event::Paste(text)
+                if matches!(self.mode, Mode::Compose | Mode::ComposeGlobal | Mode::Edit(_)) =>
+            {
                 self.compose.insert_text(text);
                 Ok(())
             }
@@ -172,6 +174,10 @@ impl App {
             Some(Action::ShowScreen) if self.no_reply_screen.is_some() => return self.show_screen(),
             _ => {}
         }
+        if self.keys.comments_on_document(&key) {
+            self.start_global_comment();
+            return Ok(());
+        }
         match self.focus {
             Focus::Tree => self.tree_key(key),
             Focus::Document => self.document_key(key),
@@ -228,7 +234,7 @@ impl App {
 
     fn cycle_focus(&mut self) {
         let has_tree = self.tree.is_some();
-        let has_rail = !self.open.store.placed().is_empty();
+        let has_rail = !self.open.store.listed().is_empty();
         self.focus = match self.focus {
             // Moving to the notes shows them again when `toggle-notes` hid them.
             Focus::Document if has_rail => {
@@ -258,7 +264,7 @@ impl App {
     }
 
     fn rail_key(&mut self, key: KeyEvent) -> Result<()> {
-        let len = self.open.store.placed().len();
+        let len = self.open.store.listed().len();
         match self.keys.action(&key, keys::RAIL) {
             Some(Action::Down) => {
                 self.rail_cursor = (self.rail_cursor + 1).min(len.saturating_sub(1));
@@ -271,7 +277,9 @@ impl App {
             Some(Action::Back) => self.focus = Focus::Document,
             _ => {}
         }
-        if let Some(target) = self.open.store.placed().get(self.rail_cursor)
+        // A comment on the whole document has no block to go to.
+        let on_text = self.rail_cursor.checked_sub(self.open.store.globals().len());
+        if let Some(target) = on_text.and_then(|index| self.open.store.placed().get(index).copied())
             && let Some(block) = self.open.doc.block_containing(target.range.start)
         {
             self.selected = block;
@@ -536,6 +544,7 @@ impl App {
                             self.status = Some("annotation updated".into());
                         }
                     }
+                    Mode::ComposeGlobal => self.save_global_comment(body)?,
                     Mode::Compose
                     | Mode::AttachImage(_)
                     | Mode::Browse
@@ -677,7 +686,7 @@ impl App {
                 column >= rect.x && column < rect.right() && row >= rect.y && row < rect.bottom()
             })
             .map(|(_, id)| id.clone())?;
-        self.open.store.placed().iter().position(|p| p.annotation.id == id)
+        self.open.store.listed().iter().position(|note| note.id == id)
     }
 
     /// Screen cell -> document (row, column). With `clamp`, positions outside the

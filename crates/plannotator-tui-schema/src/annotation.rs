@@ -70,13 +70,17 @@ pub struct NoteExtras {
     /// `attachments` (uploaded `https://` URLs) is a different field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<String>,
+    /// The note is on the whole document, on no text: its anchor is empty. Plannotator's
+    /// `GLOBAL_COMMENT`. A client that doesn't know the field keeps the note as an orphan.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub global: bool,
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
 }
 
 impl NoteExtras {
     pub fn is_empty(&self) -> bool {
-        self.images.is_empty() && self.other.is_empty()
+        self.images.is_empty() && !self.global && self.other.is_empty()
     }
 }
 
@@ -144,6 +148,19 @@ mod tests {
         assert_eq!(parsed.plannotator_tui, NoteExtras::default());
         let json = serde_json::to_value(&parsed).expect("serializable");
         assert!(json.get("plannotator_tui").is_none(), "{json}");
+    }
+
+    #[test]
+    fn a_global_note_round_trips_and_other_notes_do_not_name_the_field() {
+        let text = note(r#","plannotator_tui":{"global":true}"#);
+        let parsed: Annotation = serde_json::from_str(&text).expect("parses");
+        assert!(parsed.plannotator_tui.global, "{parsed:?}");
+        let back = serde_json::to_value(&parsed).expect("serializable");
+        assert_eq!(back, serde_json::from_str::<Value>(&text).expect("JSON"));
+        let images: Annotation =
+            serde_json::from_str(&note(r#","plannotator_tui":{"images":["/a.png"]}"#)).expect("parses");
+        let json = serde_json::to_value(&images).expect("serializable");
+        assert_eq!(json.pointer("/plannotator_tui/global"), None, "{json}");
     }
 
     #[test]

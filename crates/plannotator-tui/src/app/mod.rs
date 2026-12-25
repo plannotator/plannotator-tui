@@ -14,6 +14,9 @@ mod draw;
 mod editor;
 mod feedback;
 mod file_search;
+mod global;
+#[cfg(test)]
+mod global_tests;
 mod header;
 mod images;
 mod input;
@@ -74,6 +77,8 @@ enum Mode {
     Browse,
     /// Typing a comment for the pending selection.
     Compose,
+    /// Typing a comment on the whole document.
+    ComposeGlobal,
     /// Editing the body of an existing annotation (by id).
     Edit(String),
     /// Typing the path of an image to attach to an annotation (by id).
@@ -247,7 +252,7 @@ pub(crate) struct App {
     cursor: (usize, usize),
     /// `i`: the cursor moves by row without selecting, so `v` can start mid-block.
     roam: bool,
-    /// Index into the rail's placed annotations.
+    /// Index into the notes the rail lists (`Store::listed`).
     rail_cursor: usize,
     /// Whether the rail shows: `[ui] notes_rail`, the last session's choice, `toggle-notes`.
     notes_rail: crate::notes_rail::NotesRail,
@@ -610,19 +615,19 @@ impl App {
 
     /// Begin editing the body of the annotation under the rail cursor.
     fn edit_selected_annotation(&mut self) {
-        let placed = self.open.store.placed();
-        let Some(target) = placed.get(self.rail_cursor) else { return };
-        self.compose = Compose::with_text(&target.annotation.body);
-        self.mode = Mode::Edit(target.annotation.id.clone());
+        let listed = self.open.store.listed();
+        let Some(target) = listed.get(self.rail_cursor) else { return };
+        self.compose = Compose::with_text(&target.body);
+        self.mode = Mode::Edit(target.id.clone());
     }
 
     fn remove_selected_annotation(&mut self) -> Result<()> {
-        let id = self.open.store.placed().get(self.rail_cursor).map(|p| p.annotation.id.clone());
+        let id = self.open.store.listed().get(self.rail_cursor).map(|note| note.id.clone());
         let Some(id) = id else { return Ok(()) };
         if self.open.store.remove(&id)? {
             self.mark_unsent();
             self.status = Some("annotation removed".into());
-            self.rail_cursor = self.rail_cursor.min(self.open.store.placed().len().saturating_sub(1));
+            self.rail_cursor = self.rail_cursor.min(self.open.store.listed().len().saturating_sub(1));
             self.sync_tree_counts();
         }
         Ok(())

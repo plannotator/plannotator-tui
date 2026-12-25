@@ -18,6 +18,7 @@ In a reply:
 |---|---|
 | `[` / `]` | The next older or newer reply, without the picker. |
 | `p` | Back to the picker. |
+| `M` | Comment on the whole reply. See [Comment on the whole document](documents.md#comment-on-the-whole-document). |
 | `S` | Send and close. See [Sending feedback](sending.md#agent-replies). |
 
 A reply review keeps its notes in memory only. The feedback you send or copy is still added to

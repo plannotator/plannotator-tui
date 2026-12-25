@@ -31,6 +31,7 @@ line-start = ["^", "Home"]
 - When a release adds an action whose default key your file already uses, your binding wins
   and the new action gets no key.
 - If you give `approve` a key that a code review action also uses, the code review keeps it.
+- If you give `change-comment` a key that a document action also uses, the document keeps it.
 - A file that sets only `copy` gives the same keys to `copy-lines`.
 
 ## Everywhere
@@ -60,6 +61,7 @@ line-start = ["^", "Home"]
 | `c` | `comment` | Comment on the block, or on the selection. |
 | `a` | `looks-good` | Mark the block, or the selection, as looks good. |
 | `d` | `delete` | Mark the block, or the selection, for deletion. |
+| `M` | `change-comment` | Comment on the whole document or reply. Works from every pane. |
 | `x` | `clear-block` | Clear the block's annotations. |
 | `X` | `clear-all` | Clear every annotation on the document, after you confirm. |
 | `v` | `visual` | Start a selection at the cursor. |
