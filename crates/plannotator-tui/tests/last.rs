@@ -891,7 +891,7 @@ fn grok_reads_the_session_named_by_id_or_by_its_shell() {
 #[cfg(unix)]
 const GROK_STAND_IN: &str = "PLANNOTATOR_TUI_TEST_GROK_STAND_IN";
 
-/// Stands in for Grok when a copy of this test binary runs as it; a no-op otherwise.
+/// Stands in for Grok when this test binary is started under its name; a no-op otherwise.
 #[cfg(unix)]
 #[test]
 fn as_grok_waits_to_be_asked() {
@@ -907,7 +907,8 @@ fn as_grok_waits_to_be_asked() {
 fn grok_reads_the_session_its_process_registered() {
     let dir = temp_dir("grok program");
     let program = dir.join("grok");
-    std::fs::copy(std::env::current_exe().expect("test binary"), &program).expect("copy");
+    // A link, not a copy: a program just written can be "Text file busy" while another test forks.
+    std::os::unix::fs::symlink(std::env::current_exe().expect("test binary"), &program).expect("link");
     let mut grok = Command::new(&program)
         .args(["--exact", "as_grok_waits_to_be_asked"])
         .env(GROK_STAND_IN, "1")
