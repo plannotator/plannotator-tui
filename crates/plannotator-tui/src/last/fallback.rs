@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 #[cfg(unix)]
 use plannotator_tui_hosts::copilot;
 use plannotator_tui_hosts::{
-    Host, Match, Message, antigravity, claude, commandcode, droid, omp, opencode, pi,
+    Host, Match, Message, antigravity, claude, commandcode, devin, droid, grok, omp, opencode, pi,
 };
 use std::path::{Path, PathBuf};
 
@@ -13,6 +13,7 @@ use super::exact;
 use super::readers;
 use super::roots::Roots;
 use crate::config::Config;
+use crate::herdr::launch::known_host;
 
 /// How a transcript was chosen, so the UI can say when nothing identified it exactly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,6 +111,27 @@ pub(super) fn read(
             let path = find_omp_transcript(cwd, roots)?;
             let messages = readers::omp_messages(&path, pick)?;
             Ok((path, messages, Discovery::Folder))
+        }
+        Host::Grok => {
+            // Inside a Grok shell its exported session id is exact; a pane's process, when the
+            // launcher names one, registered its own.
+            let session = std::env::var(grok::SESSION_ENV).ok().filter(|id| !id.trim().is_empty());
+            if let (None, Some(id)) = (options.pid, session) {
+                let session = exact::resolve(host, &id, cwd, roots)?;
+                let (path, messages) = readers::exact(host, &id, session, None, pick)?;
+                return Ok((path, messages, Discovery::Exact));
+            }
+            let (start_pid, table) = process_context(options.pid);
+            let (path, rung) = grok::find_session(&roots.grok_home, cwd, &table, start_pid, is_grok_process)?;
+            let messages = readers::grok_messages(&path, pick)?;
+            Ok((path, messages, discovery_of(rung)))
+        }
+        Host::Devin => {
+            let database = roots.devin_database.clone();
+            let (start_pid, table) = process_context(options.pid);
+            let id = devin::find_session(&database, cwd, &table, start_pid)?;
+            let messages = devin::messages_for_session(&database, &id, pick)?;
+            Ok((database, messages, Discovery::Folder))
         }
         Host::Hermes => bail!("hermes needs a session id (Herdr provides it; or pass --session-id)"),
         Host::OpenCode => opencode_for_cwd(cwd, roots, pick),
@@ -227,13 +249,27 @@ fn find_copilot_session(_pid: Option<u32>, _cwd: &Path, _roots: &Roots) -> Resul
 /// Does `pid` still name a Copilot process? Locks outlive sessions and pids get reused.
 #[cfg(unix)]
 fn is_copilot_process(pid: u32) -> bool {
+    process_name(pid).is_some_and(|name| name.rsplit('/').next().unwrap_or(&name).starts_with("copilot"))
+}
+
+/// Does `pid` still name a Grok process? A crash leaves its registration, and pids get reused.
+fn is_grok_process(pid: u32) -> bool {
+    process_name(pid).and_then(|name| known_host(&name)) == Some(Host::Grok.label())
+}
+
+#[cfg(unix)]
+fn process_name(pid: u32) -> Option<String> {
     crate::program_resume::child("ps")
         .args(["-o", "comm=", "-p", &pid.to_string()])
         .output()
         .ok()
         .filter(|output| output.status.success())
         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-        .is_some_and(|name| name.rsplit('/').next().unwrap_or(&name).starts_with("copilot"))
+}
+
+#[cfg(not(unix))]
+fn process_name(_pid: u32) -> Option<String> {
+    None
 }
 
 fn find_droid_transcript(cwd: &Path, roots: &Roots) -> Result<PathBuf> {

@@ -223,10 +223,21 @@ fn windows_process_names_match_without_their_directory_or_exe_suffix() {
         (r"C:\tools\codex.exe", "codex"),
         ("opencode.exe", "opencode"),
         ("pi.exe", "pi"),
+        ("devin", "devin"),
+        ("/home/me/.local/share/devin/cli/_versions/current/bin/devin", "devin"),
+        ("grok", "grok"),
+        ("grok.exe", "grok"),
+        ("/home/me/.grok/downloads/grok-linux-x86_64", "grok"),
+        ("/Users/me/.grok/downloads/agent-host-2.0.25-macos-aarch64", "grok"),
     ] {
         let info =
             PROCESS_INFO.replace(r#""name":"claude""#, &format!(r#""name":{}"#, serde_json::json!(name)));
         assert_eq!(agent_pid(&info), Some((91279, host.into())), "{name}");
+    }
+    // Names other programs use too, or that only begin like Grok's.
+    for name in ["agent", "agent-host", "agent-hosting", "gork", "grok-exporter", "devinci"] {
+        let info = PROCESS_INFO.replace(r#""name":"claude""#, &format!(r#""name":"{name}""#));
+        assert_eq!(agent_pid(&info), Some((91279, name.into())), "{name} is not a known agent");
     }
     let leader = PROCESS_INFO.replace(r#""name":"claude""#, r#""name":"C:\\bin\\aider.exe""#);
     assert_eq!(agent_pid(&leader), Some((91279, "aider".into())), "an unknown leader is named the same way");
@@ -328,6 +339,29 @@ fn herdrs_agy_label_and_conversation_id_select_antigravity_exactly() {
     let args = argv(&launch);
     assert!(args.contains(&"PLANNOTATOR_TUI_HOST=agy".to_owned()));
     assert!(args.contains(&"PLANNOTATOR_TUI_SESSION_ID=4f1c9e2a-7b3d-4c8e-9a10-2b6d8e0f1a3c".to_owned()));
+}
+
+/// Grok's and Devin's Herdr integrations report the session id under these labels.
+#[test]
+fn herdrs_grok_and_devin_labels_and_session_ids_select_the_session_exactly() {
+    for (label, id) in [("grok", "01a2b836-b091-77d2-9c65-2b2b94c1384e"), ("devin", "plain-otter")] {
+        let agent_get = format!(
+            r#"{{"id":"cli:agent:get","result":{{"agent":{{"agent":"{label}","agent_session":{{"agent":"{label}","kind":"id","source":"herdr:{label}","value":"{id}"}},"pane_id":"w1:p1"}},"type":"agent_info"}}}}"#
+        );
+        let launch = plan_last(
+            &env(Some("w1:p1"), None),
+            &Config::default(),
+            OpenArgs::default(),
+            Path::new("/"),
+            None,
+            Some(&agent_get),
+        )
+        .expect("plans");
+        assert_eq!(launch.message, Some(AgentMessage { host: label.into(), pid: None }));
+        let args = argv(&launch);
+        assert!(args.contains(&format!("PLANNOTATOR_TUI_HOST={label}")), "{args:?}");
+        assert!(args.contains(&format!("PLANNOTATOR_TUI_SESSION_ID={id}")), "{args:?}");
+    }
 }
 
 const AGENT_GET_PATH: &str = r#"{"id":"cli:agent:get","result":{"agent":{"agent":"omp","agent_session":{"agent":"omp","kind":"path","source":"herdr:omp","value":"~/.omp/agent/sessions/--w--/2026-08-29T01-00-00-000Z_0199.jsonl"},"pane_id":"w1:p1"},"type":"agent_info"}}"#;

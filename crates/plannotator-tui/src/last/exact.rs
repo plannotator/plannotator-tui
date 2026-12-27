@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use plannotator_tui_hosts::{
-    Host, antigravity, claude, codex, commandcode, copilot, droid, omp, opencode, pi,
+    Host, antigravity, claude, codex, commandcode, copilot, droid, grok, omp, opencode, pi,
 };
 
 use super::roots::Roots;
@@ -14,6 +14,7 @@ pub(super) enum ExactSession {
     File(PathBuf),
     Codex(Vec<PathBuf>),
     Hermes(PathBuf),
+    Devin(PathBuf),
     OpenCode { database: PathBuf, schema: opencode::Schema },
 }
 
@@ -85,6 +86,13 @@ pub(super) fn resolve(host: Host, session_id: &str, cwd: &Path, roots: &Roots) -
                 .map(ExactSession::File)
                 .with_context(|| format!("no Antigravity conversation {id} in {}", root.display()))
         }
+        Host::Grok => {
+            let searched = [grok::store_root(&roots.grok_home), grok::updates_root(&roots.grok_home)];
+            grok::find_session_by_id(&roots.grok_home, id)?
+                .map(ExactSession::File)
+                .with_context(|| format!("no Grok session {id} in {}", describe(&searched)))
+        }
+        Host::Devin => Ok(ExactSession::Devin(roots.devin_database.clone())),
         Host::Hermes => Ok(ExactSession::Hermes(roots.hermes_database())),
         Host::OpenCode => {
             let databases = roots.opencode_databases();

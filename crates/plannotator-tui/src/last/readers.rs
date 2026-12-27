@@ -4,10 +4,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use plannotator_tui_hosts::{
-    Host, Message, Role, antigravity, claude, codex, commandcode, copilot, droid, hermes, omp, opencode, pi,
+    Host, Message, Role, antigravity, claude, codex, commandcode, copilot, devin, droid, grok, hermes, omp,
+    opencode, pi,
 };
 
 use super::exact::ExactSession;
+use super::locate::NoReplyYet;
 
 /// `pid` is the agent's process when the launcher named it; a Pi reads its place in the
 /// session tree from that process's own registry entry.
@@ -31,6 +33,11 @@ pub(super) fn explicit(
         Host::Omp => Ok((path.to_path_buf(), omp_messages(path, pick)?)),
         Host::CommandCode => Ok((path.to_path_buf(), commandcode_messages(path, pick)?)),
         Host::Antigravity => Ok((path.to_path_buf(), antigravity_messages(path, pick)?)),
+        Host::Grok => Ok((path.to_path_buf(), grok_messages(path, pick)?)),
+        Host::Devin => {
+            let id = required_session_id(session_id, "devin")?;
+            Ok((path.to_path_buf(), devin::messages_for_session(path, id, pick)?))
+        }
         Host::Hermes => {
             let id = required_session_id(session_id, "hermes")?;
             Ok((path.to_path_buf(), hermes::messages_for_session(path, id, pick)?))
@@ -79,6 +86,14 @@ pub(super) fn exact(
         (Host::Antigravity, ExactSession::File(path)) => {
             let messages = antigravity_messages(&path, pick)?;
             Ok((path, messages))
+        }
+        (Host::Grok, ExactSession::File(path)) => {
+            let messages = grok_messages(&path, pick)?;
+            Ok((path, messages))
+        }
+        (Host::Devin, ExactSession::Devin(database)) => {
+            let messages = devin::messages_for_session(&database, session_id, pick)?;
+            Ok((database, messages))
         }
         (Host::Hermes, ExactSession::Hermes(database)) => {
             let messages = hermes::messages_for_session(&database, session_id, pick)?;
@@ -180,6 +195,14 @@ pub(super) fn commandcode_messages(path: &Path, pick: usize) -> Result<Vec<Messa
 pub(super) fn antigravity_messages(path: &Path, pick: usize) -> Result<Vec<Message>> {
     let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     Ok(antigravity::parse_messages(&text, pick))
+}
+
+/// Grok registers a session, and Herdr learns its id, before it has written a transcript.
+pub(super) fn grok_messages(path: &Path, pick: usize) -> Result<Vec<Message>> {
+    if matches!(path.try_exists(), Ok(false)) {
+        return Err(NoReplyYet::unwritten(Host::Grok, path).into());
+    }
+    Ok(grok::messages(path, pick)?)
 }
 
 /// A Pi transcript's messages on the branch the session stands on. A running Pi with our

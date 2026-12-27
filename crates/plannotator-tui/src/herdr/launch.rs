@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use plannotator_tui_hosts::Host;
+use plannotator_tui_hosts::{Host, grok};
 
 use super::context::{HerdrEnv, Target};
 use crate::config::{Config, Placement, SplitDirection};
@@ -139,6 +139,8 @@ fn program_name(name: &str) -> &str {
 /// Agents whose transcripts the hosts crate can read, by process name.
 pub(crate) fn known_host(name: &str) -> Option<&'static str> {
     match program_name(name) {
+        name if grok::is_program(name) => Some("grok"),
+        "devin" | "devin-cli" => Some("devin"),
         "claude" => Some("claude"),
         "codex" => Some("codex"),
         "pi" => Some("pi"),

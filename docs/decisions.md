@@ -101,7 +101,8 @@ reference for `plannotator-tui-hosts`; knowledge copied, not code.
 (validated) > `CODEX_THREAD_ID` > `COPILOT_CLI` > `OPENCODE` > `GEMINI_CLI` > `OMPCODE`
 (last: OMP exports it into every shell it spawns) > default Claude Code. We mirror it with
 `PLANNOTATOR_TUI_HOST` as the override, and add `ANTIGRAVITY_AGENT` / `ANTIGRAVITY_CONVERSATION_ID`
-(exported into `agy`'s shells) right after `COPILOT_CLI`. `cwd` is never identity.
+(exported into `agy`'s shells) right after `COPILOT_CLI`,
+then `GROK_SESSION_ID` / `GROK_AGENT=1`. `cwd` is never identity.
 
 **Claude Code session resolution — the deterministic part.** Claude Code writes
 `~/.claude/sessions/<pid>.json` per running session: `{pid, sessionId, cwd, startedAt, …}`
@@ -435,6 +436,51 @@ names both files and the database failure. Verified against `agy` 1.2.7's files 
 the sample in herdr-annotate#70. The `presence/<id>.lock` files outlive their sessions and are
 not used.
 
+**Grok Build** (2026-12-27, plannotator-tui#281). One home (`$GROK_HOME`, else `~/.grok`) holds
+two generations of sessions, and the installed base has both. In either, `active_sessions.json`
+lists the sessions open in a terminal with their process ids, and shells get `GROK_SESSION_ID`.
+Herdr labels the agent `grok` and reports that id. `sessions/<folder>/prompt_history.jsonl` holds
+prompts only, so it cannot pair a reply with its prompt and is not read.
+
+- Grok 1 (`updates.jsonl`): one update per line. Replies are `agent_message_chunk` runs; thinking,
+  tool calls and turn bookkeeping are other kinds. `/rewind` appends a `rewind_marker` whose
+  `target_prompt_index` counts prompts, hidden ones included; we drop everything from that prompt
+  on, as Grok does when it reopens the session. Compaction leaves the file alone. Checked against
+  the published source (`xai-org/grok-build`) and sessions 1.0.116 wrote.
+- Grok 2 (`session.sqlite`): protobuf records addressed by hash. We read the wire format with a
+  few lines of our own (`grok/wire.rs`) rather than add a protobuf dependency, and take field
+  numbers from the schema 2.0.25 ships. The root names the turns that are still in the
+  conversation, so rewound ones are never seen. A manifest version other than 1 is an error, not
+  a guess. Checked against sessions 2.0.25 wrote.
+- A session continued from Grok 1 keeps its id and is in both stores. The database has all of it,
+  so it is read, unless the old file's last line is newer than the database's last update.
+- A process that registered one session is showing it: exact, and the "no reply yet" page when
+  nothing is written. A crash leaves the registration behind and the pid can go to another
+  program, so it counts only while `ps` names the process as Grok; where there is no `ps`
+  (Windows) it never does. An id that is listed there but not on disk is a new session, not an
+  unknown one. After `/new` it is listed with both, and nothing says which one is on
+  screen, so the newest with a reply is shown as a guess. Without a registration, so is the
+  newest top-level, visible session started in the folder.
+
+**Devin CLI** (2026-12-27, plannotator-tui#281). One database, `sessions.db`, in
+`$DEVIN_SESSIONS_DIR/cli`, else `$XDG_DATA_HOME/devin/cli`, else `~/.local/share/devin/cli`
+(`%APPDATA%\devin\cli` on Windows, not verified); `$CHISEL_SESSION_DB` names the file itself.
+Messages are nodes with parents, and `sessions.main_chain_id` is the conversation's newest
+node, so the parents of that node are the conversation: rewound branches and subagents are
+other chains in the same table and are never reached. After a compaction the new chain starts
+at a summary node whose metadata has `summarized_from`; the summary is hidden and the older
+messages continue from there. A reply whose `message_id` was already seen is shown once: a
+third-party reader of the same database reports that compaction writes messages again under
+their old ids (Asymptote-Labs/agent-beacon#972); we have not seen it ourselves, but devin has
+the metadata key for it, `compact/prior_node_ids`. Herdr labels the agent `devin` and reports
+the session id. Without one, the newest visible session started in the folder is a guess.
+`session_locks/<session id>.lock` beside the database holds the id of the process that opened
+the session, but stays after the session is closed and after Devin exits, so it only puts this
+process's sessions before the folder's others; the choice remains a guess. Devin's shells carry
+no session id that we found, so inside one `last` needs `--host devin`. Checked against the
+schema and queries in devin 3000.18.13, and against how that binary, signed out, replays
+databases we filled; we have not seen a session written with a model behind it.
+
 
 ## 15. The cursor can roam before selecting, and list items are blocks (2026-09-18, 2026-12-01)
 
@@ -629,11 +675,11 @@ on. A turn or branch with no reply in a session that has replied before is not a
 so the reader reports the plain "no assistant messages yet" error and the screen fallback
 applies (`codex::has_reply`, `pi::has_reply`). The other readers already cover the whole
 session: Claude Code falls back to file order when its branch has no reply, and Copilot,
-Droid, Antigravity, Hermes and OpenCode read every message.
+Droid, Antigravity, Grok, Devin, Hermes and OpenCode read every message.
 
 Unchanged: every other failure shows the screen with the reason, as before; outside Herdr
-both cases are errors; `--print` prints nothing and exits 0. Hermes and OpenCode name a shared
-database, so a missing one stays an error. The page is an ordinary transient document: notes
+both cases are errors; `--print` prints nothing and exits 0. Hermes, OpenCode and Devin name a
+shared database, so a missing one stays an error. The page is an ordinary transient document: notes
 on it are possible and Send would send them, as on a folder's placeholder page.
 
 ## 21. A review tells the terminal how to bring it back (2026-12-04)

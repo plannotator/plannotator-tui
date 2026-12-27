@@ -212,7 +212,7 @@ pub fn path_of_file_uri(uri: &str) -> Option<String> {
     }
 }
 
-fn percent_decode(text: &str) -> String {
+pub(crate) fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -233,7 +233,7 @@ fn percent_decode(text: &str) -> String {
 }
 
 /// Paths compare without trailing separators; on Windows also up to case and slash direction.
-fn normalize(path: &str) -> String {
+pub(crate) fn normalize(path: &str) -> String {
     let trimmed = path.trim_end_matches(['/', '\\']);
     if cfg!(windows) { trimmed.replace('\\', "/").to_lowercase() } else { trimmed.to_owned() }
 }

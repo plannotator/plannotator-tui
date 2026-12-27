@@ -78,8 +78,8 @@ cannot declare keys; bind one in Herdr.
 Herdr starts the review pane in its own environment, not the agent's. So `herdr last` passes
 on the variables that move an agent's transcripts: `CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
 `COPILOT_HOME`, `FACTORY_CONFIG_DIR`, `PI_CODING_AGENT_DIR`, `PI_CODING_AGENT_SESSION_DIR`,
-`ANTIGRAVITY_CLI_HOME`, `ANTIGRAVITY_APP_DATA_DIR`, `HERMES_HOME` and `OPENCODE_DB`. On macOS
-and Linux it uses the values the agent started with, when the system shows them.
+`ANTIGRAVITY_CLI_HOME`, `ANTIGRAVITY_APP_DATA_DIR`, `GROK_HOME`, `DEVIN_SESSIONS_DIR`,
+`CHISEL_SESSION_DB`, `HERMES_HOME` and `OPENCODE_DB`. On macOS and Linux it uses the values the agent started with, when the system shows them.
 
 If you run several Claude Code profiles and the pane looks in the wrong one, list them:
 

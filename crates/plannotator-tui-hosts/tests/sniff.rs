@@ -34,6 +34,10 @@ fn each_fixture_format_is_recognised() {
         Some(Host::Droid),
         "droid logs: Claude's message shape keyed by id/parentId, read in file order"
     );
+    assert_eq!(
+        sniff(&head("grok/home/sessions/%2Fw%2Fproj/0a1b2c3d-0000-7000-8000-000000000001/updates.jsonl")),
+        Some(Host::Grok)
+    );
     let codex = std::fs::read_dir(fixtures().join("codex/sessions/2026/08/28"))
         .expect("codex day")
         .flatten()

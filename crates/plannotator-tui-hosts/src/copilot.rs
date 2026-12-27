@@ -154,7 +154,7 @@ fn lock_owners(sessions: &[Session]) -> HashMap<u32, PathBuf> {
 }
 
 /// `start_pid` and up to eight ancestors, stopping at pid 1 or a cycle.
-fn ancestor_chain(process_table: &[(u32, u32)], start_pid: u32) -> Vec<u32> {
+pub(crate) fn ancestor_chain(process_table: &[(u32, u32)], start_pid: u32) -> Vec<u32> {
     let mut chain = Vec::new();
     let mut pid = start_pid;
     while chain.len() < MAX_ANCESTOR_HOPS && pid > 1 && !chain.contains(&pid) {

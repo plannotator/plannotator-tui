@@ -101,6 +101,11 @@ answers:
     as the expanded text.
   - Antigravity: the `<USER_REQUEST>` element of a `USER_INPUT` step, without the
     `<ADDITIONAL_METADATA>` around it.
+  - Grok 1: a run of `user_message_chunk` updates, as typed (`displayText`) when Grok expanded
+    it. Prompts Grok sends itself (`syntheticPrompt`, `hideFromScrollback`, `hostTurn`) and
+    `!commands` are not prompts. Grok 2: a turn's user message, unless it is marked simulated
+    or system-written; `!commands` are turns of another kind.
+  - Devin: `user` messages with `metadata.is_user_input`; the rest is context Devin adds.
   - Copilot (`user.message` `content`, not `transformedContent`), Hermes (`user` rows) and
     OpenCode (`user` text parts that are not `synthetic` or `ignored`): as written.
 - Picker: each row is two lines when any reply has a prompt: the time and first line, then

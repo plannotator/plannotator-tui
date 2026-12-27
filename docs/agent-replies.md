@@ -38,6 +38,11 @@ the [feedback archive](data.md#feedback-archive).
 | OpenCode (1 and 2) | `opencode` |
 | Command Code | `cmd` |
 | Antigravity CLI | `agy` |
+| Grok Build (1 and 2) | `grok` |
+| Devin CLI | `devin` |
+
+Inside a shell Devin runs, name it yourself: `plannotator-tui last --host devin`. We found
+nothing there that lets `last` detect it.
 
 ## Flags
 
