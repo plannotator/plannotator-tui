@@ -38,6 +38,8 @@ the [feedback archive](data.md#feedback-archive).
 | OpenCode (1 and 2) | `opencode` |
 | Command Code | `cmd` |
 | Antigravity CLI | `agy` |
+| Grok Build (1 and 2) | `grok` |
+| Devin CLI | `devin` |
 
 ## Flags
 

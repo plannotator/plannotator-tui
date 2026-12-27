@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use plannotator_tui_hosts::{antigravity, commandcode, hermes, opencode};
+use plannotator_tui_hosts::{antigravity, commandcode, devin, grok, hermes, opencode};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Roots {
@@ -14,6 +14,9 @@ pub(super) struct Roots {
     pub(super) factory_config: PathBuf,
     /// Antigravity CLI's app data directory: `brain/`, `conversation_summaries.db`, `history.jsonl`.
     pub(super) antigravity_home: PathBuf,
+    /// Grok Build's home: `sessions/`, `agent-host/`, `active_sessions.json`.
+    pub(super) grok_home: PathBuf,
+    pub(super) devin_database: PathBuf,
     pi_session_dir: Option<PathBuf>,
     pi_agent_dir: Option<PathBuf>,
     hermes_home: PathBuf,
@@ -40,6 +43,12 @@ impl Roots {
             antigravity_home: path("ANTIGRAVITY_CLI_HOME")
                 .or_else(|| path("ANTIGRAVITY_APP_DATA_DIR"))
                 .unwrap_or_else(|| home.join(antigravity::DEFAULT_APP_DATA_DIR)),
+            grok_home: path("GROK_HOME").unwrap_or_else(|| home.join(grok::DEFAULT_HOME)),
+            devin_database: path("CHISEL_SESSION_DB").unwrap_or_else(|| {
+                path("DEVIN_SESSIONS_DIR")
+                    .map_or_else(|| devin_data_dir(&xdg_data_home, &env), |dir| dir.join("cli"))
+                    .join(devin::DB_FILE)
+            }),
             pi_session_dir: path("PI_CODING_AGENT_SESSION_DIR"),
             pi_agent_dir: path("PI_CODING_AGENT_DIR"),
             hermes_home,
@@ -105,6 +114,19 @@ impl Roots {
 }
 
 #[cfg(windows)]
+fn devin_data_dir(xdg_data_home: &std::path::Path, env: &impl Fn(&str) -> Option<OsString>) -> PathBuf {
+    env("APPDATA")
+        .filter(|value| !value.is_empty())
+        .map_or_else(|| xdg_data_home.to_path_buf(), PathBuf::from)
+        .join(devin::DATA_DIR)
+}
+
+#[cfg(not(windows))]
+fn devin_data_dir(xdg_data_home: &std::path::Path, _env: &impl Fn(&str) -> Option<OsString>) -> PathBuf {
+    xdg_data_home.join(devin::DATA_DIR)
+}
+
+#[cfg(windows)]
 fn default_hermes_home(home: &std::path::Path, env: &impl Fn(&str) -> Option<OsString>) -> PathBuf {
     env("LOCALAPPDATA")
         .filter(|value| !value.is_empty())
@@ -142,6 +164,9 @@ mod tests {
             ("ANTIGRAVITY_CLI_HOME", "root/agy".into()),
             ("PI_CODING_AGENT_SESSION_DIR", "root/pi sessions".into()),
             ("PI_CODING_AGENT_DIR", "root/pi agent ignored".into()),
+            ("GROK_HOME", "root/grok".into()),
+            ("CHISEL_SESSION_DB", "root/devin/custom.db".into()),
+            ("DEVIN_SESSIONS_DIR", "root/devin ignored".into()),
             ("HERMES_HOME", "root/hermes".into()),
             ("OPENCODE_DB", "root/opencode/custom.db".into()),
             ("XDG_DATA_HOME", "root/xdg ignored".into()),
@@ -154,9 +179,25 @@ mod tests {
         assert_eq!(roots.copilot_home, PathBuf::from("root/copilot"));
         assert_eq!(roots.factory_config, PathBuf::from("root/factory"));
         assert_eq!(roots.antigravity_home, PathBuf::from("root/agy"));
+        assert_eq!(roots.grok_home, PathBuf::from("root/grok"));
+        assert_eq!(roots.devin_database, PathBuf::from("root/devin/custom.db"));
         assert_eq!(roots.pi_sessions(".pi/agent"), PathBuf::from("root/pi sessions"));
         assert_eq!(roots.hermes_database(), PathBuf::from("root/hermes").join(hermes::DB_FILE));
         assert_eq!(roots.opencode_databases(), vec![PathBuf::from("root/opencode/custom.db")]);
+    }
+
+    #[test]
+    fn devins_database_is_under_its_sessions_dir_else_the_data_home() {
+        let database = |name: &'static str| {
+            Roots::from_lookup(PathBuf::from("home"), |key| {
+                (key == name).then(|| OsString::from("root/data"))
+            })
+            .devin_database
+        };
+        assert_eq!(database("DEVIN_SESSIONS_DIR"), PathBuf::from("root/data/cli/sessions.db"));
+        let data_home = if cfg!(windows) { "APPDATA" } else { "XDG_DATA_HOME" };
+        assert_eq!(database(data_home), PathBuf::from("root/data/devin/cli/sessions.db"));
+        assert_eq!(database("NONE"), PathBuf::from("home/.local/share/devin/cli/sessions.db"));
     }
 
     #[test]

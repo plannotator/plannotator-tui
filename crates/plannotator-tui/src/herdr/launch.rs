@@ -139,6 +139,8 @@ fn program_name(name: &str) -> &str {
 /// Agents whose transcripts the hosts crate can read, by process name.
 pub(crate) fn known_host(name: &str) -> Option<&'static str> {
     match program_name(name) {
+        name if is_grok(name) => Some("grok"),
+        "devin" | "devin-cli" => Some("devin"),
         "claude" => Some("claude"),
         "codex" => Some("codex"),
         "pi" => Some("pi"),
@@ -147,6 +149,15 @@ pub(crate) fn known_host(name: &str) -> Option<&'static str> {
         "agy" => Some("agy"),
         _ => None,
     }
+}
+
+/// Grok Build runs as `grok`. Its files are named after the platform (`grok-macos-aarch64`), and
+/// version 2's after the version too (`agent-host-2.0.25-macos-aarch64`).
+fn is_grok(name: &str) -> bool {
+    let platform = |rest: &str| ["macos-", "linux-", "windows-"].iter().any(|os| rest.starts_with(os));
+    matches!(name, "grok" | "gork" | "grok-build" | "agent-host")
+        || name.strip_prefix("grok-").is_some_and(platform)
+        || name.strip_prefix("agent-host-").is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
 }
 
 /// Resolve a `last` launch. An exact Herdr session needs no process metadata; otherwise the

@@ -10,7 +10,9 @@ pub mod claude;
 pub mod codex;
 pub mod commandcode;
 pub mod copilot;
+pub mod devin;
 pub mod droid;
+pub mod grok;
 pub mod hermes;
 pub mod omp;
 pub mod opencode;
@@ -44,6 +46,12 @@ pub enum Host {
     /// app data directory `~/.gemini/antigravity-cli` unless `ANTIGRAVITY_CLI_HOME` or `ANTIGRAVITY_APP_DATA_DIR` moves it;
     /// Herdr reports it as `agy` with the conversation id.
     Antigravity,
+    /// Grok Build: `~/.grok/sessions/<folder>/<id>/updates.jsonl` (1.x) or
+    /// `~/.grok/agent-host/sessions/<id>/session.sqlite` (2.x), `$GROK_HOME` moving both.
+    Grok,
+    /// Devin CLI: conversations in `SQLite` (`<xdg data>/devin/cli/sessions.db`), addressed by
+    /// session id or found by the directory Devin was started in.
+    Devin,
 }
 
 impl Host {
@@ -60,11 +68,13 @@ impl Host {
             Self::OpenCode => "opencode",
             Self::CommandCode => "cmd",
             Self::Antigravity => "agy",
+            Self::Grok => "grok",
+            Self::Devin => "devin",
         }
     }
 
     /// Every host with a transcript reader, for messages that list them.
-    pub const ALL: [Host; 10] = [
+    pub const ALL: [Host; 12] = [
         Host::ClaudeCode,
         Host::Codex,
         Host::Pi,
@@ -75,6 +85,8 @@ impl Host {
         Host::OpenCode,
         Host::CommandCode,
         Host::Antigravity,
+        Host::Grok,
+        Host::Devin,
     ];
 }
 
@@ -94,6 +106,10 @@ pub fn sniff(head: &str) -> Option<Host> {
     // Antigravity: numbered steps, prompts and replies typed in capitals.
     if any(r#""step_index""#) && (any(r#""type":"USER_INPUT""#) || any(r#""type":"PLANNER_RESPONSE""#)) {
         return Some(Host::Antigravity);
+    }
+    // Grok 1: every line is an update that names its kind.
+    if any(r#""sessionUpdate""#) {
+        return Some(Host::Grok);
     }
     if any(r#""type":"response_item""#) || any(r#""type":"event_msg""#) || any(r#""type":"session_meta""#) {
         return Some(Host::Codex);
@@ -259,8 +275,8 @@ impl From<std::io::Error> for HostError {
 /// The host-assigned session id a transcript's name carries, when the host's naming
 /// scheme makes it unambiguous: Claude Code, Droid and Command Code file a session as
 /// `<uuid>.jsonl`, a Codex rollout ends in its thread uuid, a Copilot session is a directory
-/// named by its uuid, and an Antigravity transcript sits under `brain/<uuid>/`. Anything that
-/// is not uuid-shaped yields `None`: an arbitrary path handed in with `--session` must never
+/// named by its uuid, an Antigravity transcript sits under `brain/<uuid>/`, and a Grok one in a
+/// directory named by its uuid. Anything that is not uuid-shaped yields `None`: an arbitrary path handed in with `--session` must never
 /// be mistaken for an id, and a path is never one.
 pub fn session_id_of(host: Host, transcript: &Path) -> Option<String> {
     let candidate = match host {
@@ -268,7 +284,8 @@ pub fn session_id_of(host: Host, transcript: &Path) -> Option<String> {
         Host::Codex => codex::thread_of(transcript)?,
         Host::Copilot => transcript.file_name()?.to_str()?.to_owned(),
         Host::Antigravity => antigravity::conversation_of(transcript)?,
-        Host::Pi | Host::Omp | Host::Hermes | Host::OpenCode => return None,
+        Host::Grok => grok::session_of(transcript)?,
+        Host::Pi | Host::Omp | Host::Hermes | Host::OpenCode | Host::Devin => return None,
     };
     is_uuid(&candidate).then_some(candidate)
 }
@@ -302,6 +319,8 @@ pub fn detect_host(env: impl Fn(&str) -> Option<String>) -> Result<Host, HostErr
             "opencode" | "open-code" | "open_code" => return Ok(Host::OpenCode),
             "cmd" | "command-code" | "command_code" | "commandcode" => return Ok(Host::CommandCode),
             "agy" | "antigravity" | "antigravity-cli" | "antigravity_cli" => return Ok(Host::Antigravity),
+            "grok" | "grok-build" | "grok_build" => return Ok(Host::Grok),
+            "devin" | "devin-cli" | "devin_cli" => return Ok(Host::Devin),
             _ => {}
         }
     }
@@ -314,6 +333,10 @@ pub fn detect_host(env: impl Fn(&str) -> Option<String>) -> Result<Host, HostErr
     // Antigravity CLI exports both into the shells it runs, the id naming the conversation.
     if set(antigravity::AGENT_ENV) || set(antigravity::CONVERSATION_ENV) {
         return Ok(Host::Antigravity);
+    }
+    // Grok exports both into the shells it runs, the id naming the session.
+    if set(grok::SESSION_ENV) || env(grok::AGENT_ENV).is_some_and(|value| value.trim() == "1") {
+        return Ok(Host::Grok);
     }
     let ai_agent = env("AI_AGENT").map(|v| v.trim().to_ascii_lowercase());
     // Oh My Pi exports `OMPCODE=1` (and `CLAUDECODE=1`) into the shells it spawns and no
@@ -355,6 +378,8 @@ mod tests {
         assert_eq!(session_id_of(Host::Codex, &codex).as_deref(), Some(ID));
         let copilot = Path::new("/h/.copilot/session-state").join(ID);
         assert_eq!(session_id_of(Host::Copilot, &copilot).as_deref(), Some(ID));
+        let grok = Path::new("/h/.grok/agent-host/sessions").join(ID).join("session.sqlite");
+        assert_eq!(session_id_of(Host::Grok, &grok).as_deref(), Some(ID));
     }
 
     #[test]
@@ -368,6 +393,7 @@ mod tests {
         let pi = Path::new("/h/.pi/agent/sessions/x").join(format!("{ID}.jsonl"));
         assert_eq!(session_id_of(Host::Pi, &pi), None, "pi names sessions by pattern, not by id alone");
         assert_eq!(session_id_of(Host::OpenCode, Path::new("/h/opencode.db")), None);
+        assert_eq!(session_id_of(Host::Devin, Path::new("/h/sessions.db")), None);
     }
 
     #[test]

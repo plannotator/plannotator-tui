@@ -334,6 +334,18 @@ mod tests {
         assert!(args.ends_with(&["last", "--pid", "42", "--host", "omp"].map(str::to_owned)), "{args:?}");
     }
 
+    /// As Rex would report them: a program started through a link, under its file's own name.
+    #[test]
+    fn grok_and_devin_are_recognised_by_the_name_they_were_started_with_or_their_files() {
+        for (process, host) in [
+            (r#"{"foreground":{"pid":42,"name":"agent-host-2.0.25-macos-aarch64","argv0":"grok"}}"#, "grok"),
+            (r#"{"foreground":{"pid":42,"path":"/Users/me/.grok/downloads/grok-macos-aarch64"}}"#, "grok"),
+            (r#"{"foreground":{"pid":42,"name":"devin","argv0":"devin"}}"#, "devin"),
+        ] {
+            assert_eq!(parse(process).host, Some(host), "{process}");
+        }
+    }
+
     #[test]
     fn last_reads_the_agents_pid_and_sends_back_to_its_block() {
         let args = argv(

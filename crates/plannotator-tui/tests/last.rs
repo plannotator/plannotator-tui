@@ -826,6 +826,103 @@ fn inside_an_agy_shell_the_exported_conversation_id_is_read() {
     std::fs::remove_dir_all(&app).expect("cleanup");
 }
 
+/// Grok by the id Herdr reports, by the process that registered the session, and from inside a
+/// shell of its own; then a registered session with nothing written yet.
+#[test]
+fn grok_reads_the_session_named_by_id_process_or_shell() {
+    let id = "0a1b2c3d-0000-7000-8000-000000000001";
+    let home = temp_dir("grok");
+    let session = home.join("sessions/%2Fw%2Fproj").join(id);
+    std::fs::create_dir_all(&session).expect("session");
+    for file in ["updates.jsonl", "summary.json"] {
+        let fixture = fixtures().join("grok/home/sessions/%2Fw%2Fproj").join(id).join(file);
+        std::fs::copy(fixture, session.join(file)).expect("copy");
+    }
+    std::fs::write(
+        home.join("active_sessions.json"),
+        format!(
+            r#"[{{"session_id":"{id}","pid":999999991}},{{"session_id":"not-written","pid":999999992}}]"#
+        ),
+    )
+    .expect("active");
+    let run = |args: &[&str], shell: Option<&str>| {
+        let mut command = bin();
+        for name in ["PLANNOTATOR_TUI_HOST", "CODEX_THREAD_ID", "COPILOT_CLI", "GROK_SESSION_ID"] {
+            command.env_remove(name);
+        }
+        for name in ["ANTIGRAVITY_AGENT", "ANTIGRAVITY_CONVERSATION_ID"] {
+            command.env_remove(name);
+        }
+        if let Some(id) = shell {
+            command.env("GROK_SESSION_ID", id);
+        }
+        let output = command
+            .env("GROK_HOME", &home)
+            .env("PLANNOTATOR_TUI_CWD", "/w/unrelated")
+            .arg("last")
+            .args(args)
+            .arg("--print")
+            .output()
+            .expect("runs");
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim_end().to_owned();
+        (text(&output.stdout), text(&output.stderr))
+    };
+    let newest = ("The background task finished.".to_owned(), String::new());
+    assert_eq!(run(&["--host", "grok", "--session-id", id], None), newest);
+    assert_eq!(run(&["--host", "grok", "--pid", "999999991"], None), newest);
+    assert_eq!(run(&[], Some(id)), newest, "no host named: the shell's own variable says Grok");
+    let (reply, error) = run(&["--host", "grok", "--pid", "999999992"], None);
+    assert_eq!(reply, "", "another session's reply is not offered");
+    assert!(error.contains("not-written") && error.contains("does not exist yet"), "{error}");
+    let (reply, error) = run(&[], Some("missing"));
+    assert_eq!(reply, "");
+    assert!(error.contains("no Grok session missing"), "{error}");
+    std::fs::remove_dir_all(&home).expect("cleanup");
+}
+
+#[test]
+fn devin_reads_the_session_named_by_id_or_the_newest_one_in_the_cwd() {
+    let dir = temp_dir("devin");
+    std::fs::create_dir_all(dir.join("cli")).expect("cli");
+    let db = rusqlite::Connection::open(dir.join("cli/sessions.db")).expect("db");
+    db.execute_batch(
+        r#"CREATE TABLE sessions (id TEXT PRIMARY KEY, working_directory TEXT NOT NULL, created_at INTEGER NOT NULL,
+             last_activity_at INTEGER NOT NULL, main_chain_id INTEGER, hidden INTEGER NOT NULL DEFAULT 0);
+         CREATE TABLE message_nodes (row_id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, node_id INTEGER NOT NULL,
+             parent_node_id INTEGER, chat_message TEXT NOT NULL, metadata TEXT, UNIQUE(session_id, node_id));
+         INSERT INTO sessions VALUES ('old-owl', '/w/proj', 1, 1, 1, 0), ('new-newt', '/w/proj', 2, 2, 1, 0),
+             ('quiet-quail', '/w/proj', 3, 3, 1, 0);
+         INSERT INTO message_nodes VALUES
+             (1, 'old-owl', 1, NULL, '{"role":"assistant","content":"the older session"}', NULL),
+             (2, 'new-newt', 1, NULL, '{"role":"assistant","content":"the newer session"}', NULL),
+             (3, 'quiet-quail', 1, NULL, '{"role":"user","content":"q","metadata":{"is_user_input":true}}', NULL);"#,
+    )
+    .expect("rows");
+    drop(db);
+    let run = |args: &[&str]| {
+        let output = bin()
+            .env_remove("CHISEL_SESSION_DB")
+            .env("DEVIN_SESSIONS_DIR", &dir)
+            .env("PLANNOTATOR_TUI_CWD", "/w/proj")
+            .args(["last", "--host", "devin"])
+            .args(args)
+            .arg("--print")
+            .output()
+            .expect("runs");
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim_end().to_owned();
+        (text(&output.stdout), text(&output.stderr))
+    };
+    assert_eq!(run(&["--session-id", "old-owl"]), ("the older session".to_owned(), String::new()));
+    assert_eq!(run(&[]), ("the newer session".to_owned(), String::new()));
+    let (reply, error) = run(&["--session-id", "quiet-quail"]);
+    assert_eq!(reply, "", "a session with no reply yet never shows another's");
+    assert!(error.contains("no assistant messages yet"), "{error}");
+    let (reply, error) = run(&["--session-id", "missing-moth"]);
+    assert_eq!(reply, "");
+    assert!(error.contains("no Devin session missing-moth"), "{error}");
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+}
+
 #[test]
 fn hermes_reads_the_session_named_by_id_from_hermes_home() {
     let home = std::env::temp_dir().join(format!("plannotator-tui-hermes-home-{}", std::process::id()));

@@ -53,6 +53,11 @@ impl fmt::Display for NoReplyYet {
 impl std::error::Error for NoReplyYet {}
 
 impl NoReplyYet {
+    /// A known session whose transcript is not there yet.
+    pub(super) fn unwritten(host: Host, transcript: &Path) -> Self {
+        Self { host, transcript: transcript.to_path_buf(), written: false }
+    }
+
     /// The page's status line: what is missing first, so a long path cuts the path and not
     /// the reason, and the home folder as `~`.
     pub(crate) fn status(&self) -> String {
@@ -75,14 +80,14 @@ pub(crate) fn locate(options: &LastOptions) -> Result<Located> {
     let session = options.session.as_deref().map(expand_home);
     // A transcript named for a named host that is not there yet is a session that has not
     // written anything. Without a host name nothing says whose session it would be, and
-    // Hermes and OpenCode name a database every session shares, so those stay errors.
+    // Hermes, OpenCode and Devin name a database every session shares, so those stay errors.
     if let Some(path) = &session
         && host_named(options)
         && matches!(path.try_exists(), Ok(false))
         && let Ok(host) = host_for(options)
-        && !matches!(host, Host::Hermes | Host::OpenCode)
+        && !matches!(host, Host::Hermes | Host::OpenCode | Host::Devin)
     {
-        return Err(NoReplyYet { host, transcript: path.clone(), written: false }.into());
+        return Err(NoReplyYet::unwritten(host, path).into());
     }
     let host = match &session {
         // A path without a host name: Herdr hands us the exact transcript for agents it
@@ -138,7 +143,7 @@ fn guessed_in_listed_profile(
 
 /// The id to record for a transcript. A transcript whose name carries its own id is the
 /// authority, so an id supplied next to a path cannot label the file as another session.
-/// Only hosts without such names (pi, omp, Hermes, `OpenCode`) take the supplied id, and only
+/// Only hosts without such names (pi, omp, Hermes, `OpenCode`, Devin) take the supplied id, and only
 /// when it is shaped like one; anything else is left unknown rather than recorded wrong.
 fn session_id_for(host: Host, transcript: &Path, supplied: Option<&str>) -> Option<String> {
     plannotator_tui_hosts::session_id_of(host, transcript).or_else(|| {

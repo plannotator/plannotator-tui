@@ -94,6 +94,32 @@ fn antigravitys_shell_markers_select_it_ahead_of_markers_that_leak_into_every_sh
 }
 
 #[test]
+fn grok_and_devin_are_selected_by_herdrs_label_or_their_names() {
+    for (names, host) in [
+        (["grok", "Grok-Build", "grok_build"], Host::Grok),
+        (["devin", "Devin-CLI", "devin_cli"], Host::Devin),
+    ] {
+        for name in names {
+            assert_eq!(detect_host(env(&[("PLANNOTATOR_TUI_HOST", name)])).expect("host"), host);
+        }
+    }
+}
+
+/// Grok exports `GROK_AGENT=1` and the session id into the shells it runs. People set
+/// `GROK_AGENT` themselves to choose an agent by name.
+#[test]
+fn groks_shell_markers_select_it_and_an_agent_chosen_by_name_does_not() {
+    let id = "01a2b836-b091-77d2-9c65-2b2b94c1384e";
+    assert_eq!(detect_host(env(&[("GROK_SESSION_ID", id)])).expect("host"), Host::Grok);
+    assert_eq!(detect_host(env(&[("GROK_AGENT", "1"), ("OMPCODE", "1")])).expect("host"), Host::Grok);
+    assert_eq!(detect_host(env(&[("GROK_AGENT", "reviewer")])).expect("host"), Host::ClaudeCode);
+    assert_eq!(
+        detect_host(env(&[("GROK_SESSION_ID", id), ("CODEX_THREAD_ID", "t")])).expect("host"),
+        Host::Codex
+    );
+}
+
+#[test]
 fn the_copilot_marker_selects_copilot_and_droid_needs_the_override() {
     assert_eq!(detect_host(env(&[("COPILOT_CLI", "1")])).expect("host"), Host::Copilot);
     assert_eq!(
@@ -116,5 +142,7 @@ fn labels_are_the_short_names_herdr_uses() {
     assert_eq!(Host::OpenCode.label(), "opencode");
     assert_eq!(Host::CommandCode.label(), "cmd");
     assert_eq!(Host::Antigravity.label(), "agy");
-    assert_eq!(Host::ALL.len(), 10);
+    assert_eq!(Host::Grok.label(), "grok");
+    assert_eq!(Host::Devin.label(), "devin");
+    assert_eq!(Host::ALL.len(), 12);
 }

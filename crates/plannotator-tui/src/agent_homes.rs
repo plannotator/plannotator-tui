@@ -5,7 +5,7 @@
 
 /// Every variable `last` reads to find an agent's transcripts (`last/roots.rs`). `XDG_DATA_HOME`
 /// is left out: it also moves this program's own data.
-pub(crate) const VARS: [&str; 10] = [
+pub(crate) const VARS: [&str; 13] = [
     "CLAUDE_CONFIG_DIR",
     "CODEX_HOME",
     "COPILOT_HOME",
@@ -14,6 +14,9 @@ pub(crate) const VARS: [&str; 10] = [
     "PI_CODING_AGENT_SESSION_DIR",
     "ANTIGRAVITY_CLI_HOME",
     "ANTIGRAVITY_APP_DATA_DIR",
+    "GROK_HOME",
+    "DEVIN_SESSIONS_DIR",
+    "CHISEL_SESSION_DB",
     "HERMES_HOME",
     "OPENCODE_DB",
 ];

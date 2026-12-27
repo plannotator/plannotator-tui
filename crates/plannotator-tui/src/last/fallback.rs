@@ -4,7 +4,7 @@ use anyhow::{Context, Result, bail};
 #[cfg(unix)]
 use plannotator_tui_hosts::copilot;
 use plannotator_tui_hosts::{
-    Host, Match, Message, antigravity, claude, commandcode, droid, omp, opencode, pi,
+    Host, Match, Message, antigravity, claude, commandcode, devin, droid, grok, omp, opencode, pi,
 };
 use std::path::{Path, PathBuf};
 
@@ -110,6 +110,27 @@ pub(super) fn read(
             let path = find_omp_transcript(cwd, roots)?;
             let messages = readers::omp_messages(&path, pick)?;
             Ok((path, messages, Discovery::Folder))
+        }
+        Host::Grok => {
+            // Inside a Grok shell its exported session id is exact; a pane's process, when the
+            // launcher names one, registered its own.
+            let session = std::env::var(grok::SESSION_ENV).ok().filter(|id| !id.trim().is_empty());
+            if let (None, Some(id)) = (options.pid, session) {
+                let session = exact::resolve(host, &id, cwd, roots)?;
+                let (path, messages) = readers::exact(host, &id, session, None, pick)?;
+                return Ok((path, messages, Discovery::Exact));
+            }
+            let (start_pid, table) = process_context(options.pid);
+            let (path, rung) = grok::find_session(&roots.grok_home, cwd, &table, start_pid)?;
+            let messages = readers::grok_messages(&path, pick)?;
+            Ok((path, messages, discovery_of(rung)))
+        }
+        Host::Devin => {
+            let database = roots.devin_database.clone();
+            let (start_pid, table) = process_context(options.pid);
+            let id = devin::find_session(&database, cwd, &table, start_pid)?;
+            let messages = devin::messages_for_session(&database, &id, pick)?;
+            Ok((database, messages, Discovery::Folder))
         }
         Host::Hermes => bail!("hermes needs a session id (Herdr provides it; or pass --session-id)"),
         Host::OpenCode => opencode_for_cwd(cwd, roots, pick),

@@ -4,7 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
-use plannotator_tui_hosts::{HostError, claude, codex, copilot, droid, hermes, omp, opencode, pi};
+use plannotator_tui_hosts::{
+    HostError, claude, codex, copilot, devin, droid, grok, hermes, omp, opencode, pi,
+};
 use rusqlite::{Connection, params};
 
 const ID: &str = "11111111-1111-4111-8111-111111111111";
@@ -225,5 +227,7 @@ fn malformed_ids_are_rejected_before_any_store_access() {
         assert_invalid(&omp::find_transcript_by_id(missing, missing, missing, missing, id));
         assert_invalid(&hermes::messages_for_session(missing, id, 1));
         assert_invalid(&opencode::schema_of(missing, id));
+        assert_invalid(&devin::messages_for_session(missing, id, 1));
+        assert_invalid(&grok::find_session_by_id(missing, id));
     }
 }

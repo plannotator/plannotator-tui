@@ -69,7 +69,7 @@ pub(crate) const USAGE: &str = "usage:
                             [--placement P] [--gate]
   plannotator-tui hc pane (open <path> [--gate [--result-file <path>]] | last <last args>
                            | review <scope> <repo> [--gate])
-  plannotator-tui last [--host claude|codex|pi|omp|copilot|droid|hermes|opencode|cmd|agy] [--pid N] [--session <transcript>]
+  plannotator-tui last [--host claude|codex|pi|omp|copilot|droid|hermes|opencode|cmd|agy|grok|devin] [--pid N] [--session <transcript>]
                        [--session-id <id>] [--stdin] [--print] [--pick N] [--newest]";
 
 /// Width the document gets when nothing else is known: the gutter subtracted, and the rail
