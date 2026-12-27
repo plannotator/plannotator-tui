@@ -111,13 +111,14 @@ impl Conversation {
         }
         let continues = continues && self.open == Open::Prompt { index, shown };
         self.open = Open::Prompt { index, shown };
+        // Messages typed while Grok works are each written whole, right after one another. An
+        // image that came with one follows it without a `displayText`.
+        let typed = update.pointer("/content/_meta/displayText");
+        let continues = continues && !(typed.is_some() && flag(update, "interjection"));
         if shown {
             // What was typed, when Grok expanded it (a skill, an interjection's frame).
-            let text = update
-                .pointer("/content/_meta/displayText")
-                .or_else(|| update.pointer("/content/text"))
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+            let text =
+                typed.or_else(|| update.pointer("/content/text")).and_then(Value::as_str).unwrap_or_default();
             self.append(continues, line_number, line, Role::Human, &without_inherited_context(text));
         }
     }

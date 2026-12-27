@@ -235,7 +235,7 @@ fn windows_process_names_match_without_their_directory_or_exe_suffix() {
         assert_eq!(agent_pid(&info), Some((91279, host.into())), "{name}");
     }
     // Names other programs use too, or that only begin like Grok's.
-    for name in ["agent", "agent-hosting", "grok-exporter", "devinci"] {
+    for name in ["agent", "agent-host", "agent-hosting", "gork", "grok-exporter", "devinci"] {
         let info = PROCESS_INFO.replace(r#""name":"claude""#, &format!(r#""name":"{name}""#));
         assert_eq!(agent_pid(&info), Some((91279, name.into())), "{name} is not a known agent");
     }

@@ -196,9 +196,27 @@ fn a_compacted_session_keeps_its_older_replies_once_and_hides_the_summary() {
         // The new chain starts with a copy of the last reply.
         .node("packed-lynx", 7, Some(6), &reply("m4", "reply two"))
         .node("packed-lynx", 8, Some(7), &reply("m8", "reply three"));
-    let read = store.read("packed-lynx", 25);
-    let texts: Vec<&str> = read.iter().map(|(reply, _)| reply.as_str()).collect();
-    assert_eq!(texts, ["reply three", "reply two", "reply one"]);
+    assert_eq!(
+        store.read("packed-lynx", 25),
+        pairs(&[("reply three", "two"), ("reply two", "two"), ("reply one", "one")])
+    );
+}
+
+#[test]
+fn a_prompt_copied_by_a_compaction_without_its_reply_still_goes_with_that_reply() {
+    let store = Store::new("copied prompt");
+    store
+        .session("split-swan", "/w/proj", Some(7), 1)
+        .node("split-swan", 1, None, &prompt("m1", "one"))
+        .node("split-swan", 2, Some(1), &reply("m2", "reply one"))
+        .node("split-swan", 3, Some(2), &prompt("m3", "two"))
+        .node("split-swan", 4, Some(3), &reply("m4", "reply two"))
+        .node_with("split-swan", 5, None, &message("m5", "system", "SUMMARY"), Some(4))
+        .node("split-swan", 6, Some(5), &prompt("m3", "two"))
+        .node("split-swan", 7, Some(6), &reply("m7", "reply two, continued"));
+    let expected = pairs(&[("reply two, continued", "two"), ("reply two", "two"), ("reply one", "one")]);
+    assert_eq!(store.read("split-swan", 25), expected);
+    assert_eq!(store.read("split-swan", 2), expected.get(..2).expect("two"));
 }
 
 #[test]

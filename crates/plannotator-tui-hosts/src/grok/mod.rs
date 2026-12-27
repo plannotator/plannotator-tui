@@ -34,6 +34,17 @@ const UPDATES_FILE: &str = "updates.jsonl";
 const STORE_FILE: &str = "session.sqlite";
 const ACTIVE_FILE: &str = "active_sessions.json";
 
+/// Whether a program of this name, without directory or `.exe`, is Grok Build. It runs as `grok`,
+/// or `grok-build` in Herdr's list of agents. Its files are named after the platform
+/// (`grok-macos-aarch64`), and version 2's after the version too
+/// (`agent-host-2.0.25-macos-aarch64`). A bare `agent-host` could be anyone's.
+pub fn is_program(name: &str) -> bool {
+    let platform = |rest: &str| ["macos-", "linux-", "windows-"].iter().any(|os| rest.starts_with(os));
+    matches!(name, "grok" | "grok-build")
+        || name.strip_prefix("grok-").is_some_and(platform)
+        || name.strip_prefix("agent-host-").is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+}
+
 /// The Grok 1 sessions, one directory per cwd.
 pub fn updates_root(home: &Path) -> PathBuf {
     home.join("sessions")
@@ -61,7 +72,8 @@ pub fn session_of(path: &Path) -> Option<String> {
 }
 
 /// The transcript of session `id`, in whichever store holds it. A session in both was imported
-/// into Grok 2, which has all of it, unless Grok 1 went on with it later.
+/// into Grok 2, which has all of it, unless Grok 1 went on with it later. For one that is open
+/// and has written nothing, where its transcript will be.
 pub fn find_session_by_id(home: &Path, id: &str) -> Result<Option<PathBuf>, HostError> {
     let id = crate::validate_session_id(id)?;
     let store = Some(store_root(home).join(id).join(STORE_FILE)).filter(|path| path.is_file());
@@ -75,14 +87,19 @@ pub fn find_session_by_id(home: &Path, id: &str) -> Result<Option<PathBuf>, Host
             let continued = updates::last_write_ms(&updates) > store_updated_ms(&store);
             Some(if continued { updates } else { store })
         }
-        (store, updates) => store.or(updates),
+        (store, updates) => store.or(updates).or_else(|| {
+            let open = active_sessions(home).iter().any(|(_, open)| open == id);
+            open.then(|| unwritten(home, id))
+        }),
     })
 }
 
 /// The session of the agent at `start_pid` (or one of its ancestors), when it registered
-/// exactly one: [`Match::Session`]. A process that registered several (it keeps the old one
-/// after `/new`) is showing one of them, so the newest of those with a reply is a guess; with
-/// none registered, so is the newest session started in `cwd` that has a reply.
+/// exactly one: [`Match::Session`]. A crash leaves the registration behind and its pid can be
+/// reused, so one counts only while `is_grok(pid)` confirms the process. A process that
+/// registered several (it keeps the old one after `/new`) is showing one of them, so the newest
+/// of those with a reply is a guess; with none registered, so is the newest session started in
+/// `cwd` that has a reply.
 ///
 /// The transcript of a registered session may not exist yet.
 pub fn find_session(
@@ -90,10 +107,12 @@ pub fn find_session(
     cwd: &Path,
     process_table: &[(u32, u32)],
     start_pid: u32,
+    is_grok: impl Fn(u32) -> bool,
 ) -> Result<(PathBuf, Match), HostError> {
-    let registered = registered_sessions(home, &ancestor_chain(process_table, start_pid));
-    if let [id] = registered.as_slice() {
-        let path = find_session_by_id(home, id)?.unwrap_or_else(|| unwritten(home, id));
+    let registered = registered_sessions(home, &ancestor_chain(process_table, start_pid), is_grok);
+    if let [id] = registered.as_slice()
+        && let Some(path) = find_session_by_id(home, id)?
+    {
         return Ok((path, Match::Session));
     }
     let mut candidates = Vec::new();
@@ -131,22 +150,29 @@ fn unwritten(home: &Path, id: &str) -> PathBuf {
     }
 }
 
-/// The ids `active_sessions.json` lists for the first of `pids` it knows.
-fn registered_sessions(home: &Path, pids: &[u32]) -> Vec<String> {
+/// The sessions the first of `pids` that is a registered Grok has open.
+fn registered_sessions(home: &Path, pids: &[u32], is_grok: impl Fn(u32) -> bool) -> Vec<String> {
+    let sessions = active_sessions(home);
+    let registered = |pid: &u32| sessions.iter().any(|(owner, _)| owner == pid);
+    let Some(pid) = pids.iter().find(|pid| registered(pid) && is_grok(**pid)) else { return Vec::new() };
+    sessions.iter().filter(|(owner, _)| owner == pid).map(|(_, id)| id.clone()).collect()
+}
+
+/// `active_sessions.json`: process and session ids. An id becomes part of a path that is shown,
+/// so one with control characters is dropped.
+fn active_sessions(home: &Path) -> Vec<(u32, String)> {
     let entries: Vec<Value> = std::fs::read_to_string(home.join(ACTIVE_FILE))
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default();
-    let of = |pid: u32| {
-        entries
-            .iter()
-            .filter(|entry| entry.get("pid").and_then(Value::as_u64) == Some(u64::from(pid)))
-            .filter_map(|entry| entry.get("session_id")?.as_str())
-            .filter(|id| crate::validate_session_id(id).is_ok())
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
-    };
-    pids.iter().map(|pid| of(*pid)).find(|ids| !ids.is_empty()).unwrap_or_default()
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let pid = u32::try_from(entry.get("pid")?.as_u64()?).ok()?;
+            let id = crate::validate_session_id(entry.get("session_id")?.as_str()?).ok()?;
+            (!id.contains(char::is_control)).then(|| (pid, id.to_owned()))
+        })
+        .collect()
 }
 
 /// The visible top-level sessions started in `cwd`, with when each was last written.

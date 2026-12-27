@@ -84,7 +84,7 @@ fn an_imported_session_is_read_from_the_store_unless_grok_1_went_on_with_it() {
     write_updates(&home, "%2Fw%2Fproj", ONE, &serde_json::json!({}), "stale", 4_000);
     assert_eq!(grok::find_session_by_id(&home, ONE).expect("lookup"), Some(store.clone()));
     assert_eq!(
-        grok::find_session(&home, Path::new("/w/proj"), &[], 7).expect("found"),
+        grok::find_session(&home, Path::new("/w/proj"), &[], 7, |_| true).expect("found"),
         (store, Match::Cwd),
         "a guess reads the same file"
     );
@@ -102,7 +102,8 @@ fn a_registered_process_reads_its_own_session_and_not_a_newer_one_in_the_folder(
     let one = Session::new(ONE, "/w/proj").updated(1).turn(turn()).write(&home);
     let two = Session::new(TWO, "/w/proj").updated(2).turn(turn()).write(&home);
     register(&home, &[(ONE, 100), (TWO, 200)]);
-    let find = |table: &[(u32, u32)], pid| grok::find_session(&home, cwd, table, pid).expect("found");
+    let find =
+        |table: &[(u32, u32)], pid| grok::find_session(&home, cwd, table, pid, |_| true).expect("found");
     assert_eq!(find(&[], 100), (one.clone(), Match::Session));
     assert_eq!(find(&[(120, 110), (110, 100)], 120), (one, Match::Session), "a shell of that agent");
     assert_eq!(find(&[], 300), (two.clone(), Match::Cwd), "an unknown process gets a guess");
@@ -113,12 +114,53 @@ fn a_registered_process_reads_its_own_session_and_not_a_newer_one_in_the_folder(
     std::fs::remove_dir_all(home).expect("cleanup");
 }
 
+/// A crash leaves the registration; the pid then belongs to some other program.
+#[test]
+fn a_registration_counts_only_while_its_process_is_grok() {
+    let home = temp_home("reused pid");
+    let turn = || Turn::asked("q").step(Step::Reply("a"));
+    let one = Session::new(ONE, "/w/elsewhere").turn(turn()).write(&home);
+    let two = Session::new(TWO, "/w/proj").turn(turn()).write(&home);
+    register(&home, &[(ONE, 100), (OLD, 110)]);
+    let table = [(120, 110), (110, 100)];
+    let find = |cwd: &str, grok: &[u32]| {
+        grok::find_session(&home, Path::new(cwd), &table, 120, |pid| grok.contains(&pid))
+    };
+    assert_eq!(find("/w/proj", &[]).expect("found"), (two, Match::Cwd), "the folder's own session");
+    assert!(find("/w/none", &[]).is_err(), "never the stale registration's session");
+    assert_eq!(find("/w/proj", &[100]).expect("found"), (one, Match::Session), "the walk goes on past 110");
+    std::fs::remove_dir_all(home).expect("cleanup");
+}
+
+#[test]
+fn an_open_session_is_found_by_id_before_it_has_written_anything() {
+    let home = temp_home("open");
+    register(&home, &[(ONE, 100), ("bad\u{1b}[31m", 100)]);
+    let find = |id| grok::find_session_by_id(&home, id).expect("lookup");
+    assert_eq!(find(ONE), Some(home.join("sessions").join(ONE).join("updates.jsonl")));
+    std::fs::create_dir_all(home.join("agent-host/sessions")).expect("grok 2");
+    assert_eq!(find(ONE), Some(home.join("agent-host/sessions").join(ONE).join("session.sqlite")));
+    assert_eq!(find(TWO), None, "not open and not written: a mistyped id");
+    assert_eq!(find("bad\u{1b}[31m"), None, "an id that would reach the terminal as an escape");
+    std::fs::remove_dir_all(home).expect("cleanup");
+}
+
+#[test]
+fn grok_is_known_by_the_names_of_its_program_and_files() {
+    for name in ["grok", "grok-build", "grok-linux-x86_64", "agent-host-2.0.25-macos-aarch64"] {
+        assert!(grok::is_program(name), "{name}");
+    }
+    for name in ["agent", "agent-host", "agent-host-tools", "gork", "grok-exporter", "zsh", ""] {
+        assert!(!grok::is_program(name), "{name}");
+    }
+}
+
 #[test]
 fn a_registered_session_with_nothing_written_is_still_that_session() {
     let home = temp_home("unwritten");
     Session::new(TWO, "/w/proj").turn(Turn::asked("q").step(Step::Reply("other"))).write(&home);
     register(&home, &[(ONE, 100)]);
-    let (path, rung) = grok::find_session(&home, Path::new("/w/proj"), &[], 100).expect("found");
+    let (path, rung) = grok::find_session(&home, Path::new("/w/proj"), &[], 100, |_| true).expect("found");
     assert_eq!((grok::session_of(&path).as_deref(), rung), (Some(ONE), Match::Session));
     assert!(!path.exists(), "no reply of the other session is offered: {}", path.display());
     std::fs::remove_dir_all(home).expect("cleanup");
@@ -135,7 +177,7 @@ fn a_guess_is_the_newest_session_of_the_folder_with_a_reply_and_never_a_subagent
     Session::new(&id(4), "/w/other").updated(40).turn(turn()).write(&home);
     Session::new(&id(5), "/w/proj").updated(50).turn(turn().id("subagent-task-call_9")).write(&home);
     Session::new(&id(6), "/w/proj").updated(60).turn(turn()).write(&home);
-    let find = |cwd: &str| grok::find_session(&home, Path::new(cwd), &[], 1);
+    let find = |cwd: &str| grok::find_session(&home, Path::new(cwd), &[], 1, |_| true);
     assert_eq!(
         find("/w/proj").expect("found").0.parent().and_then(Path::file_name).expect("id"),
         id(6).as_str()
@@ -156,7 +198,7 @@ fn a_grok_1_guess_skips_subagents_and_reads_the_folder_of_a_long_path() {
     write_updates(&home, "long-0123456789abcdef", OLD, &serde_json::json!({}), "LONG", 1);
     std::fs::write(home.join("sessions/long-0123456789abcdef/.cwd"), "/w/long\n").expect("cwd");
     for (cwd, reply) in [("/w/proj", "MINE"), ("/w/long/", "LONG")] {
-        let (path, rung) = grok::find_session(&home, Path::new(cwd), &[], 1).expect("found");
+        let (path, rung) = grok::find_session(&home, Path::new(cwd), &[], 1, |_| true).expect("found");
         assert_eq!(rung, Match::Cwd);
         assert_eq!(replies(grok::messages(&path, 1).expect("read")), pairs(&[(reply, "old question")]));
     }

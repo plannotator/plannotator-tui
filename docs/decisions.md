@@ -455,7 +455,10 @@ prompts only, so it cannot pair a reply with its prompt and is not read.
 - A session continued from Grok 1 keeps its id and is in both stores. The database has all of it,
   so it is read, unless the old file's last line is newer than the database's last update.
 - A process that registered one session is showing it: exact, and the "no reply yet" page when
-  nothing is written. After `/new` it is listed with both, and nothing says which one is on
+  nothing is written. A crash leaves the registration behind and the pid can go to another
+  program, so it counts only while `ps` names the process as Grok; where there is no `ps`
+  (Windows) it never does. An id that is listed there but not on disk is a new session, not an
+  unknown one. After `/new` it is listed with both, and nothing says which one is on
   screen, so the newest with a reply is shown as a guess. Without a registration, so is the
   newest top-level, visible session started in the folder.
 
@@ -466,15 +469,17 @@ Messages are nodes with parents, and `sessions.main_chain_id` is the conversatio
 node, so the parents of that node are the conversation: rewound branches and subagents are
 other chains in the same table and are never reached. After a compaction the new chain starts
 at a summary node whose metadata has `summarized_from`; the summary is hidden and the older
-messages continue from there. Copies the compaction makes keep their `message_id` and are shown
-once. Herdr labels the agent `devin` and reports the session id. Without one, the newest
-visible session started in the folder is a guess. `session_locks/<session id>.lock` beside the
-database holds the id of the process that opened the session, but stays after the session is
-closed and after Devin exits, so it only puts this process's sessions before the folder's
-others; the choice remains a guess. Devin's shells carry no session id that we found, so inside
-one `last` needs `--host devin`. Checked against the schema and queries in devin 3000.18.13,
-and against how that binary, signed out, replays databases we filled; we have not seen a
-session written with a model behind it.
+messages continue from there. A reply whose `message_id` was already seen is shown once: a
+third-party reader of the same database reports that compaction writes messages again under
+their old ids (Asymptote-Labs/agent-beacon#972); we have not seen it ourselves, but devin has
+the metadata key for it, `compact/prior_node_ids`. Herdr labels the agent `devin` and reports
+the session id. Without one, the newest visible session started in the folder is a guess.
+`session_locks/<session id>.lock` beside the database holds the id of the process that opened
+the session, but stays after the session is closed and after Devin exits, so it only puts this
+process's sessions before the folder's others; the choice remains a guess. Devin's shells carry
+no session id that we found, so inside one `last` needs `--host devin`. Checked against the
+schema and queries in devin 3000.18.13, and against how that binary, signed out, replays
+databases we filled; we have not seen a session written with a model behind it.
 
 
 ## 15. The cursor can roam before selecting, and list items are blocks (2026-09-18, 2026-12-01)

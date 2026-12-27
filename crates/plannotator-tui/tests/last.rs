@@ -826,58 +826,107 @@ fn inside_an_agy_shell_the_exported_conversation_id_is_read() {
     std::fs::remove_dir_all(&app).expect("cleanup");
 }
 
-/// Grok by the id Herdr reports, by the process that registered the session, and from inside a
-/// shell of its own; then a registered session with nothing written yet.
-#[test]
-fn grok_reads_the_session_named_by_id_process_or_shell() {
-    let id = "0a1b2c3d-0000-7000-8000-000000000001";
-    let home = temp_dir("grok");
-    let session = home.join("sessions/%2Fw%2Fproj").join(id);
+const GROK_ID: &str = "0a1b2c3d-0000-7000-8000-000000000001";
+
+/// A Grok home with the fixture session, started in `/w/proj`, and `open` as the sessions
+/// registered with a process.
+fn grok_home(tag: &str, open: &[(&str, u32)]) -> PathBuf {
+    let home = temp_dir(tag);
+    let session = home.join("sessions/%2Fw%2Fproj").join(GROK_ID);
     std::fs::create_dir_all(&session).expect("session");
     for file in ["updates.jsonl", "summary.json"] {
-        let fixture = fixtures().join("grok/home/sessions/%2Fw%2Fproj").join(id).join(file);
+        let fixture = fixtures().join("grok/home/sessions/%2Fw%2Fproj").join(GROK_ID).join(file);
         std::fs::copy(fixture, session.join(file)).expect("copy");
     }
-    std::fs::write(
-        home.join("active_sessions.json"),
-        format!(
-            r#"[{{"session_id":"{id}","pid":999999991}},{{"session_id":"not-written","pid":999999992}}]"#
-        ),
-    )
-    .expect("active");
-    let run = |args: &[&str], shell: Option<&str>| {
-        let mut command = bin();
-        for name in ["PLANNOTATOR_TUI_HOST", "CODEX_THREAD_ID", "COPILOT_CLI", "GROK_SESSION_ID"] {
-            command.env_remove(name);
-        }
-        for name in ["ANTIGRAVITY_AGENT", "ANTIGRAVITY_CONVERSATION_ID"] {
-            command.env_remove(name);
-        }
-        if let Some(id) = shell {
-            command.env("GROK_SESSION_ID", id);
-        }
-        let output = command
-            .env("GROK_HOME", &home)
-            .env("PLANNOTATOR_TUI_CWD", "/w/unrelated")
-            .arg("last")
-            .args(args)
-            .arg("--print")
-            .output()
-            .expect("runs");
-        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim_end().to_owned();
-        (text(&output.stdout), text(&output.stderr))
-    };
+    let open: Vec<_> =
+        open.iter().map(|(id, pid)| serde_json::json!({ "session_id": id, "pid": pid })).collect();
+    std::fs::write(home.join("active_sessions.json"), serde_json::json!(open).to_string()).expect("active");
+    home
+}
+
+/// `last <args> --print` from a folder without sessions: what it printed, and its errors.
+fn grok_last(home: &Path, args: &[&str], shell: Option<&str>) -> (String, String) {
+    let mut command = bin();
+    let markers = ["PLANNOTATOR_TUI_HOST", "CODEX_THREAD_ID", "COPILOT_CLI", "GROK_SESSION_ID"];
+    for name in markers.into_iter().chain(["ANTIGRAVITY_AGENT", "ANTIGRAVITY_CONVERSATION_ID"]) {
+        command.env_remove(name);
+    }
+    if let Some(id) = shell {
+        command.env("GROK_SESSION_ID", id);
+    }
+    let output = command
+        .env("GROK_HOME", home)
+        .env("PLANNOTATOR_TUI_CWD", "/w/unrelated")
+        .arg("last")
+        .args(args)
+        .arg("--print")
+        .output()
+        .expect("runs");
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim_end().to_owned();
+    (text(&output.stdout), text(&output.stderr))
+}
+
+/// Grok by the id Herdr reports and from inside a shell of its own, a session with nothing
+/// written yet included.
+#[test]
+fn grok_reads_the_session_named_by_id_or_by_its_shell() {
+    let home = grok_home("grok", &[("not-written", 1)]);
     let newest = ("The background task finished.".to_owned(), String::new());
-    assert_eq!(run(&["--host", "grok", "--session-id", id], None), newest);
-    assert_eq!(run(&["--host", "grok", "--pid", "999999991"], None), newest);
-    assert_eq!(run(&[], Some(id)), newest, "no host named: the shell's own variable says Grok");
-    let (reply, error) = run(&["--host", "grok", "--pid", "999999992"], None);
-    assert_eq!(reply, "", "another session's reply is not offered");
-    assert!(error.contains("not-written") && error.contains("does not exist yet"), "{error}");
-    let (reply, error) = run(&[], Some("missing"));
+    assert_eq!(grok_last(&home, &["--host", "grok", "--session-id", GROK_ID], None), newest);
+    assert_eq!(grok_last(&home, &[], Some(GROK_ID)), newest, "the shell's own variable says Grok");
+    for (args, shell) in
+        [(["--host", "grok", "--session-id", "not-written"].as_slice(), None), (&[], Some("not-written"))]
+    {
+        let (reply, error) = grok_last(&home, args, shell);
+        assert_eq!(reply, "", "another session's reply is not offered");
+        assert!(error.contains("not-written") && error.contains("does not exist yet"), "{error}");
+    }
+    let (reply, error) = grok_last(&home, &["--host", "grok", "--session-id", "mistyped"], None);
     assert_eq!(reply, "");
-    assert!(error.contains("no Grok session missing"), "{error}");
+    assert!(error.contains("no Grok session mistyped"), "{error}");
     std::fs::remove_dir_all(&home).expect("cleanup");
+}
+
+/// Set in the stand-in process [`grok_reads_the_session_its_process_registered`] starts.
+#[cfg(unix)]
+const GROK_STAND_IN: &str = "PLANNOTATOR_TUI_TEST_GROK_STAND_IN";
+
+/// Stands in for Grok when a copy of this test binary runs as it; a no-op otherwise.
+#[cfg(unix)]
+#[test]
+fn as_grok_waits_to_be_asked() {
+    if std::env::var_os(GROK_STAND_IN).is_some() {
+        std::thread::sleep(std::time::Duration::from_mins(1));
+    }
+}
+
+/// The process named by a pane reads its own session while it is Grok. This test's process, which
+/// a crashed Grok's pid was given to, does not.
+#[cfg(unix)]
+#[test]
+fn grok_reads_the_session_its_process_registered() {
+    let dir = temp_dir("grok program");
+    let program = dir.join("grok");
+    std::fs::copy(std::env::current_exe().expect("test binary"), &program).expect("copy");
+    let mut grok = Command::new(&program)
+        .args(["--exact", "as_grok_waits_to_be_asked"])
+        .env(GROK_STAND_IN, "1")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawns");
+    let home = grok_home("grok pid", &[(GROK_ID, grok.id())]);
+    let by_pid = grok_last(&home, &["--host", "grok", "--pid", &grok.id().to_string()], None);
+    grok.kill().expect("kill");
+    grok.wait().expect("wait");
+    let reused = grok_home("grok reused pid", &[(GROK_ID, std::process::id())]);
+    let (reply, error) = grok_last(&reused, &["--host", "grok"], None);
+    for dir in [dir, home, reused] {
+        std::fs::remove_dir_all(dir).expect("cleanup");
+    }
+    assert_eq!(by_pid, ("The background task finished.".to_owned(), String::new()));
+    assert_eq!(reply, "", "a stale registration is nobody's session");
+    assert!(error.contains("no Grok session with a reply for /w/unrelated"), "{error}");
 }
 
 #[test]

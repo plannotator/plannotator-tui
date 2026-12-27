@@ -46,8 +46,9 @@ pub fn messages_for_session(db: &Path, session_id: &str, n: usize) -> Result<Vec
         )
         .map_err(failed)?;
     let mut messages = Vec::new();
-    // Compaction copies recent messages into the new chain under the same `message_id`.
-    let (mut nodes, mut ids) = (HashSet::new(), HashSet::new());
+    // Compaction can copy recent messages into the new chain under the same `message_id`. A reply
+    // is listed once; a prompt stays in both places, since the copy may be without its reply.
+    let (mut nodes, mut replies) = (HashSet::new(), HashSet::new());
     while let Some(node) = next.filter(|node| nodes.insert(*node)) {
         if crate::read_enough(&messages, n) {
             break;
@@ -58,7 +59,7 @@ pub fn messages_for_session(db: &Path, session_id: &str, n: usize) -> Result<Vec
             .map_err(failed)?;
         let Some((parent, message, metadata)) = row else {
             return Err(HostError::NoTranscript(format!(
-                "reading the Devin database {}: message {node} of session {session_id} is missing",
+                "reading the Devin database {}: message {node} of session {session_id:?} is missing",
                 db.display()
             )));
         };
@@ -71,8 +72,8 @@ pub fn messages_for_session(db: &Path, session_id: &str, n: usize) -> Result<Vec
         }
         next = parent;
         let Some(message) = message_of(node, &message) else { continue };
-        let wanted = message.role == Role::Human || crate::reply_count(&messages) < n;
-        if ids.insert(message.id.clone()) && wanted {
+        let mut new_reply = || replies.insert(message.id.clone()) && crate::reply_count(&messages) < n;
+        if message.role == Role::Human || new_reply() {
             messages.push(message);
         }
     }

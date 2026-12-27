@@ -245,7 +245,10 @@ fn a_store_that_cannot_be_read_is_named_with_the_reason() {
     db.execute("UPDATE ItemTable SET value = '{\"manifestVersion\":2}'", []).expect("newer format");
     assert!(error().contains("format version is 2, not 1"), "{}", error());
     set_root(&db, &[7; 32]);
-    assert!(error().contains(&format!("record {} is missing", "07".repeat(32))), "{}", error());
+    assert!(error().contains(&format!("record \"{}\" is missing", "07".repeat(32))), "{}", error());
+    let escape = r#"{"manifestVersion":1,"latestRootBlobIdHex":"\u001b[31mred"}"#;
+    db.execute("UPDATE ItemTable SET value = ?1", params![escape]).expect("damage");
+    assert!(error().contains("[31mred") && !error().contains('\u{1b}'), "{:?}", error());
     drop(db);
     for leftover in ["session.sqlite-wal", "session.sqlite-shm"] {
         let _ = std::fs::remove_file(path.with_file_name(leftover));

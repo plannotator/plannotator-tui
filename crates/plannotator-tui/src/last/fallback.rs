@@ -13,6 +13,7 @@ use super::exact;
 use super::readers;
 use super::roots::Roots;
 use crate::config::Config;
+use crate::herdr::launch::known_host;
 
 /// How a transcript was chosen, so the UI can say when nothing identified it exactly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,7 +122,7 @@ pub(super) fn read(
                 return Ok((path, messages, Discovery::Exact));
             }
             let (start_pid, table) = process_context(options.pid);
-            let (path, rung) = grok::find_session(&roots.grok_home, cwd, &table, start_pid)?;
+            let (path, rung) = grok::find_session(&roots.grok_home, cwd, &table, start_pid, is_grok_process)?;
             let messages = readers::grok_messages(&path, pick)?;
             Ok((path, messages, discovery_of(rung)))
         }
@@ -248,13 +249,27 @@ fn find_copilot_session(_pid: Option<u32>, _cwd: &Path, _roots: &Roots) -> Resul
 /// Does `pid` still name a Copilot process? Locks outlive sessions and pids get reused.
 #[cfg(unix)]
 fn is_copilot_process(pid: u32) -> bool {
+    process_name(pid).is_some_and(|name| name.rsplit('/').next().unwrap_or(&name).starts_with("copilot"))
+}
+
+/// Does `pid` still name a Grok process? A crash leaves its registration, and pids get reused.
+fn is_grok_process(pid: u32) -> bool {
+    process_name(pid).and_then(|name| known_host(&name)) == Some(Host::Grok.label())
+}
+
+#[cfg(unix)]
+fn process_name(pid: u32) -> Option<String> {
     crate::program_resume::child("ps")
         .args(["-o", "comm=", "-p", &pid.to_string()])
         .output()
         .ok()
         .filter(|output| output.status.success())
         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-        .is_some_and(|name| name.rsplit('/').next().unwrap_or(&name).starts_with("copilot"))
+}
+
+#[cfg(not(unix))]
+fn process_name(_pid: u32) -> Option<String> {
+    None
 }
 
 fn find_droid_transcript(cwd: &Path, roots: &Roots) -> Result<PathBuf> {

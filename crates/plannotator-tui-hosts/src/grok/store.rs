@@ -143,7 +143,7 @@ impl<'a> Store<'a> {
                     .optional()
             })
             .map_err(|e| self.failed(&e))?
-            .ok_or_else(|| self.failed(&format!("record {hash} is missing")))
+            .ok_or_else(|| self.failed(&format!("record {hash:?} is missing")))
     }
 
     fn parse<'b>(&self, bytes: &'b [u8]) -> Result<Record<'b>, HostError> {

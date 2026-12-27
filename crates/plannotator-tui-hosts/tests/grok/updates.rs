@@ -64,3 +64,18 @@ fn an_expanded_prompt_reads_as_it_was_typed() {
     ]);
     assert_eq!(read, pairs(&[("went on", "go on"), ("reviewed", "/review src")]));
 }
+
+/// As `persist_synthetic_user_message_with_model` in Grok's source writes them: the framed text
+/// with what was typed beside it, then its images.
+#[test]
+fn messages_typed_while_grok_works_stay_apart() {
+    let read = read(&[
+        r#"{"params":{"update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"fix it"},"_meta":{"promptIndex":0}}}}"#,
+        r#"{"params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"on it"}}}}"#,
+        r#"{"params":{"update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"<user_query>use tabs</user_query>","_meta":{"displayText":"use tabs"}},"_meta":{"modelId":"m","interjection":true}}}}"#,
+        r#"{"params":{"update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"<user_query>skip the docs</user_query>","_meta":{"displayText":"skip the docs"}},"_meta":{"modelId":"m","interjection":true}}}}"#,
+        r#"{"params":{"update":{"sessionUpdate":"user_message_chunk","content":{"type":"image","data":"AA"},"_meta":{"modelId":"m","interjection":true}}}}"#,
+        r#"{"params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}}}"#,
+    ]);
+    assert_eq!(read, pairs(&[("done", "skip the docs"), ("on it", "fix it")]));
+}
