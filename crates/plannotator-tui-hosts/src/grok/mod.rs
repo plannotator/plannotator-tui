@@ -210,7 +210,7 @@ fn sessions_in(home: &Path, cwd: &Path) -> Vec<(u64, PathBuf)> {
 /// that a slug, with the cwd in a `.cwd` file.
 fn folder_cwd(folder: &Path) -> Option<String> {
     let name = percent_decode(folder.file_name()?.to_str()?);
-    if Path::new(&name).is_absolute() {
+    if name.contains(['/', '\\']) {
         return Some(name);
     }
     Some(std::fs::read_to_string(folder.join(".cwd")).ok()?.trim().to_owned())
