@@ -28,6 +28,10 @@ impl App {
     pub(crate) fn handle_event(&mut self, event: &Event) -> Result<()> {
         // Keys can reach any row (`G`, a page down, a click), so input sees the whole layout.
         self.open.layout.finish();
+        // A box that opens next is placed anew, and one on a resized screen again.
+        if !self.writing() || matches!(event, Event::Resize(..)) {
+            self.held = None;
+        }
         // A key, a paste or a resize stops the edge timer; the next report starts it again.
         if !matches!(event, Event::Mouse(_) | Event::FocusGained) {
             self.mouse_drag = None;
@@ -41,6 +45,11 @@ impl App {
             event
         };
         match event {
+            Event::Key(key)
+                if key.kind != KeyEventKind::Release && self.writing() && self.writing_page(key.code) =>
+            {
+                Ok(())
+            }
             Event::Key(key) if key.kind != KeyEventKind::Release => match &self.mode {
                 Mode::Browse => self.browse_key(*key),
                 Mode::ConfirmQuit => self.confirm_quit_key(*key),
@@ -94,6 +103,10 @@ impl App {
             Event::Mouse(mouse) if self.mode == Mode::ReviewMenu => self.menu_mouse(*mouse),
             Event::Mouse(mouse) if self.mode == Mode::Archive => {
                 self.archive_mouse(*mouse);
+                Ok(())
+            }
+            Event::Mouse(mouse) if self.writing() => {
+                self.writing_mouse(*mouse);
                 Ok(())
             }
             _ => Ok(()),
@@ -561,6 +574,10 @@ impl App {
                         {
                             self.annotate(pending.range, Kind::Comment, body)?;
                             self.status = Some("comment saved".into());
+                            // With the focus on the notes, the saved one is the one selected.
+                            if self.focus == Focus::Rail {
+                                self.select_newest_note();
+                            }
                         }
                         self.clear_selection();
                     }
@@ -569,6 +586,14 @@ impl App {
             ComposeAction::Edited => {}
         }
         Ok(())
+    }
+
+    fn select_newest_note(&mut self) {
+        let newest = self.open.store.newest().map(|note| note.id.clone());
+        let listed = self.open.store.listed();
+        if let Some(index) = listed.iter().position(|note| Some(&note.id) == newest.as_ref()) {
+            self.rail_cursor = index;
+        }
     }
 
     fn mouse(&mut self, mouse: MouseEvent) -> Result<()> {
@@ -665,7 +690,7 @@ impl App {
     }
 
     /// Whether the screen cell is inside the drawn tree pane.
-    fn in_tree(&self, column: u16, row: u16) -> bool {
+    pub(super) fn in_tree(&self, column: u16, row: u16) -> bool {
         let tree = self.geometry.tree;
         tree.width > 0 && column >= tree.x && column < tree.right() && row >= tree.y && row < tree.bottom()
     }

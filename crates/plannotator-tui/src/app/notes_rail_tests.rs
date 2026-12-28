@@ -328,3 +328,81 @@ fn a_split_quote_stays_split_through_a_reload_that_moves_it() {
     assert_eq!(texts(&app), ["Intro", table, "> q1", "> q2"]);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The fixture document as paragraphs `p1` to `p{count}`, one on every other row.
+fn paragraphs(tag: &str, count: usize) -> (std::path::PathBuf, App) {
+    let (root, mut app, _) = file_app(tag);
+    let text: String = (1..=count).map(|n| ["p", &n.to_string(), ".\n\n"].concat()).collect();
+    std::fs::write(root.join("docs/a.md"), text).expect("document");
+    reopen(&mut app);
+    (root, app)
+}
+
+fn note(app: &mut App, on: usize, body: &str) {
+    app.add_quote_annotation(&format!("p{on}."), Kind::Comment, body.to_owned()).expect("note");
+}
+
+/// Every bubble drawn is inside the rail's rows, whole, and below the one before it.
+fn assert_apart(app: &App) {
+    let mut next = app.geometry.doc.y;
+    for (rect, _) in &app.geometry.bubbles {
+        assert!(rect.y >= next && rect.height >= 3, "{:?}", app.geometry.bubbles);
+        next = rect.bottom();
+    }
+    assert!(next <= app.geometry.doc.bottom(), "{:?}", app.geometry.bubbles);
+}
+
+#[test]
+fn notes_on_the_last_rows_move_up_and_a_click_finds_them_there() {
+    let (root, mut app) = paragraphs("rail-bottom", 8);
+    note(&mut app, 1, "at the top");
+    note(&mut app, 7, "near the end");
+    note(&mut app, 8, "on the last line");
+    let screen = draw(&mut app, 100, 18);
+    for body in ["at the top", "near the end", "on the last line"] {
+        assert!(screen.contains(body), "{body} is shown:\n{screen}");
+    }
+    assert_eq!(app.geometry.bubbles.len(), 3);
+    assert_apart(&app);
+    let doc = app.geometry.doc;
+    let rows: Vec<u16> = app.geometry.bubbles.iter().map(|(rect, _)| rect.y).collect();
+    assert_eq!(rows, [doc.y, doc.bottom() - 6, doc.bottom() - 3], "only the last two moved");
+
+    let last = app.geometry.bubbles.last().expect("bubble").0;
+    super::review_test_support::click(&mut app, last);
+    press(&mut app, 'e');
+    assert_eq!(app.compose.value(), "on the last line");
+    assert!(draw(&mut app, 100, 18).contains("esc cancels"), "the edit box is whole");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_full_rail_shows_the_saved_and_the_selected_note_below_the_ones_on_the_document() {
+    let (root, mut app) = paragraphs("rail-full", 8);
+    press(&mut app, 'M');
+    app.handle_event(&Event::Paste("on all of it".to_owned())).expect("paste");
+    app.handle_event(&Event::Key(KeyEvent::from(KeyCode::Enter))).expect("enter");
+    for on in 1..=7 {
+        note(&mut app, on, &format!("note {on}"));
+    }
+    draw(&mut app, 100, 18);
+    press(&mut app, 'G');
+    press(&mut app, 'c');
+    app.handle_event(&Event::Paste("just saved".to_owned())).expect("paste");
+    app.handle_event(&Event::Key(KeyEvent::from(KeyCode::Enter))).expect("enter");
+    let screen = draw(&mut app, 100, 18);
+    assert!(screen.contains("just saved") && screen.contains("on all of it"), "{screen}");
+    assert_apart(&app);
+
+    app.handle_event(&Event::Key(KeyEvent::from(KeyCode::Tab))).expect("tab");
+    for on in 1..=7 {
+        press(&mut app, 'j');
+        while app.rail_cursor > on {
+            press(&mut app, 'k');
+        }
+        let screen = draw(&mut app, 100, 18);
+        assert!(screen.contains(&format!("note {on}")), "note {on} is selected:\n{screen}");
+        assert_apart(&app);
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}

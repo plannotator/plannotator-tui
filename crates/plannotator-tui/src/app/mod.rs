@@ -29,6 +29,7 @@ mod pick;
 mod prompt;
 #[cfg(test)]
 mod prompt_tests;
+mod rail_place;
 mod replies;
 mod review;
 #[cfg(test)]
@@ -41,6 +42,9 @@ mod step_tests;
 #[cfg(test)]
 mod tests;
 mod viewport;
+mod writing;
+#[cfg(test)]
+mod writing_tests;
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -298,6 +302,8 @@ pub(crate) struct App {
     /// The pointer of the mouse selection being dragged (`drag`).
     mouse_drag: Option<drag::MouseDrag>,
     geometry: Geometry,
+    /// Set once the document scrolls under an open text box.
+    held: Option<writing::Held>,
     status: Option<String>,
     /// When the event loop last compared the open file with its copy on disk.
     disk_checked: Option<std::time::Instant>,
@@ -386,6 +392,7 @@ impl App {
             last_click: None,
             mouse_drag: None,
             geometry: Geometry::default(),
+            held: None,
             status: None,
             disk_checked: None,
             frame_ms: 0.0,

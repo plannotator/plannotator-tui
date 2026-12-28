@@ -10,6 +10,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
 use unicode_width::UnicodeWidthStr;
 
+use super::rail_place::{self, Rank, Wanted};
 use super::{App, Focus, GUTTER, Geometry, Mode, TOOLBAR, glyph, label};
 use crate::gate::Gate;
 use crate::keys::Action;
@@ -284,17 +285,18 @@ impl App {
         let pending = self.pending.as_ref()?;
         let doc = self.geometry.doc;
         let (row, col) = pending.at;
-        if row < self.scroll || row >= self.scroll + usize::from(doc.height) {
+        let scroll = self.float_scroll();
+        if row < scroll || row >= scroll + usize::from(doc.height) {
             return None;
         }
-        let screen_row = doc.y + (row - self.scroll) as u16;
+        let screen_row = doc.y + (row - scroll) as u16;
         let width = width.min(doc.width);
         let x = (doc.x + col as u16).min(doc.right().saturating_sub(width));
         let y = if screen_row >= doc.y + height {
             screen_row - height
         } else {
             let last_row = self.selection.map_or(row, |s| s.ordered().1.0);
-            let below = doc.y + last_row.saturating_sub(self.scroll) as u16 + 1;
+            let below = doc.y + last_row.saturating_sub(scroll) as u16 + 1;
             below.min(doc.bottom().saturating_sub(height))
         };
         Some(Rect { x, y, width, height })
@@ -367,58 +369,68 @@ impl App {
     }
 
     fn edit_origin(&self, height: u16, width: u16) -> Option<Rect> {
-        let (Mode::Edit(id) | Mode::AttachImage(id)) = &self.mode else { return None };
-        let (rect, _) = self.geometry.bubbles.iter().find(|(_, bubble_id)| bubble_id == id)?;
-        let area = self.geometry.doc.union(*rect);
+        let rect = self.box_bubble()?;
+        let area = self.geometry.doc.union(rect);
         let x = rect.right().saturating_sub(width).max(area.x);
-        Some(Rect { x, y: rect.y, width: width.min(area.width), height })
+        let y = rect.y.min(area.bottom().saturating_sub(height)).max(area.y);
+        Some(Rect { x, y, width: width.min(area.width), height })
     }
 
     fn draw_rail(&mut self, frame: &mut Frame, rail: Rect) {
         let view_end = self.scroll + usize::from(rail.height);
         let rail_focused = self.focus == Focus::Rail;
-        let (mut next_y, mut bubbles) = self.draw_global_notes(frame, rail);
+        let (top, mut bubbles) = self.draw_global_notes(frame, rail);
         let globals = self.open.store.globals().len();
+        let newest = self.open.store.newest().map(|note| note.id.as_str());
+        let inner_width = usize::from(rail.width.saturating_sub(4));
         let placed = self.open.store.placed();
+        let mut notes = Vec::new();
+        let mut wanted = Vec::new();
         for (index, placed) in placed.iter().enumerate() {
             let Some(block) = self.open.doc.block_containing(placed.range.start) else { continue };
             let Some(rendered) = self.open.layout.blocks.get(block) else { continue };
             let anchor_row =
                 self.open.layout.first_row_in_range(block, placed.range).unwrap_or(rendered.first_row);
-            if anchor_row + 1 < self.scroll.saturating_sub(2)
-                || anchor_row >= view_end
-                || next_y >= rail.bottom()
-            {
+            if anchor_row + 1 < self.scroll.saturating_sub(2) || anchor_row >= view_end {
                 continue;
             }
-            let anchored_y = rail.y + anchor_row.saturating_sub(self.scroll) as u16;
-            let y = anchored_y.max(next_y);
-            let kind = placed.kind();
             let body = if placed.annotation.body.is_empty() {
-                label(kind).to_owned()
+                label(placed.kind()).to_owned()
             } else {
                 placed.annotation.body.clone()
             };
-            let inner_width = usize::from(rail.width.saturating_sub(4));
             let lines: Vec<Line<'static>> =
                 wrap_line(&Line::from(body.as_str()), &[], inner_width).into_iter().map(|r| r.line).collect();
-            let height = (lines.len() as u16 + 2).min(rail.bottom().saturating_sub(y));
-            if height < 3 {
-                break;
-            }
             // A note lights up from any block it covers, not only the one it starts in.
             let highlighted = if rail_focused {
                 globals + index == self.rail_cursor
             } else {
                 self.open.doc.overlaps(self.selected, placed.range)
             };
-            let border =
-                if highlighted { Style::new().fg(accent(kind)) } else { Style::new().fg(Color::DarkGray) };
+            wanted.push(Wanted {
+                row: rail.y + anchor_row.saturating_sub(self.scroll) as u16,
+                height: lines.len() as u16 + 2,
+                rank: match highlighted {
+                    true if newest == Some(placed.annotation.id.as_str()) => Rank::LitNewest,
+                    true => Rank::Lit,
+                    false if anchor_row < self.scroll => Rank::Above,
+                    false => Rank::OnScreen,
+                },
+            });
+            notes.push((placed, lines, highlighted));
+        }
+        let spots = rail_place::place(&wanted, top, rail.bottom());
+        for ((placed, lines, highlighted), spot) in notes.into_iter().zip(spots) {
+            let Some((y, height)) = spot else { continue };
+            let border = if highlighted {
+                Style::new().fg(accent(placed.kind()))
+            } else {
+                Style::new().fg(Color::DarkGray)
+            };
             let border = if rail_focused && highlighted { border.bold() } else { border };
-            let rect = Rect { x: rail.x, y, width: rail.width, height };
+            let rect = Rect { y, height, ..rail };
             self.draw_bubble(frame, rect, placed.annotation, lines, border);
             bubbles.push((rect, placed.annotation.id.clone()));
-            next_y = y + height;
         }
         self.geometry.bubbles = bubbles;
     }
