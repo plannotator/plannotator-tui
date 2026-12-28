@@ -4,8 +4,6 @@
 //! A drawing has no source under its cells, so what a key or the mouse does to it, it does
 //! to the whole block. One line of the source is noted with the source showing.
 
-use std::time::Duration;
-
 use plannotator_tui_schema::Kind;
 
 use super::selection::Selection;
@@ -91,14 +89,34 @@ impl App {
         }
     }
 
-    /// Put diagrams drawn since the last look in place. Not while rows are being pointed at:
-    /// a selection, a comment box and the cursor hold on to the rows they are on.
+    /// Lay the document out `width` columns wide. With diagrams in it, the block at the top
+    /// of the view stays there: their rows come and go as they are drawn again.
+    pub(super) fn reflow(&mut self, width: usize) {
+        if self.open.layout.has_diagrams() {
+            self.keep_view(|layout| {
+                layout.reflow(width);
+                layout.settle_diagrams(DIAGRAM_WAIT);
+                true
+            });
+        } else {
+            self.open.layout.reflow(width);
+        }
+    }
+
+    /// Whether a drawing may take its place now. Not while rows are being pointed at: a
+    /// selection, a comment box and the cursor hold on to the rows they are on.
+    pub(super) fn may_place_diagrams(&self) -> bool {
+        self.pending.is_none() && self.selection.is_none() && !self.roam && self.mode == Mode::Browse
+    }
+
+    /// Put diagrams drawn since the last look in place, out of the reader's sight: what is
+    /// on screen does not move.
     pub(super) fn poll_diagrams(&mut self) -> bool {
-        let pointing = self.pending.is_some() || self.selection.is_some() || self.roam;
-        if pointing || self.mode != Mode::Browse || !self.open.layout.is_drawing() {
+        if !self.may_place_diagrams() || !self.open.layout.has_diagrams() {
             return false;
         }
-        self.keep_view(|layout| layout.settle_diagrams(Duration::ZERO))
+        let view = self.scroll..self.scroll + usize::from(self.geometry.doc.height);
+        self.keep_view(|layout| layout.poll_diagrams(&view))
     }
 
     /// Show the source of `block` while a search match in it is the current one.
@@ -119,10 +137,14 @@ impl App {
         if !change(&mut self.open.layout) {
             return false;
         }
-        let row = |(block, below): (usize, usize)| {
-            self.open.layout.blocks.get(block).map_or(0, |b| b.first_row + below.min(b.rows.len()))
+        // The view may start at the gap row under a block; the cursor is always on text.
+        let row = |(block, below): (usize, usize), rows_below: usize| {
+            let block = self.open.layout.blocks.get(block);
+            block.map_or(0, |b| b.first_row + below.min((b.rows.len() + rows_below).saturating_sub(1)))
         };
-        (self.scroll, self.cursor.0) = (row(top), row(cursor));
+        (self.scroll, self.cursor.0) = (row(top, 1), row(cursor, 0));
+        let columns = self.open.layout.row(self.cursor.0).map_or(0, |row| row.cells.len());
+        self.cursor.1 = self.cursor.1.min(columns.saturating_sub(1));
         self.scroll_by(0);
         true
     }

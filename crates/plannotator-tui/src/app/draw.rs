@@ -15,6 +15,7 @@ use super::rail_place::{self, Rank, Wanted};
 use super::{App, Focus, GUTTER, Geometry, Mode, TOOLBAR, glyph, label};
 use crate::gate::Gate;
 use crate::keys::Action;
+use crate::layout::WORD;
 use crate::theme::palette;
 use crate::ui::chips::chips;
 use crate::ui::compose;
@@ -54,7 +55,7 @@ fn paint_diagram_note(buf: &mut Buffer, row: Rect, kind: Kind) {
         Kind::Delete => Style::new().fg(palette().delete).add_modifier(Modifier::DIM),
     };
     let words: Vec<bool> = (row.x..row.right())
-        .map(|x| buf.cell((x, row.y)).is_some_and(|c| c.symbol() != " " && c.fg != palette().code_comment))
+        .map(|x| buf.cell((x, row.y)).is_some_and(|c| c.symbol() != " " && c.modifier.contains(WORD)))
         .collect();
     let word = |at: Option<usize>| at.and_then(|at| words.get(at)).is_some_and(|word| *word);
     for (index, x) in (row.x..row.right()).enumerate() {
@@ -124,7 +125,7 @@ impl App {
         // A layout is at least one column wide, so an empty pane must not count as a resize.
         let layout_width = usize::from(doc.width).max(1);
         if self.open.layout.width != layout_width {
-            self.open.layout.reflow(layout_width);
+            self.reflow(layout_width);
             self.clear_selection();
             self.scroll_by(0);
             // Clearing the selection can change the footer's height, so lay out again.

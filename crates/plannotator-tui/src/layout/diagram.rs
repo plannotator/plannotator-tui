@@ -1,29 +1,25 @@
 //! A top-level `mermaid` block drawn as a diagram in place of its source.
 //!
-//! The drawing is made on a thread of its own, one per block and width, and only ever
-//! replaces rows: the block's rendered text and its source map stay the code's, so notes,
-//! search and the feedback read the same text whichever is shown. Until a drawing is there,
-//! and whenever there is none, the block draws as the code block it is.
+//! The drawing is made on another thread (`drawer`) and only ever replaces rows: the
+//! block's rendered text and its source map stay the code's, so notes, search and the
+//! feedback read the same text whichever is shown. Until a drawing is there, and whenever
+//! there is none, the block draws as the code block it is.
 
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::Instant;
 
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr as _;
 
 use super::code::{BAR_PREFIX, BAR_WIDTH};
-use super::worker_panic::quietly;
-use crate::mermaid::{self, Stop, Undrawn};
+use super::drawer::{self, Drawing};
+use crate::mermaid::{Stop, Undrawn};
 use crate::theme::palette;
 use crate::wrap::Row;
 
-/// A drawing not done by now is given up, and not tried again at another width.
-const GIVE_UP: Duration = Duration::from_secs(2);
-/// Room for a renderer that recurses over a deeply nested diagram: running out of stack
-/// ends the process, which no `catch_unwind` stops. Only touched pages cost memory.
-const STACK: usize = 64 << 20;
+/// Marks a drawing's words, whatever the colours are; its lines never have it.
+pub(crate) const WORD: Modifier = Modifier::BOLD;
 
 #[derive(Debug)]
 pub(crate) struct Diagram {
@@ -32,15 +28,22 @@ pub(crate) struct Diagram {
     source_picked: bool,
     /// A search match inside the source is being shown.
     source_revealed: bool,
-    /// The width `state` is for.
-    width: usize,
+    /// The drawing came while the source was on screen: it waits until the block is not, or
+    /// the reader asks for it.
+    held: bool,
+    /// Columns a drawing may take.
+    room: usize,
     state: State,
 }
 
 #[derive(Debug)]
 enum State {
+    /// To be drawn, at `room`.
     New,
-    Drawing { answer: Receiver<Result<Vec<String>, Undrawn>>, since: Instant, stop: Stop },
+    Drawing {
+        answer: Receiver<Drawing>,
+        stop: Stop,
+    },
     Drawn(Vec<String>),
     Undrawn(Undrawn),
 }
@@ -54,6 +57,13 @@ pub(crate) enum Toggled {
     Undrawn(String),
 }
 
+/// A drawing nobody will see is not finished.
+impl Drop for Diagram {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 impl Diagram {
     /// The diagram of a code block whose fence says `lang`; `None` for any other language.
     pub(super) fn of(lang: &str, lines: &[Line<'_>]) -> Option<Self> {
@@ -61,52 +71,62 @@ impl Diagram {
             return None;
         }
         let source = lines.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n");
-        Some(Self { source, source_picked: false, source_revealed: false, width: 0, state: State::New })
+        let (source_picked, source_revealed, held) = (false, false, false);
+        Some(Self { source, source_picked, source_revealed, held, room: 0, state: State::New })
     }
 
-    /// Start drawing for a column `width` wide, unless that is done, under way or hopeless.
-    pub(super) fn ask(&mut self, width: usize) {
-        let retry = match &self.state {
-            State::New => true,
-            State::Undrawn(reason) => reason.depends_on_width() && self.width != width,
-            State::Drawing { .. } | State::Drawn(_) => self.width != width,
-        };
-        if !retry {
-            return;
-        }
+    pub(super) fn source(&self) -> &str {
+        &self.source
+    }
+
+    fn stop(&self) {
         if let State::Drawing { stop, .. } = &self.state {
             stop.stop();
         }
-        self.width = width;
-        let (sender, answer) = channel();
-        let stop = Stop::after(GIVE_UP);
-        let (source, room, stopped) = (self.source.clone(), width.saturating_sub(BAR_WIDTH), stop.clone());
-        let thread = thread::Builder::new().name("mermaid".to_owned()).stack_size(STACK).spawn(move || {
-            let drawing = quietly(|| mermaid::draw(&source, room, &stopped));
-            // Nobody listens any more once the width changed or the wait was given up.
-            let _ = sender.send(drawing.unwrap_or(Err(Undrawn::Failed)));
-        });
-        self.state = match thread {
-            Ok(_) => State::Drawing { answer, since: Instant::now(), stop },
-            Err(_) => State::Undrawn(Undrawn::Failed),
+    }
+
+    /// Fit the diagram to a column `width` wide. A drawing that still fits stays; otherwise
+    /// the block is to be drawn again, if that may help.
+    pub(super) fn fit(&mut self, width: usize) {
+        let room = width.saturating_sub(BAR_WIDTH);
+        let stays = match &self.state {
+            State::New => true,
+            State::Drawing { .. } => room == self.room,
+            State::Drawn(rows) => rows.iter().all(|row| row.width() <= room),
+            State::Undrawn(reason) => !reason.may_fit(room),
         };
+        if !stays {
+            self.stop();
+            self.state = State::New;
+            self.held = false;
+        }
+        self.room = room;
+    }
+
+    /// Have the diagram drawn, unless that is done or under way.
+    pub(super) fn begin(&mut self) {
+        if matches!(self.state, State::New) {
+            let stop = Stop::new();
+            let answer = drawer::draw(self.source.clone(), self.room, stop.clone());
+            self.state = State::Drawing { answer, stop };
+        }
     }
 
     /// Take the drawing if it is ready by `deadline`. True when there is news.
     pub(super) fn settle(&mut self, deadline: Instant) -> bool {
-        let State::Drawing { answer, since, stop } = &self.state else { return false };
-        let wait = deadline.saturating_duration_since(Instant::now());
-        self.state = match answer.recv_timeout(wait) {
+        let State::Drawing { answer, .. } = &self.state else { return false };
+        self.state = match answer.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(Ok(rows)) => State::Drawn(rows),
             Ok(Err(reason)) => State::Undrawn(reason),
             Err(RecvTimeoutError::Disconnected) => State::Undrawn(Undrawn::Failed),
-            Err(RecvTimeoutError::Timeout) if since.elapsed() < GIVE_UP => return false,
-            Err(RecvTimeoutError::Timeout) => {
-                stop.stop();
-                State::Undrawn(Undrawn::Slow)
-            }
+            Err(RecvTimeoutError::Timeout) => return false,
         };
         true
+    }
+
+    /// Keep the source showing, or let the drawing take its place.
+    pub(super) fn hold(&mut self, held: bool) {
+        self.held = held;
     }
 
     pub(super) fn is_drawing(&self) -> bool {
@@ -115,7 +135,8 @@ impl Diagram {
 
     /// Whether the drawing is what the block shows.
     pub(super) fn is_shown(&self) -> bool {
-        matches!(self.state, State::Drawn(_)) && !self.source_picked && !self.source_revealed
+        let source = self.source_picked || self.source_revealed || self.held;
+        matches!(self.state, State::Drawn(_)) && !source
     }
 
     pub(super) fn toggle(&mut self) -> Toggled {
@@ -127,7 +148,7 @@ impl Diagram {
                 Toggled::Source
             }
             State::Drawn(_) => {
-                (self.source_picked, self.source_revealed) = (false, false);
+                (self.source_picked, self.source_revealed, self.held) = (false, false, false);
                 Toggled::Diagram
             }
         }
@@ -149,9 +170,11 @@ impl Diagram {
             return None;
         }
         let widest = drawing.iter().map(|row| row.width()).max().unwrap_or(0);
-        let quiet = Style::new().fg(palette().code_comment);
+        let bar = Style::new().fg(palette().code_comment);
+        let line = Style::new().fg(palette().idle_fg);
+        let word = Style::new().add_modifier(WORD);
         let rows = drawing.iter().map(|text| {
-            let mut spans = vec![Span::styled(BAR_PREFIX, quiet)];
+            let mut spans = vec![Span::styled(BAR_PREFIX, bar)];
             let chars: Vec<char> = text.chars().collect();
             for (index, &ch) in chars.iter().enumerate() {
                 let beside =
@@ -159,7 +182,7 @@ impl Diagram {
                 // The points of a decision's diamond are drawn with these two.
                 let point =
                     matches!(ch, '<' | '>') && beside(index.checked_sub(1)) && beside(Some(index + 1));
-                let style = if is_line(ch) || point { quiet } else { Style::new() };
+                let style = if is_line(ch) || point { line } else { word };
                 match spans.last_mut() {
                     Some(last) if last.style == style => last.content.to_mut().push(ch),
                     _ => spans.push(Span::styled(ch.to_string(), style)),
@@ -178,33 +201,11 @@ fn is_line(ch: char) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A renderer that never answers costs the wait it is given and no more; past the limit
-    /// the block stays its source, at every width.
-    #[test]
-    fn a_drawing_that_never_comes_is_given_up_for_good() {
-        let (_sender, answer) = channel();
-        let since = Instant::now().checked_sub(GIVE_UP).unwrap_or_else(Instant::now);
-        let mut diagram = Diagram {
-            source: "flowchart LR\nA --> B".to_owned(),
-            source_picked: false,
-            source_revealed: false,
-            width: 80,
-            state: State::Drawing { answer, since, stop: Stop::after(GIVE_UP) },
-        };
-        assert!(diagram.settle(Instant::now()), "giving up is news");
-        diagram.ask(60);
-        assert!(!diagram.is_drawing(), "a hopeless diagram was tried again");
-        assert!(diagram.rows().is_none(), "there is no drawing to show");
-    }
-
-    /// A panic in the renderer stays on its thread and reads as a failed drawing.
-    #[test]
-    #[allow(clippy::panic, reason = "the test is about a panicking renderer")]
-    fn a_panicking_renderer_draws_nothing() {
-        let outcome = thread::spawn(|| quietly(|| -> usize { panic!("renderer bug") })).join();
-        assert!(matches!(outcome, Ok(None)), "the panic left the thread: {outcome:?}");
+impl Diagram {
+    /// A drawing under way that the test answers.
+    pub(super) fn answer_by_hand(&mut self) -> std::sync::mpsc::Sender<Drawing> {
+        let (sender, answer) = std::sync::mpsc::channel();
+        self.state = State::Drawing { answer, stop: Stop::new() };
+        sender
     }
 }

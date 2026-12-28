@@ -42,6 +42,9 @@ back.
 - Flowcharts, sequence diagrams and state diagrams are drawn. Any other type, a diagram with a
   mistake in it, one wider than the text, and one inside a list or quote show their source. `T`
   says why.
+- `T` holds until the document is closed, or the diagram's source changes.
+- A drawing that takes longer than a moment does not replace text you are looking at. It is there
+  once its block has been off screen, or when you press `T`.
 - For one that is too wide, `>` widens the text.
 - A note on a diagram is on its whole Mermaid source, and that is what the agent gets. To note
   one line, press `T` and select it.

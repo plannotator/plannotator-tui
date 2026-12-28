@@ -11,6 +11,7 @@
 mod code;
 mod definitions;
 mod diagram;
+mod drawer;
 mod nested;
 mod task_heading;
 #[cfg(test)]
@@ -32,7 +33,7 @@ use crate::theme::palette;
 use crate::wrap::{Hang, Row, Table, clip_line, rule_row, wrap_line, wrap_line_hanging, wrap_table};
 use code::Code;
 use diagram::Diagram;
-pub(crate) use diagram::Toggled;
+pub(crate) use diagram::{Toggled, WORD};
 use nested::Nested;
 
 mod background;
@@ -126,8 +127,10 @@ pub(crate) struct DocLayout {
     pub(crate) total_rows: usize,
     /// The blocks after `blocks`, still being laid out on another thread.
     rest: Option<Rest>,
-    /// Whether the diagrams' drawings were asked for and not waited for yet.
+    /// Whether diagrams may have been fitted to a width and not begun yet.
     undrawn: bool,
+    /// Diagrams of the layout this one replaced, for the blocks still to come.
+    earlier: Vec<Diagram>,
 }
 
 impl RenderedBlock {
@@ -141,7 +144,7 @@ impl RenderedBlock {
     /// Lay the block out `width` columns wide.
     fn wrap(&mut self, width: usize) {
         if let Some(diagram) = &mut self.diagram {
-            diagram.ask(width);
+            diagram.fit(width);
         }
         let lines = || self.text.lines.iter().zip(&self.offsets);
         self.rows = if self.kind == BlockKind::Rule {
@@ -443,6 +446,9 @@ fn first_code(doc: &Document) -> Vec<(String, String)> {
 /// Take the drawings of `blocks` that are ready within `wait`, all together, and lay their
 /// blocks out again. True when any was.
 fn settle(blocks: &mut [RenderedBlock], width: usize, wait: Duration) -> bool {
+    for diagram in blocks.iter_mut().filter_map(|block| block.diagram.as_mut()) {
+        diagram.begin();
+    }
     let deadline = Instant::now() + wait;
     let mut changed = false;
     for block in blocks {
@@ -467,6 +473,25 @@ pub(crate) fn own(text: Text<'_>) -> Text<'static> {
     Text::from(lines).style(text.style)
 }
 
+#[cfg(test)]
+impl DocLayout {
+    /// Put every diagram back to being drawn, for the test to answer.
+    pub(crate) fn answer_by_hand(
+        &mut self,
+    ) -> Vec<std::sync::mpsc::Sender<Result<Vec<String>, crate::mermaid::Undrawn>>> {
+        let mut answers = Vec::new();
+        for block in &mut self.blocks {
+            if let Some(diagram) = &mut block.diagram {
+                answers.push(diagram.answer_by_hand());
+                block.wrap(self.width);
+            }
+        }
+        self.undrawn = false;
+        self.place();
+        answers
+    }
+}
+
 impl DocLayout {
     /// Render and lay out every block for `width` before returning.
     pub(crate) fn build(doc: &Document, width: usize) -> Self {
@@ -478,6 +503,7 @@ impl DocLayout {
             total_rows: 0,
             rest: None,
             undrawn: true,
+            earlier: Vec::new(),
         };
         layout.place();
         layout
@@ -502,9 +528,35 @@ impl DocLayout {
             }
         }
         let rest = (blocks.len() < doc.blocks.len()).then(|| Rest::spawn(doc, blocks.len(), width));
-        let mut layout = Self { width, blocks, total_rows: 0, rest, undrawn: true };
+        let mut layout = Self { width, blocks, total_rows: 0, rest, undrawn: true, earlier: Vec::new() };
         layout.place();
         layout
+    }
+
+    /// [`DocLayout::start`] for `doc`, another text or cut of the document `self` lays out. A
+    /// diagram whose source is the same keeps its drawing, and shows its source if it did.
+    pub(crate) fn restart(&mut self, doc: &Document) {
+        let mut next = Self::start(doc, self.width);
+        next.earlier = self.blocks.drain(..).filter_map(|block| block.diagram).collect();
+        next.earlier.append(&mut self.earlier);
+        let mut blocks = std::mem::take(&mut next.blocks);
+        next.adopt(&mut blocks);
+        next.blocks = blocks;
+        next.settle_diagrams(DIAGRAM_WAIT);
+        next.place();
+        *self = next;
+    }
+
+    /// Give `blocks` the earlier diagrams of the same source, in document order.
+    fn adopt(&mut self, blocks: &mut [RenderedBlock]) {
+        for block in blocks {
+            let Some(diagram) = &mut block.diagram else { continue };
+            let same = self.earlier.iter().position(|earlier| earlier.source() == diagram.source());
+            if let Some(index) = same {
+                *diagram = self.earlier.remove(index);
+                block.wrap(self.width);
+            }
+        }
     }
 
     /// Whether every block is laid out.
@@ -520,6 +572,7 @@ impl DocLayout {
         if width != self.width {
             each_in_parallel(&mut blocks, |block| block.wrap(self.width));
         }
+        self.adopt(&mut blocks);
         settle(&mut blocks, self.width, DIAGRAM_WAIT);
         self.blocks.append(&mut blocks);
         self.place();
@@ -551,8 +604,8 @@ impl DocLayout {
         self.place();
     }
 
-    /// Give the diagrams asked for since the last call up to `wait`, all together, and put
-    /// those that are drawn in place. True when any row changed.
+    /// Begin the diagrams not begun, give them all together up to `wait`, and put those that
+    /// are drawn in place. True when any row changed.
     pub(crate) fn settle_diagrams(&mut self, wait: Duration) -> bool {
         self.undrawn = false;
         let changed = settle(&mut self.blocks, self.width, wait);
@@ -562,7 +615,36 @@ impl DocLayout {
         changed
     }
 
-    /// Whether diagrams were asked for that nobody has waited for yet.
+    /// Take the drawings that are ready, without waiting. Rows change only outside `view`,
+    /// the document rows on screen: a drawing that comes for a block in it is held until the
+    /// block is out of it. True when any row changed.
+    pub(crate) fn poll_diagrams(&mut self, view: &Range<usize>) -> bool {
+        let now = Instant::now();
+        let mut changed = false;
+        for block in &mut self.blocks {
+            let Some(diagram) = &mut block.diagram else { continue };
+            let seen = block.first_row < view.end && block.first_row + block.rows.len() > view.start;
+            let before = diagram.is_shown();
+            if diagram.settle(now) || !seen {
+                diagram.hold(seen);
+            }
+            if diagram.is_shown() != before {
+                block.wrap(self.width);
+                changed = true;
+            }
+        }
+        if changed {
+            self.place();
+        }
+        changed
+    }
+
+    /// Whether the document has a diagram among the blocks laid out.
+    pub(crate) fn has_diagrams(&self) -> bool {
+        self.blocks.iter().any(|block| block.diagram.is_some())
+    }
+
+    /// Whether [`DocLayout::settle_diagrams`] has something to begin.
     pub(crate) fn has_new_diagrams(&self) -> bool {
         self.undrawn
     }

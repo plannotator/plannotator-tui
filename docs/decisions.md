@@ -778,3 +778,26 @@ shown. The comments on the whole document keep their place at the top.
 While a text box is open, scrolling moves the document alone. The box is placed by the scroll
 position it was first drawn at, because a box that followed its text would leave the screen with
 it. Saving leaves the view where the reader scrolled to.
+
+## 24. A Mermaid block is drawn as a diagram, and its source stays the text (2026-12-28)
+
+A top-level `mermaid` block shows its drawing in place of its source, and `T` (`toggle-diagram`)
+switches. Showing both would push the plan apart for something the reader has already seen.
+
+`merman` draws. On six diagrams and sixteen bad inputs it gave a drawing or an error every time,
+207 ms at the slowest, and it takes a deadline and can be stopped. The other two crates tried,
+`mermaid-text` and `mmdflux`, each ran out of memory on one of those inputs and hung on another,
+and a process out of memory cannot fall back to anything. `merman` costs about 4 MB of binary and
+some fifty packages. Only flowcharts, sequence diagrams and state diagrams are compiled in.
+
+The drawing replaces rows only. The block's text and its source map stay the Mermaid source, so
+notes, search, the records and the feedback are the same whichever is shown, and a note on a
+drawing is on the whole block: no cell of a drawing says which source it came from.
+
+Whenever there is no drawing the block is the code block it was: another type, a mistake, a
+drawing wider than the text, a panic, or more than two seconds of drawing. `T` says which.
+
+Drawings are made on at most four threads, in document order, and the first frame waits 50 ms for
+them. One that is ready later is held while its block is on screen, since its height is not the
+source's and the text under it would move. None is placed while a selection, a comment box or the
+cursor is out.

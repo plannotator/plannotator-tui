@@ -674,7 +674,7 @@ impl App {
             self.status = Some(if split { "nothing to split here" } else { "already one block" }.into());
             return;
         }
-        self.open.layout = DocLayout::start(&self.open.doc, self.open.layout.width);
+        self.open.layout.restart(&self.open.doc);
         self.open.search_index = None;
         self.open.store.resolve_all(&self.open.doc);
         let joined_at = self.open.joined_at.take().filter(|at| split && range.contains(at));
@@ -760,7 +760,7 @@ impl App {
     pub(crate) fn background_pending(&self) -> bool {
         self.file_search_scanning()
             || self.layout_pending()
-            || self.open.layout.is_drawing()
+            || (self.open.layout.is_drawing() && self.may_place_diagrams())
             || self.reach.looking()
     }
 
@@ -866,7 +866,8 @@ impl App {
         self.open.disk = disk;
         self.open.disk_noticed = None;
         self.open.doc = self.open.doc.reparse(self.open.source.content.clone());
-        self.open.layout = DocLayout::start(&self.open.doc, self.open.layout.width);
+        self.open.layout.reveal_source(None);
+        self.open.layout.restart(&self.open.doc);
         self.open.search_index = None;
         self.open.search = None;
         self.open.joined_at = None;
