@@ -603,10 +603,10 @@ Term\n: Its definition.\n\n---\n\n";
 fn polling_reports_the_background_blocks_once() {
     let doc = Document::parse("## Step\n\nSome words.\n\n".repeat(2000));
     let mut lazy = DocLayout::start(&doc, 70);
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     while !lazy.poll() {
-        assert!(started.elapsed() < std::time::Duration::from_secs(20), "the layout never finished");
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        assert!(started.elapsed() < Duration::from_secs(20), "the layout never finished");
+        std::thread::sleep(Duration::from_millis(5));
     }
     assert!(lazy.is_complete());
     assert_eq!(lazy.blocks.len(), doc.blocks.len());

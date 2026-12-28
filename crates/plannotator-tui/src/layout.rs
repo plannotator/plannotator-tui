@@ -10,6 +10,7 @@
 
 mod code;
 mod definitions;
+mod diagram;
 mod nested;
 mod task_heading;
 #[cfg(test)]
@@ -17,6 +18,7 @@ mod tests;
 
 use std::borrow::Cow;
 use std::ops::Range;
+use std::time::{Duration, Instant};
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Text};
@@ -29,6 +31,8 @@ use crate::srcmap::{LineOffsets, align};
 use crate::theme::palette;
 use crate::wrap::{Hang, Row, Table, clip_line, rule_row, wrap_line, wrap_line_hanging, wrap_table};
 use code::Code;
+use diagram::Diagram;
+pub(crate) use diagram::Toggled;
 use nested::Nested;
 
 mod background;
@@ -46,6 +50,9 @@ pub(crate) const TITLE_RULE: char = '╍';
 
 /// Rows [`DocLayout::start`] lays out before the first frame: more than any terminal shows.
 const FIRST_ROWS: usize = 500;
+/// How long the reader waits for the diagrams of a document, all together, before the ones
+/// not drawn yet show as their source. They are then swapped in as they arrive.
+pub(crate) const DIAGRAM_WAIT: Duration = Duration::from_millis(50);
 
 /// House style: no `#` markers, headings carry weight through bold and colour rather than
 /// background color, so the palette stays available for selection and annotations.
@@ -98,6 +105,8 @@ pub(crate) struct RenderedBlock {
     top: usize,
     /// A top-level code block's language and colours.
     code: Option<Code>,
+    /// A top-level `mermaid` block's drawing.
+    diagram: Option<Diagram>,
     /// Fenced code inside a list or quote.
     nested: Vec<Nested>,
     /// A table's columns, the same in every row of a table cut into rows.
@@ -117,6 +126,8 @@ pub(crate) struct DocLayout {
     pub(crate) total_rows: usize,
     /// The blocks after `blocks`, still being laid out on another thread.
     rest: Option<Rest>,
+    /// Whether the diagrams' drawings were asked for and not waited for yet.
+    undrawn: bool,
 }
 
 impl RenderedBlock {
@@ -129,12 +140,21 @@ impl RenderedBlock {
 
     /// Lay the block out `width` columns wide.
     fn wrap(&mut self, width: usize) {
+        if let Some(diagram) = &mut self.diagram {
+            diagram.ask(width);
+        }
         let lines = || self.text.lines.iter().zip(&self.offsets);
         self.rows = if self.kind == BlockKind::Rule {
             let offset = self.offsets.iter().flatten().flatten().next().copied();
             vec![rule_row(RULE, Style::new().fg(palette().idle_fg), offset, width)]
         } else if let Some(code) = &self.code {
-            code.rows(&self.text.lines, &self.offsets, width)
+            match self.diagram.as_ref().and_then(Diagram::rows) {
+                Some(mut rows) => {
+                    code.label_first(&mut rows, width);
+                    rows
+                }
+                None => code.rows(&self.text.lines, &self.offsets, width),
+            }
         } else if let Some(table) = &self.table {
             wrap_table(&self.text.lines, &self.offsets, table, width)
         } else if self.kind.preserves_columns() {
@@ -181,6 +201,11 @@ fn render_block(doc: &Document, index: usize) -> RenderedBlock {
     let sibling = doc.blocks.get(index).filter(|b| b.loose).and_then(|_| loose_sibling(source));
     let text = markdown(source, kind, sibling.as_deref());
     let plain: Vec<String> = text.lines.iter().map(ToString::to_string).collect();
+    let code = match opening {
+        Some(Opening::Code(info)) => Some(Code::new(info)),
+        _ => None,
+    };
+    let diagram = code.as_ref().and_then(|code| Diagram::of(code.lang(), &text.lines));
     let block = |Decorated { text, offsets, hangs, .. }, nested| RenderedBlock {
         text,
         offsets,
@@ -190,10 +215,8 @@ fn render_block(doc: &Document, index: usize) -> RenderedBlock {
             Some(Opening::Heading(level)) => Some(*level),
             _ => None,
         },
-        code: match opening {
-            Some(Opening::Code(info)) => Some(Code::new(info)),
-            _ => None,
-        },
+        code,
+        diagram,
         nested,
         table: None,
         joined: doc.blocks.get(index).is_some_and(|b| b.joined),
@@ -317,6 +340,7 @@ fn list_items(doc: &Document, parts: Range<usize>, width: usize) -> Vec<Rendered
                 joined: block.joined,
                 top: block.top,
                 code: None,
+                diagram: None,
                 nested,
                 table: None,
                 rows: Vec::new(),
@@ -369,6 +393,7 @@ fn table_rows(doc: &Document, parts: Range<usize>, width: usize) -> Vec<Rendered
                 joined: block.joined,
                 top: block.top,
                 code: None,
+                diagram: None,
                 nested: Vec::new(),
                 table: Some(table),
                 rows: Vec::new(),
@@ -415,6 +440,20 @@ fn first_code(doc: &Document) -> Vec<(String, String)> {
     samples
 }
 
+/// Take the drawings of `blocks` that are ready within `wait`, all together, and lay their
+/// blocks out again. True when any was.
+fn settle(blocks: &mut [RenderedBlock], width: usize, wait: Duration) -> bool {
+    let deadline = Instant::now() + wait;
+    let mut changed = false;
+    for block in blocks {
+        if block.diagram.as_mut().is_some_and(|diagram| diagram.settle(deadline)) {
+            block.wrap(width);
+            changed = true;
+        }
+    }
+    changed
+}
+
 pub(crate) fn own(text: Text<'_>) -> Text<'static> {
     let lines = text
         .lines
@@ -433,8 +472,13 @@ impl DocLayout {
     pub(crate) fn build(doc: &Document, width: usize) -> Self {
         crate::highlight::warm_up(first_code(doc));
         let width = width.max(1);
-        let mut layout =
-            Self { width, blocks: lay_out(doc, 0..doc.blocks.len(), width), total_rows: 0, rest: None };
+        let mut layout = Self {
+            width,
+            blocks: lay_out(doc, 0..doc.blocks.len(), width),
+            total_rows: 0,
+            rest: None,
+            undrawn: true,
+        };
         layout.place();
         layout
     }
@@ -458,7 +502,7 @@ impl DocLayout {
             }
         }
         let rest = (blocks.len() < doc.blocks.len()).then(|| Rest::spawn(doc, blocks.len(), width));
-        let mut layout = Self { width, blocks, total_rows: 0, rest };
+        let mut layout = Self { width, blocks, total_rows: 0, rest, undrawn: true };
         layout.place();
         layout
     }
@@ -476,6 +520,7 @@ impl DocLayout {
         if width != self.width {
             each_in_parallel(&mut blocks, |block| block.wrap(self.width));
         }
+        settle(&mut blocks, self.width, DIAGRAM_WAIT);
         self.blocks.append(&mut blocks);
         self.place();
     }
@@ -502,7 +547,75 @@ impl DocLayout {
         let width = width.max(1);
         self.width = width;
         each_in_parallel(&mut self.blocks, |block| block.wrap(width));
+        self.undrawn = true;
         self.place();
+    }
+
+    /// Give the diagrams asked for since the last call up to `wait`, all together, and put
+    /// those that are drawn in place. True when any row changed.
+    pub(crate) fn settle_diagrams(&mut self, wait: Duration) -> bool {
+        self.undrawn = false;
+        let changed = settle(&mut self.blocks, self.width, wait);
+        if changed {
+            self.place();
+        }
+        changed
+    }
+
+    /// Whether diagrams were asked for that nobody has waited for yet.
+    pub(crate) fn has_new_diagrams(&self) -> bool {
+        self.undrawn
+    }
+
+    /// Whether a diagram is still being drawn.
+    pub(crate) fn is_drawing(&self) -> bool {
+        self.blocks.iter().any(|block| block.diagram.as_ref().is_some_and(Diagram::is_drawing))
+    }
+
+    /// Whether `block` shows a drawing, whose cells carry no source.
+    pub(crate) fn shows_diagram(&self, block: usize) -> bool {
+        self.diagram(block).is_some_and(Diagram::is_shown)
+    }
+
+    /// Whether `block` has a drawing or its source to switch to.
+    pub(crate) fn is_diagram(&self, block: usize) -> bool {
+        self.diagram(block).is_some()
+    }
+
+    fn diagram(&self, block: usize) -> Option<&Diagram> {
+        self.blocks.get(block)?.diagram.as_ref()
+    }
+
+    /// Switch `block` between its drawing and its source; `None` when it is no diagram.
+    pub(crate) fn toggle_diagram(&mut self, block: usize) -> Option<Toggled> {
+        let block = self.blocks.get_mut(block)?;
+        let toggled = block.diagram.as_mut()?.toggle();
+        block.wrap(self.width);
+        self.place();
+        Some(toggled)
+    }
+
+    /// Show the source of `block` for as long as a search match in it is the current one,
+    /// and any other diagram as the reader left it. True when any row changed.
+    pub(crate) fn reveal_source(&mut self, block: Option<usize>) -> bool {
+        let mut changed = false;
+        for (index, rendered) in self.blocks.iter_mut().enumerate() {
+            if rendered.diagram.as_mut().is_some_and(|d| d.reveal(Some(index) == block)) {
+                rendered.wrap(self.width);
+                changed = true;
+            }
+        }
+        if changed {
+            self.place();
+        }
+        changed
+    }
+
+    /// The source bytes the text of `block` runs from and to, both ends shown.
+    pub(crate) fn text_bounds(&self, block: usize) -> Option<(usize, usize)> {
+        let mut offsets = self.blocks.get(block)?.offsets.iter().flatten().flatten();
+        let first = *offsets.next()?;
+        Some((first, offsets.last().copied().unwrap_or(first)))
     }
 
     /// Give each block its first row: one gap row apart unless joined to the one before, and

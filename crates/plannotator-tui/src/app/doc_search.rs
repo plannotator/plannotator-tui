@@ -77,6 +77,7 @@ impl App {
                 // An empty search clears; any other keeps its highlights and its place.
                 if prompt.query.is_empty() {
                     self.open.search = None;
+                    self.reveal_source(None);
                 }
                 self.search_prompt = None;
                 self.mode = Mode::Browse;
@@ -103,6 +104,7 @@ impl App {
     /// Esc: the view, the cursor and the search shown go back to how `/` found them.
     fn cancel_search(&mut self) {
         let Some(prompt) = self.search_prompt.take() else { return };
+        self.reveal_source(None);
         self.restore(&prompt);
         self.open.search = prompt.previous;
         self.mode = Mode::Browse;
@@ -129,9 +131,11 @@ impl App {
             current: None,
             landed: None,
         });
-        match current {
-            Some(index) => self.land(index),
-            None => self.restore(&prompt),
+        if let Some(index) = current {
+            self.land(index);
+        } else {
+            self.reveal_source(None);
+            self.restore(&prompt);
         }
         prompt.query = query;
         self.search_prompt = Some(prompt);
@@ -172,6 +176,7 @@ impl App {
     pub(super) fn clear_search(&mut self) -> bool {
         let cleared = self.open.search.take().is_some();
         if cleared {
+            self.reveal_source(None);
             self.status = None;
         }
         cleared
@@ -184,7 +189,10 @@ impl App {
         let Some(range) = search.matches.get(index).cloned() else { return };
         search.current = Some(index);
         let block = self.open.doc.blocks.partition_point(|b| b.range.end <= range.start);
+        // A match in a diagram's source shows the source while it is the current one.
+        self.reveal_source(Some(block));
         // A match clipped off a code line has no cell; its block's first row stands in.
+        let Some(search) = &mut self.open.search else { return };
         let position = self
             .open
             .layout
@@ -211,6 +219,9 @@ impl App {
         (row..layout.total_rows)
             .filter_map(|r| layout.row(r).map(|cells| (r, cells)))
             .find_map(|(r, found)| {
+                if let Some((start, _)) = self.diagram_bounds_at(r) {
+                    return Some(start);
+                }
                 let skip = if r == row { col } else { 0 };
                 found.cells.iter().skip(skip).find_map(|cell| *cell)
             })

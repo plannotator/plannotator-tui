@@ -4,6 +4,7 @@
 
 use plannotator_tui_schema::{Annotation, Kind};
 use ratatui::Frame;
+use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
@@ -36,12 +37,22 @@ pub(super) fn accent(kind: Kind) -> Color {
 }
 
 /// Painting precedence when annotations overlap a cell.
-fn priority(kind: Kind) -> u8 {
+pub(super) fn priority(kind: Kind) -> u8 {
     match kind {
         Kind::Comment => 0,
         Kind::LooksGood => 1,
         Kind::Delete => 2,
     }
+}
+
+/// Tint one row of a drawing under a note on all of it, as noted text is tinted.
+fn paint_diagram_note(buf: &mut Buffer, row: Rect, kind: Kind) {
+    let style = match kind {
+        Kind::Comment => Style::new().bg(palette().comment_bg),
+        Kind::LooksGood => Style::new().bg(palette().approve_bg),
+        Kind::Delete => Style::new().fg(palette().delete).add_modifier(Modifier::DIM),
+    };
+    buf.set_style(row, style);
 }
 
 impl App {
@@ -109,6 +120,7 @@ impl App {
             // Clearing the selection can change the footer's height, so lay out again.
             return self.draw(frame);
         }
+        self.wait_for_new_diagrams();
         if doc.height < old_height {
             self.keep_focus_in_view(old_height);
         }
@@ -237,6 +249,14 @@ impl App {
                     }
                 };
                 buf.set_style(Rect { x: doc.x + col as u16, y: screen_y, width: 1, height: 1 }, style);
+            }
+
+            if let Some((kind, whole)) = self.diagram_note(block, &placed) {
+                row_has_annotation = true;
+                if whole {
+                    let width = (row.cells.len() as u16).min(doc.width);
+                    paint_diagram_note(buf, Rect { x: doc.x, y: screen_y, width, height: 1 }, kind);
+                }
             }
 
             // Search matches paint over the annotation tints, in a colour of their own, and
@@ -679,6 +699,7 @@ impl App {
                 key(Action::Visual, "select"),
                 key(Action::Comment, "comment"),
                 marks,
+                self.diagram_hint(),
                 note.is_some().then(|| key(Action::AttachImage, "image")).flatten(),
                 remove_image,
                 key(Action::Send, "send"),

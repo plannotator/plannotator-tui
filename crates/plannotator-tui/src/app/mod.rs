@@ -3,6 +3,9 @@
 
 mod approve;
 mod archive_view;
+#[cfg(test)]
+mod diagram_tests;
+mod diagrams;
 mod disk;
 mod doc_search;
 #[cfg(test)]
@@ -743,6 +746,7 @@ impl App {
     /// text's edge scrolls. True when the screen changed.
     pub(crate) fn poll_background(&mut self) -> bool {
         let mut changed = self.poll_layout();
+        changed |= self.poll_diagrams();
         changed |= self.poll_file_search();
         changed |= self.poll_disk();
         changed |= self.poll_pi();
@@ -754,7 +758,10 @@ impl App {
     /// Whether background work the screen will show is still running. The event loop
     /// cannot be woken by it, so it checks more often until it lands.
     pub(crate) fn background_pending(&self) -> bool {
-        self.file_search_scanning() || self.layout_pending() || self.reach.looking()
+        self.file_search_scanning()
+            || self.layout_pending()
+            || self.open.layout.is_drawing()
+            || self.reach.looking()
     }
 
     /// The footer took rows from a document `old_height` tall: scroll just enough to keep what
@@ -946,6 +953,7 @@ impl App {
             self.open.doc.source.find(quote).ok_or_else(|| anyhow::anyhow!("quote not found: {quote:?}"))?;
         let range = start..start + quote.len();
         self.open.layout.finish();
+        self.open.layout.reveal_source(self.open.doc.block_containing(start));
         let cells = self.open.layout.blocks.iter().flat_map(|b| {
             b.rows.iter().enumerate().flat_map(move |(ri, row)| {
                 row.cells.iter().enumerate().map(move |(col, cell)| ((b.first_row + ri, col), *cell))

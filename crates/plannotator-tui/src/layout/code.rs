@@ -70,17 +70,26 @@ impl Code {
         if rows.is_empty() {
             rows.push(Row { line: Line::from(bar), cells: vec![None; BAR_WIDTH] });
         }
-        if let (Some(label), Some(first)) = (&self.label, rows.first_mut()) {
-            let used = first.cells.len();
-            // One blank column between the code and the label, at least.
-            if used + 1 + label.width() <= width {
-                let pad = width - label.width() - used;
-                first.line.spans.push(Span::raw(" ".repeat(pad)));
-                first.line.spans.push(Span::styled(label.clone(), Style::new().fg(palette().code_comment)));
-                first.cells.extend(std::iter::repeat_n(None, pad + label.width()));
-            }
-        }
+        self.label_first(&mut rows, width);
         rows
+    }
+
+    /// Put the language at the right of the first of `rows` when that row leaves room for it.
+    pub(super) fn label_first(&self, rows: &mut [Row], width: usize) {
+        let (Some(label), Some(first)) = (&self.label, rows.first_mut()) else { return };
+        let used = first.cells.len();
+        // One blank column between the code and the label, at least.
+        if used + 1 + label.width() <= width {
+            let pad = width - label.width() - used;
+            first.line.spans.push(Span::raw(" ".repeat(pad)));
+            first.line.spans.push(Span::styled(label.clone(), Style::new().fg(palette().code_comment)));
+            first.cells.extend(std::iter::repeat_n(None, pad + label.width()));
+        }
+    }
+
+    /// The first word of the fence's info string.
+    pub(super) fn lang(&self) -> &str {
+        &self.lang
     }
 
     /// `row`, the block's row `index`, in colour; `None` to draw it as laid out.

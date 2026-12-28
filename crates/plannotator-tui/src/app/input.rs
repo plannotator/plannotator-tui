@@ -376,6 +376,7 @@ impl App {
             Some(Action::ClearAll) => self.request_clear_all(),
             Some(Action::JoinBlock) => self.recut_block(false),
             Some(Action::SplitBlock) => self.recut_block(true),
+            Some(Action::ToggleDiagram) => self.toggle_diagram(),
             Some(Action::NarrowColumn) => self.resize_column(false),
             Some(Action::WidenColumn) => self.resize_column(true),
             Some(Action::AttachImage) => self.begin_attach_image(),
@@ -748,6 +749,11 @@ impl App {
         let mut bounds: Option<(usize, usize)> = None;
         for row in a.0..=b.0 {
             let Some(r) = self.open.layout.row(row) else { continue };
+            // A drawing has no source under its cells: touching it takes the whole block.
+            if let Some((lo, hi)) = self.diagram_bounds_at(row) {
+                bounds = Some(bounds.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
+                continue;
+            }
             let cols = sel.columns_on(row, r.cells.len()).unwrap_or(0..0);
             for offset in r.cells.iter().skip(cols.start).take(cols.len()).flatten() {
                 bounds =
@@ -772,6 +778,7 @@ impl App {
             self.selected = block;
         }
         self.status = None;
-        self.pending = Some(Pending { range, at: a, has_toolbar: true });
+        let at = self.cover_diagrams(a, b);
+        self.pending = Some(Pending { range, at, has_toolbar: true });
     }
 }

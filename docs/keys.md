@@ -76,6 +76,7 @@ line-start = ["^", "Home"]
 | `D` | `remove-image` | Remove the last image added. |
 | `J` | `join-block` | Make the list, quote, definition list or table one block. |
 | `K` | `split-block` | Split it into its items. |
+| `T` | `toggle-diagram` | Switch a Mermaid block between its diagram and its source. |
 | `<` `>` | `narrow-column` `widen-column` | Narrow or widen the reading column by 8. |
 
 After a selection, `a`, `c` or `d` act on it, `y` copies it and `Enter` opens the toolbar. The
