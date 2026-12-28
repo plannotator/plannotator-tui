@@ -184,7 +184,7 @@ fn the_reply_view_quotes_the_prompt_above_the_reply_cut_to_four_rows() {
             "\u{2502} The tests fail now:",
             "\u{2502} ```",
             "\u{2502} FAIL test/delivery.test.ts",
-            "\u{2502} \u{2026} 4 more rows of the prompt",
+            "\u{2502} \u{2026} 4 more rows of the prompt, L shows them",
         ]
     );
     // The reply starts after a blank row, and the document's first row is its first line.
@@ -242,4 +242,69 @@ fn a_short_pane_gives_every_row_to_the_reply() {
     key(&mut app, KeyCode::Esc);
     let screen = draw(&mut app, 80, 8);
     assert!(!screen.contains("The tests fail now"), "{screen}");
+}
+
+/// The rows of the quoted prompt on `screen`, from the one holding `first` to the blank row.
+fn quoted_rows<'a>(screen: &'a str, first: &str) -> Vec<&'a str> {
+    let start = usize::from(row_of(screen, first));
+    rows(screen)[start..].iter().map(|row| row.trim()).take_while(|row| !row.is_empty()).collect()
+}
+
+#[test]
+fn full_prompt_shows_the_whole_prompt_and_a_second_press_shortens_it_again() {
+    let (mut app, _) = reply_review(replies());
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Char('L'));
+    let screen = draw(&mut app, 80, 24);
+    assert_eq!(
+        quoted_rows(&screen, "The tests fail now:"),
+        [
+            "\u{2502} The tests fail now:",
+            "\u{2502} ```",
+            "\u{2502} FAIL test/delivery.test.ts",
+            "\u{2502}   x retries a 502",
+            "\u{2502}   x gives up after 5 attempts",
+            "\u{2502} ```",
+            "\u{2502} Fix them without making them slow.",
+        ]
+    );
+    assert_eq!(app.geometry.doc.y, row_of(&screen, "The tests fail now:") + 8, "the reply starts below it");
+
+    key(&mut app, KeyCode::Char('L'));
+    let screen = draw(&mut app, 80, 24);
+    assert_eq!(quoted_rows(&screen, "The tests fail now:").len(), 4, "{screen}");
+}
+
+#[test]
+fn the_whole_prompt_stays_shown_while_stepping_between_replies() {
+    let (mut app, _) = reply_review(replies());
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Char('L'));
+    key(&mut app, KeyCode::Char('['));
+    let screen = draw(&mut app, 80, 24);
+    assert!(app.open.doc.source.starts_with("Running the tests first."), "the older reply is open");
+    assert_eq!(quoted_rows(&screen, "The tests fail now:").len(), 7, "{screen}");
+}
+
+#[test]
+fn the_whole_prompt_still_leaves_the_reply_its_rows() {
+    let (mut app, _) = reply_review(replies());
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Char('L'));
+    let screen = draw(&mut app, 80, 14);
+    let quoted = quoted_rows(&screen, "The tests fail now:");
+    assert!(quoted.len() < 7, "cut to the room there is: {screen}");
+    assert!(quoted.last().is_some_and(|row| row.ends_with("more rows of the prompt")), "{screen}");
+    assert!(app.geometry.doc.height >= 6, "{screen}");
+}
+
+#[test]
+fn full_prompt_does_nothing_on_a_reply_without_a_prompt() {
+    let (mut app, _) =
+        reply_review(vec![reply("m2", "newer\n", 41, None), reply("m1", "older\n", 30, Some("a question"))]);
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Char('L'));
+    let screen = draw(&mut app, 80, 24);
+    assert!(screen.contains("newer"), "{screen}");
+    assert!(!screen.contains("a question"), "{screen}");
 }
