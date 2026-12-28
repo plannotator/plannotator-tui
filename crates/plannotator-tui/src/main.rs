@@ -23,6 +23,7 @@ mod highlight;
 mod keys;
 mod last;
 mod layout;
+mod mermaid;
 mod notes_rail;
 mod pi;
 mod program_resume;

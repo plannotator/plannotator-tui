@@ -34,6 +34,22 @@ every note on screen, the selected one is always shown.
 While you write, the mouse wheel, `PageUp` and `PageDown` scroll the document. The box stays in
 place, and the note goes on the text you selected.
 
+## Mermaid diagrams
+
+A `mermaid` code block is drawn as a diagram. `T` switches the selected one to its source and
+back.
+
+- Flowcharts, sequence diagrams and state diagrams are drawn. Any other type, a diagram with a
+  mistake in it, one wider than the text, and one inside a list or quote show their source. `T`
+  says why.
+- `T` holds until the document is closed, or the diagram's source changes.
+- A drawing that takes longer than a moment does not replace text you are looking at. It is there
+  once its block has been off screen, or when you press `T`.
+- For one that is too wide, `>` widens the text.
+- A note on a diagram is on its whole Mermaid source, and that is what the agent gets. To note
+  one line, press `T` and select it.
+- Search looks in the Mermaid source, and shows it while a match in it is the current one.
+
 ## Comment on the whole document
 
 `M` comments on the whole document, or on the whole agent reply, instead of one block. Use it

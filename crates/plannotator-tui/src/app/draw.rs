@@ -4,6 +4,7 @@
 
 use plannotator_tui_schema::{Annotation, Kind};
 use ratatui::Frame;
+use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
@@ -14,6 +15,7 @@ use super::rail_place::{self, Rank, Wanted};
 use super::{App, Focus, GUTTER, Geometry, Mode, TOOLBAR, glyph, label};
 use crate::gate::Gate;
 use crate::keys::Action;
+use crate::layout::WORD;
 use crate::theme::palette;
 use crate::ui::chips::chips;
 use crate::ui::compose;
@@ -36,11 +38,31 @@ pub(super) fn accent(kind: Kind) -> Color {
 }
 
 /// Painting precedence when annotations overlap a cell.
-fn priority(kind: Kind) -> u8 {
+pub(super) fn priority(kind: Kind) -> u8 {
     match kind {
         Kind::Comment => 0,
         Kind::LooksGood => 1,
         Kind::Delete => 2,
+    }
+}
+
+/// Tint the words in one row of a drawing under a note on all of it, as noted text is
+/// tinted. Its lines keep their colour: they would sink into the tint.
+fn paint_diagram_note(buf: &mut Buffer, row: Rect, kind: Kind) {
+    let style = match kind {
+        Kind::Comment => Style::new().bg(palette().comment_bg),
+        Kind::LooksGood => Style::new().bg(palette().approve_bg),
+        Kind::Delete => Style::new().fg(palette().delete).add_modifier(Modifier::DIM),
+    };
+    let words: Vec<bool> = (row.x..row.right())
+        .map(|x| buf.cell((x, row.y)).is_some_and(|c| c.symbol() != " " && c.modifier.contains(WORD)))
+        .collect();
+    let word = |at: Option<usize>| at.and_then(|at| words.get(at)).is_some_and(|word| *word);
+    for (index, x) in (row.x..row.right()).enumerate() {
+        // One space between two words belongs to them.
+        if word(Some(index)) || (word(index.checked_sub(1)) && word(Some(index + 1))) {
+            buf.set_style(Rect { x, width: 1, ..row }, style);
+        }
     }
 }
 
@@ -103,12 +125,13 @@ impl App {
         // A layout is at least one column wide, so an empty pane must not count as a resize.
         let layout_width = usize::from(doc.width).max(1);
         if self.open.layout.width != layout_width {
-            self.open.layout.reflow(layout_width);
+            self.reflow(layout_width);
             self.clear_selection();
             self.scroll_by(0);
             // Clearing the selection can change the footer's height, so lay out again.
             return self.draw(frame);
         }
+        self.wait_for_new_diagrams();
         if doc.height < old_height {
             self.keep_focus_in_view(old_height);
         }
@@ -237,6 +260,14 @@ impl App {
                     }
                 };
                 buf.set_style(Rect { x: doc.x + col as u16, y: screen_y, width: 1, height: 1 }, style);
+            }
+
+            if let Some((kind, whole)) = self.diagram_note(block, &placed) {
+                row_has_annotation = true;
+                if whole {
+                    let width = (row.cells.len() as u16).min(doc.width);
+                    paint_diagram_note(buf, Rect { x: doc.x, y: screen_y, width, height: 1 }, kind);
+                }
             }
 
             // Search matches paint over the annotation tints, in a colour of their own, and
@@ -679,6 +710,7 @@ impl App {
                 key(Action::Visual, "select"),
                 key(Action::Comment, "comment"),
                 marks,
+                self.diagram_hint(),
                 note.is_some().then(|| key(Action::AttachImage, "image")).flatten(),
                 remove_image,
                 key(Action::Send, "send"),

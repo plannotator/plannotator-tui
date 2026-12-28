@@ -146,6 +146,8 @@ pub(crate) enum Action {
     /// Split the selected list, quote, definition list or table into its items, for this
     /// session.
     SplitBlock,
+    /// Switch the selected Mermaid block between its diagram and its source.
+    ToggleDiagram,
     /// On the page `last` opens for a session with no reply yet: show the agent pane's recent
     /// output instead.
     ShowScreen,
@@ -169,7 +171,7 @@ use Action::{
 };
 use Action::{DiffSettings, MarkCommit, PickChanges, PostToGithub, SplitLeft, SplitRight, ToggleWhitespace};
 use Action::{FilterFiles, FilterKinds, GoToDefinition, HideViewed, JumpBack, JumpForward};
-use Action::{JoinBlock, NewerMessage, OlderMessage, ShowScreen, SplitBlock};
+use Action::{JoinBlock, NewerMessage, OlderMessage, ShowScreen, SplitBlock, ToggleDiagram};
 use Action::{NarrowColumn, NarrowFiles, NarrowNotes, ToggleNotes, WidenColumn, WidenFiles, WidenNotes};
 
 /// Browsing, before the focused pane gets the key.
@@ -225,6 +227,7 @@ pub(crate) const DOCUMENT: &[Action] = &[
     PreviousMatch,
     JoinBlock,
     SplitBlock,
+    ToggleDiagram,
 ];
 /// Marking the selected block, tried only when no `DOCUMENT` action claims the key. They sit
 /// outside `SHARED` so a config that gave `a` or `d` to a document action keeps loading.
@@ -614,6 +617,8 @@ const DEFAULTS: &[(Action, &[Key])] = &[
     // Vim's J joins lines; K is beside it.
     (JoinBlock, &[ch('J')]),
     (SplitBlock, &[ch('K')]),
+    // T for text; used nowhere else, the code review included.
+    (ToggleDiagram, &[ch('T')]),
     // s for screen; free wherever a document review reads keys.
     (ShowScreen, &[ch('s')]),
     // The code review's hunk keys; free wherever a document review reads keys.
@@ -623,12 +628,13 @@ const DEFAULTS: &[(Action, &[Key])] = &[
 
 /// Actions added after configs were written: `approve` (live only in a gated review), `copy`
 /// (on a waiting selection), `word-end`, `visual-line`, the code review's own, the reading
-/// column's, `toggle-notes` and search. The newest come first (`older-message` and
+/// column's, `toggle-notes` and search. The newest come first (`toggle-diagram`, then `older-message` and
 /// `newer-message`, then `show-screen`, then `join-block`
 /// and `split-block`, then `mark-commit`, then `post-to-github`, then `pick-changes`, then
 /// `toggle-whitespace`, then `diff-settings`, `split-left` and `split-right`, then
 /// `copy-lines`), so they yield a key before an older action does.
 const LATE: &[Action] = &[
+    ToggleDiagram,
     OlderMessage,
     NewerMessage,
     ShowScreen,
@@ -915,6 +921,7 @@ impl Action {
             Self::MarkCommit => "mark-commit",
             Self::JoinBlock => "join-block",
             Self::SplitBlock => "split-block",
+            Self::ToggleDiagram => "toggle-diagram",
             Self::ShowScreen => "show-screen",
             Self::OlderMessage => "older-message",
             Self::NewerMessage => "newer-message",

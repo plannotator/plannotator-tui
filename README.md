@@ -84,3 +84,7 @@ MIT. Design notes are in
 [docs/decisions.md](https://github.com/plannotator/plannotator-tui/blob/main/docs/decisions.md),
 engineering rules in
 [AGENTS.md](https://github.com/plannotator/plannotator-tui/blob/main/AGENTS.md).
+
+The binaries include `cssparser`, `cssparser-macros` and `dtoa-short`, which are under the
+[MPL-2.0](https://www.mozilla.org/MPL/2.0/). Their source is on [crates.io](https://crates.io), at the
+versions in [Cargo.lock](https://github.com/plannotator/plannotator-tui/blob/main/Cargo.lock).
