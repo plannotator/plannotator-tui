@@ -119,9 +119,10 @@ fn a_diagram_that_cannot_be_drawn_stays_its_source() {
 
 /// A plan long enough to scroll: a diagram, forty paragraphs, the same diagram and an end.
 fn long_plan(app: &mut App, root: &std::path::Path) {
-    let text: String = (0..40).map(|n| format!("Paragraph {n}\n\n")).collect();
+    let text = (0..40).map(|n| format!("Paragraph {n}")).collect::<Vec<_>>().join("\n\n");
     let block = format!("```mermaid\n{FLOW}\n```\n\n");
-    std::fs::write(root.join("docs/a.md"), format!("Intro\n\n{block}{text}{block}End\n")).expect("document");
+    std::fs::write(root.join("docs/a.md"), format!("Intro\n\n{block}{text}\n\n{block}End\n"))
+        .expect("document");
     reopen(app);
     draw(app, 100, 20);
 }
