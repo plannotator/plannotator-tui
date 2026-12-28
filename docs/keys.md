@@ -90,6 +90,7 @@ These keys are fixed.
 | `Enter` | Save. |
 | `Shift+Enter`, `Alt+Enter`, `Ctrl+J` | New line. |
 | `↑` `↓` | Move by display row. |
+| `PageUp` `PageDown` | In a document or reply: scroll the text half a page. The box stays in place. |
 | `Ctrl+←` `Ctrl+→`, `Alt+←` `Alt+→`, `Alt+B` `Alt+F` | Jump by word. |
 | `Ctrl+A` `Ctrl+E` | Line start or end. |
 | `Ctrl+W`, `Alt+Backspace`, `Ctrl+Backspace` | Delete the previous word. |

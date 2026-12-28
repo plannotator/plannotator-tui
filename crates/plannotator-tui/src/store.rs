@@ -343,6 +343,11 @@ impl Store {
         out
     }
 
+    /// The note added last.
+    pub(crate) fn newest(&self) -> Option<&Annotation> {
+        self.annotations.last()
+    }
+
     /// The comments on the whole document, oldest first.
     pub(crate) fn globals(&self) -> Vec<&Annotation> {
         self.annotations.iter().filter(|a| a.plannotator_tui.global).collect()

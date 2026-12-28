@@ -766,3 +766,15 @@ first in both, where they stay in view.
 `change-comment` stays out of the document contexts the key check reads. A config that gave `M`
 to a document action, or `change-comment` a document action's key, loads as before, and the
 document's own action wins.
+
+## 23. Notes near the bottom move up, and the box stays while the text scrolls (2026-12-28)
+
+A note starts at its text's row or right below the note before it. When the last ones would run
+past the rail's end, they move up just enough to fit and push the ones above only as far as
+needed (`app/rail_place.rs`). If the notes on screen are taller than the rail together, the
+highlighted ones get their rows first, the newest of them leading, so a note just saved is always
+shown. The comments on the whole document keep their place at the top.
+
+While a text box is open, scrolling moves the document alone. The box is placed by the scroll
+position it was first drawn at, because a box that followed its text would leave the screen with
+it. Saving leaves the view where the reader scrolled to.

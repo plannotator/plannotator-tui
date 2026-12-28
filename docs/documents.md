@@ -28,6 +28,12 @@ cut, and `J`/`K` join or split one for the session.
 Notes appear in the notes rail on the right. `Tab` moves to it; `e` edits a note and `x`
 removes it. `z` hides or shows the rail.
 
+A note sits beside its text, and moves up when there is no room below. When the rail cannot hold
+every note on screen, the selected one is always shown.
+
+While you write, the mouse wheel, `PageUp` and `PageDown` scroll the document. The box stays in
+place, and the note goes on the text you selected.
+
 ## Comment on the whole document
 
 `M` comments on the whole document, or on the whole agent reply, instead of one block. Use it
