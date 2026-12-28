@@ -53,7 +53,9 @@ cast_possible_wrap = "allow"
 cast_precision_loss = "allow"
 
 [profile.release]
-lto = "thin"
+# Together 3 MB off the Linux binary, for about a third more build time.
+lto = "fat"
+codegen-units = 1
 # Shipped binaries carry no debug info; profile locally with `--profile profiling`.
 strip = true
 
