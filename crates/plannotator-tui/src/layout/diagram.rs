@@ -152,8 +152,14 @@ impl Diagram {
         let quiet = Style::new().fg(palette().code_comment);
         let rows = drawing.iter().map(|text| {
             let mut spans = vec![Span::styled(BAR_PREFIX, quiet)];
-            for ch in text.chars() {
-                let style = if is_line(ch) { quiet } else { Style::new() };
+            let chars: Vec<char> = text.chars().collect();
+            for (index, &ch) in chars.iter().enumerate() {
+                let beside =
+                    |at: Option<usize>| at.and_then(|at| chars.get(at)).is_none_or(|c| !c.is_alphanumeric());
+                // The points of a decision's diamond are drawn with these two.
+                let point =
+                    matches!(ch, '<' | '>') && beside(index.checked_sub(1)) && beside(Some(index + 1));
+                let style = if is_line(ch) || point { quiet } else { Style::new() };
                 match spans.last_mut() {
                     Some(last) if last.style == style => last.content.to_mut().push(ch),
                     _ => spans.push(Span::styled(ch.to_string(), style)),

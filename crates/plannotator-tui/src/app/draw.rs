@@ -45,14 +45,24 @@ pub(super) fn priority(kind: Kind) -> u8 {
     }
 }
 
-/// Tint one row of a drawing under a note on all of it, as noted text is tinted.
+/// Tint the words in one row of a drawing under a note on all of it, as noted text is
+/// tinted. Its lines keep their colour: they would sink into the tint.
 fn paint_diagram_note(buf: &mut Buffer, row: Rect, kind: Kind) {
     let style = match kind {
         Kind::Comment => Style::new().bg(palette().comment_bg),
         Kind::LooksGood => Style::new().bg(palette().approve_bg),
         Kind::Delete => Style::new().fg(palette().delete).add_modifier(Modifier::DIM),
     };
-    buf.set_style(row, style);
+    let words: Vec<bool> = (row.x..row.right())
+        .map(|x| buf.cell((x, row.y)).is_some_and(|c| c.symbol() != " " && c.fg != palette().code_comment))
+        .collect();
+    let word = |at: Option<usize>| at.and_then(|at| words.get(at)).is_some_and(|word| *word);
+    for (index, x) in (row.x..row.right()).enumerate() {
+        // One space between two words belongs to them.
+        if word(Some(index)) || (word(index.checked_sub(1)) && word(Some(index + 1))) {
+            buf.set_style(Rect { x, width: 1, ..row }, style);
+        }
+    }
 }
 
 impl App {
