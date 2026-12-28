@@ -59,6 +59,55 @@ codegen-units = 1
 # Shipped binaries carry no debug info; profile locally with `--profile profiling`.
 strip = true
 
+# The Mermaid renderer and what only it uses, for size: 1.5 MB off the Linux binary, and a
+# diagram still draws in milliseconds.
+[profile.release.package.merman]
+opt-level = "s"
+[profile.release.package.merman-ascii]
+opt-level = "s"
+[profile.release.package.merman-ascii-core]
+opt-level = "s"
+[profile.release.package.merman-ascii-graph]
+opt-level = "s"
+[profile.release.package.merman-ascii-sequence]
+opt-level = "s"
+[profile.release.package.merman-core]
+opt-level = "s"
+[profile.release.package.merman-core-flow]
+opt-level = "s"
+[profile.release.package.merman-core-graph]
+opt-level = "s"
+[profile.release.package.merman-core-preprocess]
+opt-level = "s"
+[profile.release.package.merman-core-sequence]
+opt-level = "s"
+[profile.release.package.merman-markup]
+opt-level = "s"
+[profile.release.package.merman-model]
+opt-level = "s"
+[profile.release.package.merman-theme-contract]
+opt-level = "s"
+[profile.release.package.dugong]
+opt-level = "s"
+[profile.release.package.dugong-graphlib]
+opt-level = "s"
+[profile.release.package.html5ever]
+opt-level = "s"
+[profile.release.package.markup5ever]
+opt-level = "s"
+[profile.release.package.web_atoms]
+opt-level = "s"
+[profile.release.package.tendril]
+opt-level = "s"
+[profile.release.package.string_cache]
+opt-level = "s"
+[profile.release.package.granit-parser]
+opt-level = "s"
+[profile.release.package.json5]
+opt-level = "s"
+[profile.release.package.cssparser]
+opt-level = "s"
+
 [profile.profiling]
 inherits = "release"
 debug = 1
