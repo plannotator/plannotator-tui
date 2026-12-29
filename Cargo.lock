@@ -2131,7 +2131,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plannotator-tui"
-version = "0.27.0"
+version = "0.27.1"
 dependencies = [
  "anyhow",
  "diffs-rs",
@@ -2160,7 +2160,7 @@ dependencies = [
 
 [[package]]
 name = "plannotator-tui-hosts"
-version = "0.27.0"
+version = "0.27.1"
 dependencies = [
  "rusqlite",
  "serde_json",
@@ -2168,7 +2168,7 @@ dependencies = [
 
 [[package]]
 name = "plannotator-tui-review"
-version = "0.27.0"
+version = "0.27.1"
 dependencies = [
  "plannotator-tui-schema",
  "regex",
@@ -2181,7 +2181,7 @@ dependencies = [
 
 [[package]]
 name = "plannotator-tui-schema"
-version = "0.27.0"
+version = "0.27.1"
 dependencies = [
  "jsonschema",
  "serde",
