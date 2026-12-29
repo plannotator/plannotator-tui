@@ -787,8 +787,11 @@ switches. Showing both would push the plan apart for something the reader has al
 `merman` draws. On six diagrams and sixteen bad inputs it gave a drawing or an error every time,
 207 ms at the slowest, and it takes a deadline and can be stopped. The other two crates tried,
 `mermaid-text` and `mmdflux`, each ran out of memory on one of those inputs and hung on another,
-and a process out of memory cannot fall back to anything. `merman` costs about 4 MB of binary and
-some fifty packages. Only flowcharts, sequence diagrams and state diagrams are compiled in.
+and a process out of memory cannot fall back to anything. `merman` costs some fifty packages and
+about 5 MB of binary (Linux x86_64, measured with and without it under today's release profile).
+That is with full LTO and the renderer compiled for size; in 0.27.0, without them, it was 6 to
+8 MB. Measure size on a release build: `cargo install` ignores the workspace's release profile.
+Only flowcharts, sequence diagrams and state diagrams are compiled in.
 
 The drawing replaces rows only. The block's text and its source map stay the Mermaid source, so
 notes, search, the records and the feedback are the same whichever is shown, and a note on a
